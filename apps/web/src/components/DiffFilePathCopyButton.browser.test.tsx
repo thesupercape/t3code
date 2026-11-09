@@ -6,6 +6,7 @@ import { DiffFilePathCopyButton } from "./DiffFilePathCopyButton";
 import { AnchoredToastProvider } from "./ui/toast";
 
 it("explains a denied clipboard write and lets the same path be copied again", async () => {
+  using _legacy = vi.spyOn(document, "execCommand").mockReturnValue(false);
   await using screen = await render(
     <AnchoredToastProvider timeout={0}>
       <DiffFilePathCopyButton filePath="apps/web/src/index.ts" />
@@ -27,4 +28,25 @@ it("explains a denied clipboard write and lets the same path be copied again", a
   await expect.element(page.getByText("Copied!", { exact: true })).toBeVisible();
   expect(write).toHaveBeenCalledTimes(2);
   expect(write).toHaveBeenLastCalledWith("apps/web/src/index.ts");
+});
+
+it("copies the exact path with a fake Electron bridge after a renderer focus rejection", async () => {
+  const nativeWrite = vi.fn().mockResolvedValue(true);
+  vi.stubGlobal("desktopBridge", { writeClipboard: nativeWrite });
+  using _legacy = vi.spyOn(document, "execCommand").mockReturnValue(false);
+  using _write = vi
+    .spyOn(navigator.clipboard, "writeText")
+    .mockRejectedValue(new DOMException("Document is not focused", "NotAllowedError"));
+  try {
+    await using screen = await render(
+      <AnchoredToastProvider timeout={0}>
+        <DiffFilePathCopyButton filePath="/isolated/workspace/file.txt" />
+      </AnchoredToastProvider>,
+    );
+    await screen.getByRole("button", { name: "Copy file path" }).click();
+    await expect.element(page.getByText("Copied!", { exact: true })).toBeVisible();
+    expect(nativeWrite).toHaveBeenCalledExactlyOnceWith({ text: "/isolated/workspace/file.txt" });
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

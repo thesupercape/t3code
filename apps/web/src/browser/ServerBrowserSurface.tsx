@@ -41,6 +41,7 @@ import { toastManager } from "~/components/ui/toast";
 import { cn } from "~/lib/utils";
 import { refreshPreviewStreamAccess, usePreviewStreamAccess } from "~/state/previewStream";
 import { observeResize } from "~/lib/observeResize";
+import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 
 export interface ServerBrowserHandle {
   readonly navigate: (url: string) => void;
@@ -106,7 +107,7 @@ const historyDeltaOf = (button: number): -1 | 1 | null =>
 /** Browsers may refuse a write that arrives after the key press; a toast button is a fresh gesture. */
 async function copyPageText(text: string) {
   try {
-    await navigator.clipboard.writeText(text);
+    await writeTextToClipboard(text, "browser text");
   } catch {
     const id = toastManager.add({
       type: "info",
@@ -115,7 +116,7 @@ async function copyPageText(text: string) {
         children: "Copy",
         onClick: () => {
           toastManager.close(id);
-          void navigator.clipboard.writeText(text).catch(() => undefined);
+          void writeTextToClipboard(text, "browser text").catch(() => undefined);
         },
       },
     });

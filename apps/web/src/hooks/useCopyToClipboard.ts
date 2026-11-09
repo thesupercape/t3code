@@ -5,6 +5,7 @@ import {
   encodeComposerContextClipboardHtml,
 } from "@t3tools/shared/composerContextClipboard";
 import { useStableCallback } from "./useStableCallback";
+import { writeDesktopClipboard } from "../lib/desktopClipboard";
 
 export class ClipboardApiUnavailableError extends Schema.TaggedError<ClipboardApiUnavailableError>()(
   "ClipboardApiUnavailableError",
@@ -124,6 +125,13 @@ export async function writeTextToClipboard(
     };
 
   if (typeof navigator === "undefined" || !navigator.clipboard?.writeText) {
+    if (
+      await writeDesktopClipboard({
+        text: value,
+        ...(extraFlavors?.["text/html"] ? { html: extraFlavors["text/html"] } : {}),
+      })
+    )
+      return true;
     if (writeTextWithExecCommand(value, extraFlavors)) return true;
     throw new ClipboardApiUnavailableError({
       target,
@@ -164,11 +172,52 @@ export async function writeTextToClipboard(
     await navigator.clipboard.writeText(value);
     return true;
   } catch (cause) {
+    if (
+      await writeDesktopClipboard({
+        text: value,
+        ...(extraFlavors?.["text/html"] ? { html: extraFlavors["text/html"] } : {}),
+      })
+    )
+      return true;
+    if (writeTextWithExecCommand(value, extraFlavors)) return true;
     throw new ClipboardWriteError({
       target,
       cause,
     });
   }
+}
+
+export async function writeResolvedTextToClipboard(value: Promise<string>, target = "text") {
+  if (
+    typeof navigator !== "undefined" &&
+    navigator.clipboard?.write &&
+    typeof ClipboardItem !== "undefined"
+  ) {
+    try {
+      await navigator.clipboard.write([
+        new ClipboardItem({
+          "text/plain": value.then((text) => new Blob([text], { type: "text/plain" })),
+        }),
+      ]);
+      return true;
+    } catch {}
+  }
+  return writeTextToClipboard(await value, target);
+}
+
+export async function writeImageToClipboard(png: Promise<Blob>): Promise<void> {
+  if (
+    typeof navigator !== "undefined" &&
+    navigator.clipboard?.write &&
+    typeof ClipboardItem !== "undefined"
+  ) {
+    try {
+      await navigator.clipboard.write([new ClipboardItem({ "image/png": png })]);
+      return;
+    } catch {}
+  }
+  if (await writeDesktopClipboard({ png: new Uint8Array(await (await png).arrayBuffer()) })) return;
+  throw new ClipboardWriteError({ target: "image", cause: "Clipboard write unavailable" });
 }
 
 export async function readTextFromClipboard(target = "text"): Promise<string> {

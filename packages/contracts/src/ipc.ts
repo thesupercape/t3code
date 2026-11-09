@@ -1027,7 +1027,15 @@ export type DesktopMediaRead = typeof DesktopMediaReadSchema.Type;
 export const SystemSettingsPaneSchema = Schema.Literals(["full-disk-access"]);
 export type SystemSettingsPane = typeof SystemSettingsPaneSchema.Type;
 
+export const DesktopClipboardWriteSchema = Schema.Struct({
+  text: Schema.optionalKey(Schema.String),
+  html: Schema.optionalKey(Schema.String),
+  png: Schema.optionalKey(Schema.Uint8Array),
+});
+export type DesktopClipboardWrite = typeof DesktopClipboardWriteSchema.Type;
+
 export interface DesktopBridge {
+  writeClipboard: (input: DesktopClipboardWrite) => Promise<boolean>;
   getAppBranding: () => DesktopAppBranding | null;
   getRelayTelemetryEnabled: () => boolean;
   getPathForFile: (file: File) => string;

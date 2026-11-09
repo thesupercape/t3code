@@ -19,7 +19,7 @@ import {
 import { AsyncResult } from "effect/reactivity";
 import { useRef, useState, type ReactElement } from "react";
 
-import { writeTextToClipboard } from "../../hooks/useCopyToClipboard";
+import { writeImageToClipboard, writeTextToClipboard } from "../../hooks/useCopyToClipboard";
 import { readLocalApi } from "../../localApi";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { assetEnvironment } from "../../state/assets";
@@ -97,15 +97,7 @@ export function useMediaActions(source: MediaActionSource) {
   };
   const copyImage = async () => {
     assertCanReadMedia();
-    if (!navigator.clipboard?.write || typeof ClipboardItem === "undefined") {
-      throw new Error(
-        "Image copying is unavailable. Use a secure browser connection or save the image.",
-      );
-    }
-    // Start the clipboard write in the user gesture; fetching/decoding may finish later.
-    await navigator.clipboard.write([
-      new ClipboardItem({ "image/png": actionUrl().then(readMediaPng) }),
-    ]);
+    await writeImageToClipboard(actionUrl().then(readMediaPng));
   };
   return { save, copyImage, canReadMedia, assertCanReadMedia };
 }
@@ -136,9 +128,10 @@ export function MediaActions({
       const noun = source.kind === "image" ? "image" : "video";
       const unavailable = !canReadMedia || (source.src === null && source.asset === undefined);
       const canCopyImage =
-        typeof navigator !== "undefined" &&
-        Boolean(navigator.clipboard?.write) &&
-        typeof ClipboardItem !== "undefined";
+        (typeof window !== "undefined" && Boolean(window.desktopBridge?.writeClipboard)) ||
+        (typeof navigator !== "undefined" &&
+          Boolean(navigator.clipboard?.write) &&
+          typeof ClipboardItem !== "undefined");
       const items: ContextMenuItem<MediaActionId>[] = [];
       if (reference?.kind === "file") {
         items.push({ id: "copy-full-path", label: "Copy full path" });
