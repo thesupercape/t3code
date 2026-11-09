@@ -63,6 +63,23 @@ def continuation(config, detail):
             or any(t.get('type') in {'run_interrupt_request', 'thread_stop_request'}
                    and t.get('runId') in {None, source['id']} for t in detail.get('turnItems', []))):
         raise ReleaseHeld('Owning thread changed, is stopped, or already has work; do not duplicate')
+    if config.get('restartSource'):
+        if (thread.get('providerInstanceId') != source.get('providerInstanceId')
+                or not source.get('modelSelection')
+                or source['modelSelection'].get('instanceId') != source.get('providerInstanceId')):
+            raise ReleaseHeld('Restart source account or model identity changed')
+        if ((thread.get('lineage') or {}).get('relationshipToParent') == 'subagent'
+                or any(item.get('type') == 'secret_request' and item.get('runId') == source['id']
+                       and item.get('secretStatus') in {'pending', 'cancelled'} for item in detail.get('turnItems', []))
+                or any(request.get('status') in {'cancelled', 'expired'}
+                       and (request.get('responseCapability') or {}).get('type') == 'not_resumable'
+                       for request in detail.get('runtimeRequests', []))):
+            raise ReleaseHeld('Delegation or security hold requires native guarded recovery')
+        return dict(type='message.dispatch', commandId='command:restart-continuation:' + source['id'],
+                    threadId=thread['id'], messageId='message:restart-continuation:' + source['id'],
+                    text=config['continuationText'], attachments=[], createdBy='agent', creationSource='server',
+                    dispatchMode=dict(type='start_immediately'), modelSelection=source['modelSelection'],
+                    restartContinuationOfRunId=source['id'])
     ident = str(uuid.uuid5(uuid.NAMESPACE_URL, 't3-release:' + config['releaseId']))
     # Completed/cancelled release owners cannot use the interrupted-only manual-resume command.
     return dict(type='message.dispatch', commandId=ident, threadId=thread['id'],
@@ -90,15 +107,16 @@ def capture_host(config, root):
         db.execute('PRAGMA query_only=ON')
         db.execute('BEGIN')
         threads = {t['id']: t for (raw,) in db.execute('SELECT payload_json FROM orchestration_v2_projection_threads') for t in [json.loads(raw)]}
-        runs = [r for (raw,) in db.execute('SELECT payload_json FROM orchestration_v2_projection_runs') for r in [json.loads(raw)] if r.get('status') == 'running']
+        runs = [r for (raw,) in db.execute('SELECT payload_json FROM orchestration_v2_projection_runs') for r in [json.loads(raw)] if r.get('status') in ACTIVE]
         captured = []
         for run in runs:
             thread = threads[run['threadId']]
             launched = thread.get('createdBy') == 'agent' and thread.get('creationSource') == 'server'
             first_row = db.execute("SELECT substr(json_extract(payload_json,'$.text'),1,100000) FROM orchestration_v2_projection_messages WHERE thread_id=? AND role='user' ORDER BY created_at,message_id LIMIT 1", (thread['id'],)).fetchone() if launched else None
             first = first_row[0] or '' if first_row else ''
-            human_ids = [row[0] for row in db.execute("SELECT message_id FROM orchestration_v2_projection_messages WHERE thread_id=? AND role='user' ORDER BY created_at,message_id", (thread['id'],))] if launched else []
+            human_ids = [row[0] for row in db.execute("SELECT message_id FROM orchestration_v2_projection_messages WHERE thread_id=? AND role='user' ORDER BY created_at,message_id", (thread['id'],))]
             captured.append(dict(threadId=thread['id'], projectId=thread['projectId'], runId=run['id'],
+                                 status=run['status'],
                                  title=thread['title'], owner=dict(providerInstanceId=run.get('providerInstanceId'), createdBy=thread.get('createdBy'), creationSource=thread.get('creationSource')),
                                  lane=is_lane(thread, first), userMessageIds=human_ids))
     value = dict(releaseId=config['releaseId'], environmentId=(rt.state_dir / 'environment-id').read_text().strip(),
@@ -119,11 +137,16 @@ def recover_running(config, captured, rt, root):
             continue
         result = dict(threadId=row['threadId'], runId=row['runId'], title=row['title'], owner=row['owner'])
         try:
-            if not row['lane']:
-                raise ReleaseHeld('Non-lane chat recorded and left alone')
             if row['threadId'] == config['threadId']:
                 raise ReleaseHeld('Owning thread uses its existing stable continuation identity')
             detail = rt._detail(row['threadId'])
+            existing = [run for run in detail['runs'] if run.get('restartContinuationOfRunId') == row['runId']]
+            if existing:
+                latest = max(existing, key=lambda run: run.get('ordinal', 0))
+                result.update(status='observed', continuationRunId=latest['id'], continuationStatus=latest['status'])
+                write_once(receipt_path, result)
+                results.append(result)
+                continue
             source = next((r for r in detail['runs'] if r['id'] == row['runId']), None)
             if source is None or source.get('status') not in {'cancelled', 'interrupted'} or not source.get('completedAt'):
                 raise ReleaseHeld('Source was not cancelled by this release')
@@ -134,11 +157,17 @@ def recover_running(config, captured, rt, root):
                 if message.get('role') == 'user' and message['id'] not in row.get('userMessageIds', []):
                     if not message.get('createdAt') or dt.datetime.fromisoformat(message['createdAt'].replace('Z', '+00:00')) >= cancelled:
                         raise ReleaseHeld('Human message after cancellation; leave the thread alone')
-            first = next((m.get('text', '') for m in detail.get('messages', []) if m.get('role') == 'user'), '')
-            if not is_lane(detail['thread'], first):
-                raise ReleaseHeld('Lane ownership changed or is no longer verified')
+            fence_path = rt.state_dir.parent / 'runtime/update-checkpoint.json'
+            fence = json.loads(fence_path.read_text())
+            if (fence.get('version') != 1 or row['runId'] in fence.get('heldRunIds', [])
+                    or row['runId'] not in fence.get('authorizedRunIds', [])):
+                raise ReleaseHeld('Source checkpoint is held or not authorized; reconcile before continuing')
+            owner = row.get('owner')
+            if isinstance(owner, dict) and source.get('providerInstanceId') != owner.get('providerInstanceId'):
+                raise ReleaseHeld('Captured source account changed')
             lane_config = dict(config, threadId=row['threadId'], projectId=row['projectId'], sourceRunId=row['runId'],
-                               userMessageIds=human_messages(detail), releaseId=config['releaseId'] + ':' + row['threadId'] + ':' + row['runId'],
+                               userMessageIds=row.get('userMessageIds', []), restartSource=True,
+                               releaseId=config['releaseId'] + ':' + row['threadId'] + ':' + row['runId'],
                                continuationText='Continue from your checkpoint; you were cancelled by a T3 release, not by a decision. This is the same task with no new authority. Read your current checkpoint, receipts and holds first. Reconcile any uncertain action before continuing; never replay confirmed saves, sends or other writes. Preserve STOP controls and all existing client and security limits.')
             command = continuation(lane_config, detail)
             receipt = rt._dispatch_once(command, 'release-lane-' + lane_config['releaseId'])
