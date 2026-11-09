@@ -248,9 +248,9 @@ backup() {
   local db="$T3_HOME/userdata/state.sqlite" out="$RUN_DIR/t3-home/userdata/state.sqlite"
   real_file "$db" "live SQLite database"
   if [[ "${T3CODE_DEPLOY_CODE_ONLY:-0}" == 1 ]]; then
-    storage clone "$db" "$out" >>"$LOG_PATH" 2>&1 || fail "SQLite APFS clone failed"
+    storage snapshot "$db" "$out" >>"$LOG_PATH" 2>&1 || fail "SQLite APFS snapshot failed"
     if [[ -e "$T3_HOME/userdata/statev2.sqlite" ]]; then
-      storage clone "$T3_HOME/userdata/statev2.sqlite" "$RUN_DIR/t3-home/userdata/statev2.sqlite" >>"$LOG_PATH" 2>&1 || fail "current SQLite APFS clone failed"
+      storage snapshot "$T3_HOME/userdata/statev2.sqlite" "$RUN_DIR/t3-home/userdata/statev2.sqlite" >>"$LOG_PATH" 2>&1 || fail "current SQLite APFS snapshot failed"
     fi
   fi
   if [[ "${T3CODE_DEPLOY_CODE_ONLY:-0}" != 1 && -d "$APP_SUPPORT_PATH" ]]; then plan "Backing up Electron support data with APFS clones."; storage clone "$APP_SUPPORT_PATH" "$RUN_DIR/application-support" >>"$LOG_PATH" 2>&1 || fail "Electron support APFS clone failed"; fi
@@ -575,9 +575,11 @@ deploy() {
     /usr/bin/python3 "$SOURCE_ROOT/scripts/macos-active-checkpoint.py" --prepare >>"$LOG_PATH" 2>&1 || fail "active checkpoint preparation failed"
   fi
   RESTART_OLD_ON_FAILURE=1; stop_existing "$old"
-  storage checkpoint "$T3_HOME/userdata/state.sqlite" >>"$LOG_PATH" 2>&1 || fail "quiescent SQLite checkpoint failed"
-  if [[ -e "$T3_HOME/userdata/statev2.sqlite" ]]; then
-    storage checkpoint "$T3_HOME/userdata/statev2.sqlite" >>"$LOG_PATH" 2>&1 || fail "current quiescent SQLite checkpoint failed"
+  if [[ "${T3CODE_DEPLOY_CODE_ONLY:-0}" != 1 ]]; then
+    storage checkpoint "$T3_HOME/userdata/state.sqlite" >>"$LOG_PATH" 2>&1 || fail "quiescent SQLite checkpoint failed"
+    if [[ -e "$T3_HOME/userdata/statev2.sqlite" ]]; then
+      storage checkpoint "$T3_HOME/userdata/statev2.sqlite" >>"$LOG_PATH" 2>&1 || fail "current quiescent SQLite checkpoint failed"
+    fi
   fi
   backup; space_gate "$T3_HOME"
   app_parent="$(dirname "$APP_PATH")"; app_name="$(basename "$APP_PATH" .app)"

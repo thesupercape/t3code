@@ -14,6 +14,50 @@ spec.loader.exec_module(storage)
 
 
 class StorageTests(unittest.TestCase):
+    @unittest.skipUnless(sys.platform == 'darwin', 'APFS integration requires Darwin')
+    def test_snapshot_refuses_a_source_that_changes_between_clones(self):
+        with tempfile.TemporaryDirectory(prefix='t3-changing-snapshot-') as directory:
+            original, backup = Path(directory) / 'state.sqlite', Path(directory) / 'rollback.sqlite'
+            with closing(sqlite3.connect(original)) as writer:
+                writer.execute('CREATE TABLE messages(value TEXT)')
+                writer.commit()
+                real_clone = storage.clone
+                def clone_then_change(source, target):
+                    real_clone(source, target)
+                    writer.execute("INSERT INTO messages VALUES('changed')")
+                    writer.commit()
+                with patch.object(storage, 'clone', side_effect=clone_then_change):
+                    with self.assertRaisesRegex(RuntimeError, 'changed while copying'):
+                        storage.snapshot(original, backup)
+                self.assertEqual(writer.execute('SELECT count(*) FROM messages').fetchone()[0], 1)
+
+    @unittest.skipUnless(sys.platform == 'darwin', 'APFS integration requires Darwin')
+    def test_snapshot_preserves_an_external_reader_and_pending_wal_without_writing_source(self):
+        with tempfile.TemporaryDirectory(prefix='t3-reader-snapshot-') as directory:
+            original, backup = Path(directory) / 'state.sqlite', Path(directory) / 'rollback.sqlite'
+            with closing(sqlite3.connect(original)) as writer:
+                writer.execute('PRAGMA journal_mode=WAL')
+                writer.execute('PRAGMA wal_autocheckpoint=0')
+                writer.execute('CREATE TABLE messages(value TEXT)')
+                writer.execute("INSERT INTO messages VALUES('before')")
+                writer.commit()
+                with closing(sqlite3.connect(original.as_uri() + '?mode=ro', uri=True)) as reader:
+                    reader.execute('BEGIN')
+                    self.assertEqual(reader.execute('SELECT count(*) FROM messages').fetchone()[0], 1)
+                    writer.execute("INSERT INTO messages VALUES('after')")
+                    writer.commit()
+                    writer.close()
+                    wal = Path(str(original) + '-wal')
+                    before = original.read_bytes(), wal.read_bytes()
+                    storage.snapshot(original, backup)
+                    self.assertEqual((original.read_bytes(), wal.read_bytes()), before)
+                    self.assertEqual(reader.execute('SELECT count(*) FROM messages').fetchone()[0], 1)
+                    storage.verify(backup)
+                    with closing(sqlite3.connect(backup.as_uri() + '?mode=ro&immutable=1', uri=True)) as saved:
+                        self.assertEqual(saved.execute('SELECT count(*) FROM messages').fetchone()[0], 2)
+                    with self.assertRaisesRegex(RuntimeError, 'already exists'):
+                        storage.snapshot(original, backup)
+
     def test_startup_reserves_separate_database_copy_only_when_needed(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

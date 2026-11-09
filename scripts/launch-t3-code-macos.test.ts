@@ -210,7 +210,7 @@ describe("launch-t3-code-macos", () => {
     assert.notInclude(source, "VACUUM INTO");
     assert.include(source, 'storage checkpoint "$T3_HOME/userdata/state.sqlite"');
     assert.include(source, 'storage verify "$RUN_DIR/t3-home/userdata/state.sqlite"');
-    assert.include(source, 'storage clone "$db" "$out"');
+    assert.include(source, 'storage snapshot "$db" "$out"');
     assert.include(source, "T3_HOME");
     assert.include(source, "APP_SUPPORT_PATH");
     assert.notMatch(source, /\b(?:pkill|pgrep|killall)\b/);

@@ -72,9 +72,34 @@ def checkpoint(database):
     with closing(sqlite3.connect(database)) as db, db:
         result = db.execute('PRAGMA wal_checkpoint(TRUNCATE)').fetchone()
         if result not in ((0, 0, 0), (0, -1, -1)):
-            raise RuntimeError("Quiescent SQLite checkpoint incomplete")
+            raise RuntimeError(f"Quiescent SQLite checkpoint incomplete: busy/log/checkpointed={result}")
     if wal.exists() and wal.stat().st_size:
         raise RuntimeError("SQLite WAL still contains writes")
+
+
+def snapshot(database, destination):
+    database, destination = Path(database), Path(destination)
+    wal = Path(str(database) + '-wal')
+    if database.is_symlink() or not database.is_file() or wal.is_symlink():
+        raise RuntimeError('SQLite snapshot source must be real files')
+    if destination.exists() or destination.is_symlink() or Path(str(destination) + '-wal').exists():
+        raise RuntimeError('SQLite snapshot destination already exists')
+    def identity(path):
+        if not path.exists():
+            return None
+        stat = path.stat()
+        return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
+    before = identity(database), identity(wal)
+    require_capacity(destination.parent, (before[1][2] if before[1] else 0) * 2 + METADATA_RESERVE)
+    clone(database, destination)
+    if before[1] and before[1][2]:
+        clone(wal, Path(str(destination) + '-wal'))
+    if before != (identity(database), identity(wal)):
+        raise RuntimeError('SQLite snapshot source changed while copying; retain partial copy')
+    # T3's writer is stopped, but unrelated read-only snapshots may still pin its WAL.
+    # Recover only the private copy. Never truncate or mutate the live source.
+    checkpoint(destination)
+    destination.chmod(0o600)
 
 
 def verify(database):
@@ -124,7 +149,7 @@ def retire_previous(current, previous_app, app):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
-    parser.add_argument('operation', choices=['capacity', 'startup', 'clone', 'checkpoint', 'verify', 'retire'])
+    parser.add_argument('operation', choices=['capacity', 'startup', 'clone', 'snapshot', 'checkpoint', 'verify', 'retire'])
     parser.add_argument('path')
     parser.add_argument('destination', nargs='?')
     parser.add_argument('--allocation', type=int, default=0)
@@ -140,6 +165,10 @@ if __name__ == '__main__':
         clone(args.path, args.destination)
     elif args.operation == 'checkpoint':
         checkpoint(args.path)
+    elif args.operation == 'snapshot':
+        if not args.destination:
+            parser.error('snapshot requires destination')
+        snapshot(args.path, args.destination)
     elif args.operation == 'verify':
         verify(args.path)
     else:

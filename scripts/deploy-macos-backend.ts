@@ -1107,17 +1107,17 @@ export const backupDatabase = async (dbPath: string, destination: string): Promi
   if (await optionalLstat(destination)) fail("Database rollback already exists.");
   const pendingWal = await optionalLstat(`${dbPath}-wal`);
   await requireCapacity(NodePath.dirname(destination), (pendingWal?.size ?? 0) * 2 + 1024 * 1024);
-  // The caller has stopped T3 and unloaded its launch agent before checkpointing.
-  const checkpoint = await requireCommandSuccess(
-    "sqlite3",
-    [dbPath, "PRAGMA busy_timeout=5000; PRAGMA wal_checkpoint(TRUNCATE);"],
-    "quiescent SQLite checkpoint",
+  // Stop the writer, then recover a private DB+WAL clone without evicting other readers.
+  await requireCommandSuccess(
+    "/usr/bin/python3",
+    [
+      NodePath.join(NodePath.dirname(NodeURL.fileURLToPath(import.meta.url)), "macos-storage.py"),
+      "snapshot",
+      dbPath,
+      destination,
+    ],
+    "quiescent SQLite snapshot",
   );
-  const row = checkpoint.trim().split(/\r?\n/).at(-1);
-  if (row !== "0|0|0" && row !== "0|-1|-1") fail("SQLite checkpoint is incomplete.");
-  const wal = await optionalLstat(`${dbPath}-wal`);
-  if (wal && wal.size !== 0) fail("SQLite WAL still contains writes.");
-  await forceClone(dbPath, destination);
   await NodeFSP.chmod(destination, 0o600);
 };
 

@@ -235,7 +235,7 @@ describe("deploy-macos-backend guards", () => {
 
   // oxlint-disable-next-line t3code/no-global-process-runtime -- Native clone support belongs to the host filesystem, not an injected Effect platform.
   it.skipIf(NodeOS.platform() !== "darwin")(
-    "clones a checkpointed SQLite rollback and keeps later writes independent",
+    "clones a WAL rollback without evicting an external reader and keeps later writes independent",
     async () => {
       await withTempDirectory(async (root) => {
         const source = NodePath.join(root, "source.sqlite");
@@ -244,19 +244,25 @@ describe("deploy-macos-backend guards", () => {
         database.exec(
           "PRAGMA journal_mode=WAL; CREATE TABLE saved(value TEXT); INSERT INTO saved VALUES ('saved reply');",
         );
+        const reader = new NodeSqlite.DatabaseSync(source, { readOnly: true });
+        reader.exec("BEGIN");
+        expect(reader.prepare("SELECT count(*) AS n FROM saved").get()).toEqual({ n: 1 });
+        database.exec("INSERT INTO saved VALUES ('new reply');");
         await backupDatabase(source, backup);
         await verifyDatabaseBackup(backup);
         database.exec("INSERT INTO saved VALUES ('later reply');");
         const clone = new NodeSqlite.DatabaseSync(backup, { readOnly: true });
         try {
-          expect(clone.prepare("SELECT count(*) AS n FROM saved").get()).toEqual({ n: 1 });
+          expect(clone.prepare("SELECT count(*) AS n FROM saved").get()).toEqual({ n: 2 });
+          expect(reader.prepare("SELECT count(*) AS n FROM saved").get()).toEqual({ n: 1 });
           expect(clone.prepare("PRAGMA integrity_check").get()).toEqual({ integrity_check: "ok" });
           expect((await NodeFSP.stat(source)).ino).not.toBe((await NodeFSP.stat(backup)).ino);
-          expect(database.prepare("SELECT count(*) AS n FROM saved").get()).toEqual({ n: 2 });
+          expect(database.prepare("SELECT count(*) AS n FROM saved").get()).toEqual({ n: 3 });
           expect((await NodeFSP.stat(backup)).mode & 0o777).toBe(0o600);
           await expect(backupDatabase(source, backup)).rejects.toThrow("already exists");
         } finally {
           clone.close();
+          reader.close();
           database.close();
         }
       });
