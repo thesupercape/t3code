@@ -44,6 +44,8 @@ import {
   type OrchestratorMcpThreadListItem,
   type OrchestratorMcpThreadListResult,
   type OrchestratorMcpThreadReadInput,
+  type OrchestratorMcpRunRecoveryInput,
+  type OrchestratorMcpRunRecoveryResult,
   type OrchestratorMcpThreadReadResult,
   type OrchestratorMcpThreadRun,
   type OrchestratorMcpThreadSendInput,
@@ -208,6 +210,10 @@ export interface OrchestratorMcpServiceShape {
     scope: McpInvocationScope,
     input: OrchestratorMcpThreadReadInput,
   ) => Effect.Effect<OrchestratorMcpThreadReadResult, OrchestratorMcpFailure>;
+  readonly runRecovery: (
+    scope: McpInvocationScope,
+    input: OrchestratorMcpRunRecoveryInput,
+  ) => Effect.Effect<OrchestratorMcpRunRecoveryResult, OrchestratorMcpFailure>;
   readonly sendToThread: (
     scope: McpInvocationScope,
     input: OrchestratorMcpThreadSendInput,
@@ -3038,6 +3044,115 @@ const make = Effect.gen(function* () {
         nextCursor,
         total: filtered.length,
       } satisfies OrchestratorMcpThreadListResult;
+    }),
+    runRecovery: Effect.fn("OrchestratorMcpService.runRecovery")(function* (scope, input) {
+      yield* requireCapability(scope);
+      const shell = yield* threadManagement
+        .getThreadShell(input.threadId)
+        .pipe(Effect.mapError(threadManagementFailure));
+      if (shell === null || shell.deletedAt !== null) {
+        return yield* threadNotFound(
+          threadManagement,
+          input.threadId,
+          `Thread ${input.threadId} is no longer available.`,
+        );
+      }
+      const { runs } = yield* threadManagement
+        .getThreadRecords(input.threadId, ["runs"])
+        .pipe(Effect.mapError(threadManagementFailure));
+      const matching = runs
+        .filter((run) => input.runId === undefined || run.id === input.runId)
+        .toSorted((left, right) => right.ordinal - left.ordinal);
+      const selectedRunIds = matching.slice(0, 20).map((run) => run.id);
+      const records = yield* threadManagement
+        .getThreadRecords(
+          input.threadId,
+          ["turnItems", "subagents", "runtimeRequests", "nodes", "providerTurns"],
+          {
+            turnItemRunIds: selectedRunIds,
+            subagentRunIds: selectedRunIds,
+            runtimeRequestStatuses: ["pending"],
+          },
+        )
+        .pipe(Effect.mapError(threadManagementFailure));
+      return {
+        threadId: shell.id,
+        runs: matching.slice(0, 20).map((run) => {
+          const toolCalls = records.turnItems
+            .filter(
+              (item) =>
+                item.runId === run.id &&
+                [
+                  "dynamic_tool",
+                  "command_execution",
+                  "file_change",
+                  "image_generation",
+                  "file_search",
+                  "web_search",
+                ].includes(item.type),
+            )
+            .map((item) => {
+              const resultKnown =
+                item.status === "completed" &&
+                (item.type === "dynamic_tool"
+                  ? item.output !== undefined || item.outputOmitted === true
+                  : item.type === "command_execution"
+                    ? item.exitCode !== undefined
+                    : true);
+              return {
+                itemId: item.id,
+                callId: item.nativeItemRef?.nativeId ?? item.id,
+                type: item.type,
+                status: item.status,
+                resultKnown,
+                outcome: resultKnown ? ("known" as const) : ("unknown" as const),
+                mayHaveExternalEffects: !["file_search", "web_search"].includes(item.type),
+              };
+            });
+          const nodeIds = new Set(
+            records.nodes.filter((node) => node.runId === run.id).map((node) => node.id),
+          );
+          const children = records.subagents.filter((child) => child.runId === run.id);
+          const pendingRequests = records.runtimeRequests.filter(
+            (request) => request.status === "pending" && nodeIds.has(request.nodeId),
+          );
+          return {
+            ...threadRun(run),
+            ...(run.recovery === undefined
+              ? {}
+              : {
+                  recovery: {
+                    ...run.recovery,
+                    updatedAt: DateTime.formatIso(run.recovery.updatedAt),
+                  },
+                }),
+            restartContinuationOfRunId: run.restartContinuationOfRunId ?? null,
+            continuationRunId:
+              runs.find((candidate) => candidate.restartContinuationOfRunId === run.id)?.id ?? null,
+            userStopEvidence: run.recovery?.status === "stopped_by_user",
+            providerTurnAccepted: records.providerTurns.some(
+              (turn) => nodeIds.has(turn.nodeId) && turn.startedAt !== null,
+            ),
+            saveOrSendUncertain: toolCalls.some(
+              (call) => !call.resultKnown && call.mayHaveExternalEffects,
+            ),
+            detailsTruncated:
+              toolCalls.length > 100 || children.length > 100 || pendingRequests.length > 100,
+            toolCalls: toolCalls.slice(0, 100),
+            children: children.slice(0, 100).map((child) => ({
+              childAgentId: child.id,
+              childThreadId: child.childThreadId,
+              status: child.status,
+            })),
+            pendingRequests: pendingRequests.slice(0, 100).map((request) => ({
+              requestId: request.id,
+              kind: request.kind,
+              status: request.status,
+            })),
+          };
+        }),
+        hasMore: matching.length > 20,
+      } satisfies OrchestratorMcpRunRecoveryResult;
     }),
     readThread: Effect.fn("OrchestratorMcpService.readThread")(function* (scope, input) {
       const { parent, target, shell } = yield* loadReadableThread(scope, input.threadId);

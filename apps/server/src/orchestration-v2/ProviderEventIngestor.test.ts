@@ -194,6 +194,9 @@ function threadCreatedEvent(
       id: threadId,
       projectId,
       title: "Provider event ingestor",
+      sectionId: null,
+      sectionManualOverride: false,
+      childrenExpanded: false,
       providerInstanceId: modelSelection.instanceId,
       modelSelection: modelSelection,
       runtimeMode: "full-access",
@@ -229,6 +232,297 @@ function threadCreatedEvent(
 }
 
 const layer = it.layer(layerTest);
+
+it.effect.each([
+  {
+    status: "reconciling",
+    unknownCallIds: [],
+    childAgentIds: [],
+    pendingRequestIds: [],
+    expected: "resumed",
+  },
+  {
+    status: "reconciling",
+    unknownCallIds: ["unknown-call"],
+    childAgentIds: [],
+    pendingRequestIds: [],
+    expected: "reconciling",
+  },
+  {
+    status: "reconciling",
+    unknownCallIds: [],
+    childAgentIds: ["child"],
+    pendingRequestIds: [],
+    expected: "reconciling",
+  },
+  {
+    status: "reconciling",
+    unknownCallIds: [],
+    childAgentIds: [],
+    pendingRequestIds: ["security"],
+    expected: "reconciling",
+  },
+  {
+    status: "stopped_by_user",
+    unknownCallIds: [],
+    childAgentIds: [],
+    pendingRequestIds: [],
+    expected: "stopped_by_user",
+  },
+] as const)(
+  "persists accepted recovery without changing the run lifecycle: $expected $status $unknownCallIds $childAgentIds $pendingRequestIds",
+  (fixture) =>
+    Effect.gen(function* () {
+      const now = yield* DateTime.now;
+      const sink = yield* EventSink.EventSinkV2;
+      const ids = yield* IdAllocator.IdAllocatorV2;
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const ingestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
+      const created = yield* threadCreatedEvent(now);
+      const run: OrchestrationV2Run = {
+        id: RunId.make("recovery-accepted"),
+        threadId: created.threadId,
+        ordinal: 1,
+        providerInstanceId: modelSelection.instanceId,
+        modelSelection,
+        providerThreadId: ProviderThreadId.make("recovery-provider-thread"),
+        userMessageId: MessageId.make("recovery-message"),
+        rootNodeId: NodeId.make("recovery-node"),
+        activeAttemptId: RunAttemptId.make("recovery-attempt"),
+        status: "running",
+        requestedAt: now,
+        startedAt: now,
+        completedAt: null,
+        checkpointId: null,
+        contextHandoffId: null,
+        recovery: {
+          status: fixture.status,
+          updatedAt: now,
+          unknownCallIds: fixture.unknownCallIds,
+          childAgentIds: fixture.childAgentIds,
+          pendingRequestIds: fixture.pendingRequestIds,
+        },
+      };
+      yield* sink.write({
+        events: [
+          created,
+          {
+            id: yield* ids.allocate.event({ threadId: created.threadId }),
+            type: "run.created",
+            threadId: created.threadId,
+            occurredAt: now,
+            payload: run,
+          },
+        ],
+      });
+      const stored = yield* ingestor.ingestNormalized({
+        threadId: created.threadId,
+        runId: run.id,
+        providerInstanceId: modelSelection.instanceId,
+        providerSessionId: yield* ids.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId: created.threadId,
+        }),
+        event: {
+          type: "provider_turn.updated",
+          driver: CODEX_DRIVER,
+          providerTurn: {
+            id: ProviderTurnId.make("recovery-turn"),
+            providerThreadId: run.providerThreadId!,
+            nodeId: run.rootNodeId!,
+            runAttemptId: run.activeAttemptId,
+            nativeTurnRef: {
+              driver: CODEX_DRIVER,
+              nativeId: "accepted-native",
+              strength: "strong",
+            },
+            ordinal: 1,
+            status: "running",
+            startedAt: now,
+            completedAt: null,
+          },
+        },
+      });
+      const persisted = (yield* store.getThreadProjection(created.threadId)).runs[0]!;
+      assert.strictEqual(persisted.recovery?.status, fixture.expected);
+      assert.strictEqual(persisted.status, "running");
+      assert.strictEqual(
+        stored.some(({ event }) => event.type === "run.updated"),
+        fixture.expected === "resumed",
+      );
+    }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect.each([
+  { status: "completed", proof: true, foreign: false, stopped: false, cleared: true },
+  { status: "completed", proof: false, foreign: false, stopped: false, cleared: false },
+  {
+    status: "completed",
+    proof: false,
+    outputOnly: true,
+    foreign: false,
+    stopped: false,
+    cleared: false,
+  },
+  { status: "cancelled", proof: true, foreign: false, stopped: false, cleared: false },
+  { status: "failed", proof: true, foreign: false, stopped: false, cleared: false },
+  { status: "completed", proof: true, foreign: true, stopped: false, cleared: false },
+  { status: "completed", proof: true, foreign: false, stopped: true, cleared: false },
+  {
+    status: "completed",
+    proof: true,
+    foreign: false,
+    stopped: false,
+    cleared: true,
+    accepted: true,
+    security: false,
+  },
+  {
+    status: "completed",
+    proof: true,
+    foreign: false,
+    stopped: false,
+    cleared: true,
+    accepted: true,
+    security: true,
+  },
+] as const)(
+  "settles only authoritative completed recovery calls: $status $proof $foreign $stopped",
+  (fixture) =>
+    Effect.gen(function* () {
+      const now = yield* DateTime.now;
+      const sink = yield* EventSink.EventSinkV2;
+      const ids = yield* IdAllocator.IdAllocatorV2;
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const ingestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
+      const created = yield* threadCreatedEvent(now);
+      const run: OrchestrationV2Run = {
+        id: RunId.make("recovery-call"),
+        threadId: created.threadId,
+        ordinal: 1,
+        providerInstanceId: modelSelection.instanceId,
+        modelSelection,
+        providerThreadId: ProviderThreadId.make("recovery-provider-thread"),
+        userMessageId: MessageId.make("recovery-message"),
+        rootNodeId: NodeId.make("recovery-node"),
+        activeAttemptId: RunAttemptId.make("recovery-attempt"),
+        status: "running",
+        requestedAt: now,
+        startedAt: now,
+        completedAt: null,
+        checkpointId: null,
+        contextHandoffId: null,
+        recovery: {
+          status: fixture.stopped ? "stopped_by_user" : "reconciling",
+          updatedAt: now,
+          unknownCallIds: ["original-call"],
+          childAgentIds: [],
+          pendingRequestIds: "security" in fixture && !fixture.security ? [] : ["security"],
+        },
+      };
+      const item: OrchestrationV2TurnItem = {
+        id: TurnItemId.make("recovery-item"),
+        threadId: created.threadId,
+        runId: run.id,
+        nodeId: run.rootNodeId,
+        providerThreadId: run.providerThreadId,
+        providerTurnId: ProviderTurnId.make("original-turn"),
+        nativeItemRef: { driver: CODEX_DRIVER, nativeId: "original-call", strength: "strong" },
+        parentItemId: null,
+        ordinal: 1,
+        status: "interrupted",
+        title: null,
+        startedAt: now,
+        completedAt: now,
+        updatedAt: now,
+        type: "command_execution",
+        input: "fixture",
+      };
+      yield* sink.write({
+        events: [
+          created,
+          {
+            id: yield* ids.allocate.event({ threadId: created.threadId }),
+            type: "run.created",
+            threadId: created.threadId,
+            occurredAt: now,
+            payload: run,
+          },
+          {
+            id: yield* ids.allocate.event({ threadId: created.threadId }),
+            type: "turn-item.updated",
+            threadId: created.threadId,
+            occurredAt: now,
+            payload: item,
+          },
+        ],
+      });
+      if ("accepted" in fixture) {
+        yield* sink.write({
+          events: [
+            {
+              id: yield* ids.allocate.event({ threadId: created.threadId }),
+              type: "provider-turn.updated",
+              threadId: created.threadId,
+              occurredAt: now,
+              payload: {
+                id: ProviderTurnId.make("accepted-recovery-turn"),
+                providerThreadId: run.providerThreadId!,
+                nodeId: run.rootNodeId!,
+                runAttemptId: run.activeAttemptId,
+                nativeTurnRef: {
+                  driver: CODEX_DRIVER,
+                  nativeId: "accepted-native",
+                  strength: "strong",
+                },
+                ordinal: 2,
+                status: "running",
+                startedAt: now,
+                completedAt: null,
+              },
+            },
+          ],
+        });
+      }
+      yield* ingestor.ingestNormalized({
+        threadId: created.threadId,
+        runId: run.id,
+        providerInstanceId: modelSelection.instanceId,
+        providerSessionId: yield* ids.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId: created.threadId,
+        }),
+        event: {
+          type: "turn_item.updated",
+          driver: CODEX_DRIVER,
+          turnItem: {
+            ...item,
+            status: fixture.status,
+            providerTurnId: fixture.foreign
+              ? ProviderTurnId.make("foreign-turn")
+              : item.providerTurnId,
+            ...(fixture.proof ? { output: "retained result", exitCode: 0 } : {}),
+            ...("outputOnly" in fixture ? { output: "partial output is not an exit result" } : {}),
+          },
+        },
+      });
+      const persisted = (yield* store.getThreadProjection(created.threadId)).runs[0]!;
+      assert.deepEqual(
+        persisted.recovery?.unknownCallIds,
+        fixture.cleared ? [] : ["original-call"],
+      );
+      assert.deepEqual(persisted.recovery?.pendingRequestIds, run.recovery!.pendingRequestIds);
+      assert.strictEqual(
+        persisted.recovery?.status,
+        fixture.stopped
+          ? "stopped_by_user"
+          : "accepted" in fixture && !fixture.security
+            ? "resumed"
+            : "reconciling",
+      );
+      assert.strictEqual(persisted.status, "running");
+    }).pipe(Effect.provide(layerTest)),
+);
 
 it.effect("refreshes the failing instance snapshot after a committed usage_limit terminal", () =>
   Effect.scoped(

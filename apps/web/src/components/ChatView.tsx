@@ -1,3 +1,4 @@
+import { RunRecoveryStatus } from "./chat/RunRecoveryStatus";
 import { OTIS_THREAD_ID } from "@t3tools/contracts";
 import { OtisChromeHost } from "./otis/OtisChromeHost";
 import { otisEnabled } from "./otis/otisEnabled";
@@ -3455,6 +3456,7 @@ export default function ChatView(props: ChatViewProps) {
               {...conversationArea}
               className="relative flex min-h-0 flex-1 flex-col bg-background"
             >
+              <RunRecoveryStatus runs={serverProjection?.runs ?? []} />
               <WorkspaceMutationIdContext value={workspaceMutationId}>
                 <ThreadTimeline
                   pendingApprovals={pendingApprovals}

@@ -24,7 +24,7 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { restartContinuationRun } from "./RestartContinuation.ts";
-import { makeUpdateCheckpointAccess, uncertainUpdateRuns } from "./UpdateCheckpoint.ts";
+import { liveRunRecovery, makeUpdateCheckpointAccess } from "./UpdateCheckpoint.ts";
 import { isBufferedProviderNotification } from "./NotificationMailbox.ts";
 import { queuedRunsInDeliveryOrder } from "./QueuedRunOrder.ts";
 import {
@@ -214,16 +214,6 @@ export const make = Effect.gen(function* () {
       continueAfterRestart: boolean,
       stoppedThisPass: ReadonlyMap<string, RecoverySession> = new Map(),
     ) {
-      if (trigger === "startup" && (yield* updateCheckpoint.read("")) !== undefined) {
-        const uncertain = new Set(uncertainUpdateRuns(projection));
-        const held = new Set<string>();
-        for (const run of projection.runs) {
-          const decision = yield* updateCheckpoint.read(run.id);
-          if (decision === "held" || (decision === "continue" && uncertain.has(run.id)))
-            held.add(run.id);
-        }
-        yield* updateCheckpoint.hold([...held]);
-      }
       const now = yield* DateTime.now;
       let runs = [] as Array<OrchestrationV2ThreadProjection["runs"][number]>;
       for (const run of nonterminalRuns(projection)) {
@@ -490,7 +480,13 @@ export const make = Effect.gen(function* () {
           runId: run.id,
           providerInstanceId: run.providerInstanceId,
           occurredAt: now,
-          payload: { ...run, status: "cancelled", queuePosition: null, completedAt: now },
+          payload: {
+            ...run,
+            status: "cancelled",
+            queuePosition: null,
+            completedAt: now,
+            recovery: liveRunRecovery(projection, run, now),
+          },
         });
         for (const attempt of projection.attempts.filter(
           (candidate) =>
@@ -791,9 +787,7 @@ export const make = Effect.gen(function* () {
           ? undefined
           : yield* updateCheckpoint.read(continuationRun.id);
       const effects: Array<EffectOutbox.PendingOrchestrationEffectV2> =
-        continuationRun &&
-        checkpoint !== "held" &&
-        (continueAfterRestart || checkpoint === "continue")
+        continuationRun && (continueAfterRestart || checkpoint !== undefined)
           ? [
               {
                 id: `effect:restart-continuation:${continuationRun.id}`,
@@ -971,9 +965,8 @@ export const make = Effect.gen(function* () {
           const run = restartContinuationRun(projection, yield* DateTime.now);
           if (!run) return;
           const checkpoint = yield* updateCheckpoint.read(run.id);
-          if (checkpoint === "held") return;
           if (
-            checkpoint !== "continue" &&
+            checkpoint === undefined &&
             !resolveProjectSettings(enabled, projection.thread.projectId).settings
               .continueThreadsAfterServerUpdate
           )

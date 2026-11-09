@@ -5,6 +5,84 @@ import * as Schema from "effect/Schema";
 import * as Layer from "effect/Layer";
 import * as ServerConfig from "../config.ts";
 import type { ProjectionRuntimeRecoveryState } from "./ProjectionStore.ts";
+import type { OrchestrationV2Run } from "@t3tools/contracts";
+import type * as DateTime from "effect/DateTime";
+
+/** Recovery is derived from the committed journal, never the update snapshot. */
+export function liveRunRecovery(
+  projection: Pick<ProjectionRuntimeRecoveryState, "turnItems" | "runtimeRequests" | "subagents"> &
+    Partial<Pick<ProjectionRuntimeRecoveryState, "providerThreads">>,
+  run: OrchestrationV2Run,
+  now: DateTime.Utc,
+): NonNullable<OrchestrationV2Run["recovery"]> {
+  const uncertain = new Set([
+    "pending",
+    "running",
+    "waiting",
+    "starting",
+    "interrupted",
+    "cancelled",
+    "failed",
+  ]);
+  const items = projection.turnItems.filter((item) => item.runId === run.id);
+  const unknownCallIds = [
+    ...new Set([
+      ...(run.recovery?.unknownCallIds ?? []),
+      ...items
+        .filter(
+          (item) =>
+            uncertain.has(item.status) &&
+            ["command_execution", "dynamic_tool", "file_change", "image_generation"].includes(
+              item.type,
+            ),
+        )
+        .map((item) => item.nativeItemRef?.nativeId ?? item.id),
+    ]),
+  ];
+  const childAgentIds = [
+    ...new Set([
+      ...(run.recovery?.childAgentIds ?? []),
+      ...projection.subagents
+        .filter((child) => child.runId === run.id && uncertain.has(child.status))
+        .map((child) => child.id),
+      ...items.flatMap((item) =>
+        item.type === "subagent" && uncertain.has(item.status) ? [item.subagentId] : [],
+      ),
+      ...(projection.providerThreads ?? [])
+        .filter((thread) => thread.id === run.providerThreadId)
+        .flatMap((thread) =>
+          (thread.pendingBackgroundTasks ?? [])
+            .filter((task) => task.kind === "subagent")
+            .map((task) => task.taskId),
+        ),
+    ]),
+  ];
+  const pendingRequestIds = [
+    ...new Set([
+      ...(run.recovery?.pendingRequestIds ?? []),
+      ...projection.runtimeRequests
+        .filter((request) => request.status === "pending")
+        .map((request) => request.id),
+      ...items.flatMap((item) =>
+        item.type === "secret_request" &&
+        (item.secretStatus === "pending" || item.secretStatus === "cancelled")
+          ? [item.id]
+          : [],
+      ),
+    ]),
+  ];
+  return {
+    status:
+      run.recovery?.status === "stopped_by_user" ||
+      items.some((item) => item.type === "run_interrupt_request")
+        ? "stopped_by_user"
+        : "reconciling",
+    updatedAt: now,
+    unknownCallIds,
+    childAgentIds,
+    pendingRequestIds,
+  };
+}
 
 const decodeJson = Schema.decodeEffect(Schema.fromJsonString(Schema.Unknown));
 const decodeCheckpoint = Schema.decodeEffect(

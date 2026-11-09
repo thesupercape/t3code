@@ -6387,7 +6387,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(command.sourcePlanRef === undefined ? {} : { sourcePlanRef: command.sourcePlanRef }),
         ...(command.restartContinuationOfRunId === undefined
           ? {}
-          : { restartContinuationOfRunId: command.restartContinuationOfRunId }),
+          : {
+              restartContinuationOfRunId: command.restartContinuationOfRunId,
+              recovery: projection.runs.find(
+                (source) => source.id === command.restartContinuationOfRunId,
+              )?.recovery,
+            }),
         ...(continuedTaskId === undefined ? {} : { delegatedTaskId: continuedTaskId }),
         ...(freshContext ? { freshContext: true } : {}),
       };
@@ -6767,7 +6772,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(command.sourcePlanRef === undefined ? {} : { sourcePlanRef: command.sourcePlanRef }),
         ...(command.restartContinuationOfRunId === undefined
           ? {}
-          : { restartContinuationOfRunId: command.restartContinuationOfRunId }),
+          : {
+              restartContinuationOfRunId: command.restartContinuationOfRunId,
+              recovery: projection.runs.find(
+                (source) => source.id === command.restartContinuationOfRunId,
+              )?.recovery,
+            }),
         ...(dispatchMode.type === "defer_start" && dispatchMode.workspaceStrategy !== undefined
           ? { workspacePreparation: dispatchMode.workspaceStrategy }
           : {}),
@@ -11162,6 +11172,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     readonly now: DateTime.Utc;
   }) {
     const { command, events, thread, run, now } = input;
+    yield* emit(
+      events,
+      command,
+    )({
+      type: "run.updated",
+      threadId: thread.id,
+      runId: run.id,
+      providerInstanceId: run.providerInstanceId,
+      occurredAt: now,
+      payload: {
+        ...run,
+        recovery: {
+          status: "stopped_by_user",
+          updatedAt: now,
+          unknownCallIds: run.recovery?.unknownCallIds ?? [],
+          childAgentIds: run.recovery?.childAgentIds ?? [],
+          pendingRequestIds: run.recovery?.pendingRequestIds ?? [],
+        },
+      },
+    });
     if (run.rootNodeId === null || run.providerThreadId === null) return;
     const pendingItems = (yield* Ref.get(events)).flatMap((event) =>
       event.type === "turn-item.updated" ? [event.payload] : [],
@@ -11760,6 +11790,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           });
 
     const emitEvent = emit(events, command);
+    yield* emitEvent({
+      type: "run.updated",
+      threadId: command.threadId,
+      runId: run.id,
+      providerInstanceId: run.providerInstanceId,
+      occurredAt: now,
+      payload: {
+        ...run,
+        recovery: {
+          status: "stopped_by_user",
+          updatedAt: now,
+          unknownCallIds: run.recovery?.unknownCallIds ?? [],
+          childAgentIds: run.recovery?.childAgentIds ?? [],
+          pendingRequestIds: run.recovery?.pendingRequestIds ?? [],
+        },
+      },
+    });
     const interruptRequestItem: OrchestrationV2TurnItem = {
       id: idAllocator.derive.runSignalTurnItem({
         runId: run.id,

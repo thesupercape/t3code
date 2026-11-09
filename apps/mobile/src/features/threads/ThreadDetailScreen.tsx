@@ -1,3 +1,4 @@
+import { RunRecoveryStatus } from "./RunRecoveryStatus";
 import { ChildThreadApprovals } from "./ChildThreadApprovals";
 import { useOpenThreadInspector } from "./thread-inspector-navigation";
 import { useSidebarWorkspaceTabs } from "../layout/workspace/useSystemWorkspaceTabBar";
@@ -1478,6 +1479,9 @@ function ThreadDetailBody(
                 : "absolute inset-0 bg-screen"
             }
           />
+          {props.selectedThreadDetailRef !== null ? (
+            <RunRecoveryStatus threadRef={props.selectedThreadDetailRef} />
+          ) : null}
           <RenderErrorBoundary
             key={selectedThreadKey}
             resetKeys={[props.threadCwd]}

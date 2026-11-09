@@ -685,9 +685,155 @@ export const layer: Layer.Layer<
         /* This helper runs for individual orchestration events; the enclosing operation owns the span. */
         Effect.fnUntraced(
           function* (input) {
-            const events = yield* normalize(input);
+            const events = [...(yield* normalize(input))];
             if (events.length === 0) {
               return [];
+            }
+            if (
+              (input.event.type === "provider_turn.updated" &&
+                input.event.providerTurn.startedAt !== null &&
+                (input.event.providerTurn.status === "running" ||
+                  input.event.providerTurn.status === "completed")) ||
+              (input.event.type === "turn_item.updated" &&
+                input.event.turnItem.status === "completed" &&
+                (input.event.turnItem.type === "command_execution" ||
+                  input.event.turnItem.type === "dynamic_tool"))
+            ) {
+              const projection = yield* projections
+                .getThreadRecords(
+                  input.threadId,
+                  ["runs"],
+                  input.event.type === "turn_item.updated" && input.event.turnItem.runId !== null
+                    ? { runIds: [input.event.turnItem.runId] }
+                    : input.runId !== undefined
+                      ? { runIds: [input.runId] }
+                      : {
+                          runStatuses: ["starting", "running", "waiting"],
+                          includeLatestRun: true,
+                        },
+                )
+                .pipe(
+                  Effect.mapError(
+                    (cause) =>
+                      new ProviderEventPublishError({
+                        providerSessionId: input.providerSessionId,
+                        eventCount: events.length,
+                        cause,
+                      }),
+                  ),
+                );
+              const source = input.event;
+              const run = projection.runs.find((candidate) =>
+                source.type === "provider_turn.updated"
+                  ? candidate.activeAttemptId !== null &&
+                    candidate.activeAttemptId === source.providerTurn.runAttemptId &&
+                    candidate.providerThreadId === source.providerTurn.providerThreadId
+                  : candidate.id === source.turnItem.runId,
+              );
+              const recovery = run?.recovery;
+              if (run && recovery && recovery.status !== "stopped_by_user") {
+                let unknownCallIds = recovery.unknownCallIds;
+                if (source.type === "turn_item.updated") {
+                  const item = source.turnItem;
+                  const prior = yield* projections
+                    .getTurnItem({ threadId: input.threadId, itemId: item.id })
+                    .pipe(
+                      Effect.mapError(
+                        (cause) =>
+                          new ProviderEventPublishError({
+                            providerSessionId: input.providerSessionId,
+                            eventCount: events.length,
+                            cause,
+                          }),
+                      ),
+                    );
+                  const hasProof =
+                    item.status === "completed" &&
+                    ((item.type === "command_execution" &&
+                      item.outputIndicatesFailure !== true &&
+                      item.exitCode !== undefined) ||
+                      (item.type === "dynamic_tool" && item.output !== undefined));
+                  if (
+                    hasProof &&
+                    prior &&
+                    prior.type === item.type &&
+                    prior.runId === run.id &&
+                    prior.providerThreadId === item.providerThreadId &&
+                    prior.providerTurnId === item.providerTurnId &&
+                    prior.nativeItemRef?.nativeId === item.nativeItemRef?.nativeId &&
+                    prior.nativeItemRef?.driver === item.nativeItemRef?.driver &&
+                    run.providerInstanceId === input.providerInstanceId
+                  ) {
+                    unknownCallIds = unknownCallIds.filter(
+                      (id) => id !== item.id && id !== item.nativeItemRef?.nativeId,
+                    );
+                  }
+                }
+                const committedTurns =
+                  source.type === "turn_item.updated" && run.activeAttemptId !== null
+                    ? yield* projections
+                        .getThreadRecords(input.threadId, ["providerTurns"], {
+                          providerTurnAttemptIds: [run.activeAttemptId],
+                        })
+                        .pipe(
+                          Effect.mapError(
+                            (cause) =>
+                              new ProviderEventPublishError({
+                                providerSessionId: input.providerSessionId,
+                                eventCount: events.length,
+                                cause,
+                              }),
+                          ),
+                        )
+                    : { providerTurns: [] };
+                const acceptedTurn =
+                  source.type === "provider_turn.updated"
+                    ? source.providerTurn
+                    : committedTurns.providerTurns.find(
+                        (turn) =>
+                          turn.runAttemptId === run.activeAttemptId &&
+                          turn.providerThreadId === run.providerThreadId,
+                      );
+                const accepted =
+                  acceptedTurn !== undefined &&
+                  run.providerInstanceId === input.providerInstanceId &&
+                  acceptedTurn.nativeTurnRef?.strength === "strong" &&
+                  acceptedTurn.startedAt !== null &&
+                  (acceptedTurn.status === "running" || acceptedTurn.status === "completed");
+                const status =
+                  accepted &&
+                  unknownCallIds.length === 0 &&
+                  recovery.childAgentIds.length === 0 &&
+                  recovery.pendingRequestIds.length === 0
+                    ? "resumed"
+                    : recovery.status;
+                if (
+                  status !== recovery.status ||
+                  unknownCallIds.length !== recovery.unknownCallIds.length
+                ) {
+                  const now = yield* DateTime.now;
+                  events.push(
+                    yield* makeDomainEvent(input, {
+                      type: "run.updated",
+                      runId: run.id,
+                      occurredAt: now,
+                      payload: {
+                        ...run,
+                        recovery: { ...recovery, status, unknownCallIds, updatedAt: now },
+                      },
+                    }).pipe(
+                      Effect.mapError(
+                        (cause) =>
+                          new ProviderEventPublishError({
+                            providerSessionId: input.providerSessionId,
+                            eventCount: events.length + 1,
+                            cause,
+                          }),
+                      ),
+                    ),
+                  );
+                }
+              }
             }
             const mapWriteError = (cause: unknown) =>
               new ProviderEventPublishError({
@@ -831,7 +977,10 @@ export const layer: Layer.Layer<
               (effect) =>
                 input.event.type === "app_thread.created"
                   ? threadCommands.withLock(input.event.appThread.id, effect)
-                  : effect,
+                  : input.event.type === "provider_turn.updated" ||
+                      input.event.type === "turn_item.updated"
+                    ? threadCommands.withLock(input.threadId, effect)
+                    : effect,
             ),
         ),
     });

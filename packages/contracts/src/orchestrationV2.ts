@@ -696,6 +696,14 @@ export type OrchestrationV2ThreadLaunchWorkspaceStrategy =
 
 export const ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE = "workspace_preparation_failed";
 
+const runRecovery = Schema.Struct({
+  status: Schema.Literals(["resumed", "reconciling", "stopped_by_user"]),
+  updatedAt: Schema.DateTimeUtc,
+  unknownCallIds: Schema.Array(Schema.String),
+  childAgentIds: Schema.Array(Schema.String),
+  pendingRequestIds: Schema.Array(Schema.String),
+});
+
 export const OrchestrationV2Run = Schema.Struct({
   id: RunId,
   threadId: ThreadId,
@@ -715,6 +723,7 @@ export const OrchestrationV2Run = Schema.Struct({
   checkpointId: Schema.NullOr(CheckpointId),
   contextHandoffId: Schema.NullOr(ContextHandoffId),
   restartContinuationOfRunId: Schema.optional(RunId),
+  recovery: Schema.optional(runRecovery),
   delegatedTaskId: Schema.optional(NodeId),
   workStartedAt: Schema.optional(Schema.DateTimeUtc),
   restartCancelledBackgroundWork: Schema.optional(
@@ -2372,6 +2381,12 @@ export const OrchestrationV2RunJson = OrchestrationV2Run.mapFields((fields) => (
   startedAt: Schema.NullOr(Schema.DateTimeUtcFromString),
   completedAt: Schema.NullOr(Schema.DateTimeUtcFromString),
   workStartedAt: Schema.optional(Schema.DateTimeUtcFromString),
+  recovery: Schema.optional(
+    runRecovery.mapFields((fields) => ({
+      ...fields,
+      updatedAt: Schema.DateTimeUtcFromString,
+    })),
+  ),
 }));
 export type OrchestrationV2RunJson = typeof OrchestrationV2RunJson.Type;
 

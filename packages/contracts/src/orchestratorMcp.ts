@@ -468,6 +468,64 @@ export const OrchestratorMcpThreadRun = Schema.Struct({
 });
 export type OrchestratorMcpThreadRun = typeof OrchestratorMcpThreadRun.Type;
 
+export const OrchestratorMcpRunRecoveryInput = Schema.Struct({
+  environmentId: OrchestratorMcpEnvironmentTarget,
+  threadId: ThreadId,
+  runId: Schema.optional(RunId),
+});
+export type OrchestratorMcpRunRecoveryInput = typeof OrchestratorMcpRunRecoveryInput.Type;
+
+export const OrchestratorMcpRunRecoveryResult = Schema.Struct({
+  threadId: ThreadId,
+  runs: Schema.Array(
+    Schema.Struct({
+      ...OrchestratorMcpThreadRun.fields,
+      recovery: Schema.optional(
+        Schema.Struct({
+          status: Schema.Literals(["resumed", "reconciling", "stopped_by_user"]),
+          updatedAt: IsoDateTime,
+          unknownCallIds: Schema.Array(Schema.String),
+          childAgentIds: Schema.Array(Schema.String),
+          pendingRequestIds: Schema.Array(Schema.String),
+        }),
+      ),
+      restartContinuationOfRunId: Schema.NullOr(RunId),
+      continuationRunId: Schema.NullOr(RunId),
+      userStopEvidence: Schema.Boolean,
+      saveOrSendUncertain: Schema.Boolean,
+      providerTurnAccepted: Schema.Boolean,
+      detailsTruncated: Schema.Boolean,
+      toolCalls: Schema.Array(
+        Schema.Struct({
+          itemId: TurnItemId,
+          callId: Schema.String,
+          type: Schema.String,
+          status: OrchestrationV2TurnItemStatus,
+          resultKnown: Schema.Boolean,
+          outcome: Schema.Literals(["known", "unknown"]),
+          mayHaveExternalEffects: Schema.Boolean,
+        }),
+      ),
+      children: Schema.Array(
+        Schema.Struct({
+          childAgentId: NodeId,
+          childThreadId: Schema.NullOr(ThreadId),
+          status: Schema.String,
+        }),
+      ),
+      pendingRequests: Schema.Array(
+        Schema.Struct({
+          requestId: RuntimeRequestId,
+          kind: Schema.String,
+          status: Schema.String,
+        }),
+      ),
+    }),
+  ),
+  hasMore: Schema.Boolean,
+});
+export type OrchestratorMcpRunRecoveryResult = typeof OrchestratorMcpRunRecoveryResult.Type;
+
 export const OrchestratorMcpThreadTimelineItem = Schema.Struct({
   position: NonNegativeInt,
   visibility: Schema.Literals(["local", "inherited", "synthetic"]),

@@ -494,7 +494,7 @@ it.effect("does not duplicate delivery and yields to newer user work or opt-out"
   }),
 );
 
-it.effect.each(["continue", "held"] as const)(
+it.effect.each(["continue", "held", "late-unknown"] as const)(
   "honors an update-scoped %s decision without changing opt-out settings",
   (decision) =>
     Effect.gen(function* () {
@@ -506,7 +506,7 @@ it.effect.each(["continue", "held"] as const)(
       const checkpoint = {
         version: 1,
         active: true,
-        authorizedRunIds: [runId],
+        authorizedRunIds: decision === "late-unknown" ? [] : [runId],
         heldRunIds: decision === "held" ? [runId] : [],
       };
       const layers = Layer.mergeAll(
@@ -529,7 +529,7 @@ it.effect.each(["continue", "held"] as const)(
       );
       yield* continueRestartedRun({ threadId, sourceRunId: runId }).pipe(Effect.provide(layers));
       yield* continueRestartedRun({ threadId, sourceRunId: runId }).pipe(Effect.provide(layers));
-      assert.lengthOf(commands, decision === "held" ? 0 : 1);
+      assert.lengthOf(commands, 1);
     }),
 );
 
@@ -1184,6 +1184,50 @@ it.effect("does not continue a run the user asked to stop before the restart", (
       turnItems: [{ id: "turn-item:interrupt", runId, type: "run_interrupt_request" }],
     } as unknown as OrchestrationV2ThreadProjection);
     assert.deepEqual(texts, []);
+    const cut = cutMidTurn();
+    assert.deepEqual(
+      yield* continuationTexts({
+        ...cut,
+        runs: [
+          {
+            ...cut.runs[0]!,
+            recovery: {
+              status: "stopped_by_user",
+              updatedAt: now,
+              unknownCallIds: ["call:unknown"],
+              childAgentIds: [],
+              pendingRequestIds: [],
+            },
+          },
+        ],
+      }),
+      [],
+    );
+  }),
+);
+
+it.effect("reconciles exact interrupted call and native child identifiers without replay", () =>
+  Effect.gen(function* () {
+    const cut = cutMidTurn();
+    const texts = yield* continuationTexts({
+      ...cut,
+      turnItems: [
+        {
+          id: "item:unknown",
+          runId,
+          type: "dynamic_tool",
+          status: "interrupted",
+          nativeItemRef: { nativeId: "call:save-unknown" },
+        },
+      ],
+      subagents: [
+        { id: "native-child:unknown", runId, origin: "provider_native", status: "running" },
+      ],
+    } as unknown as OrchestrationV2ThreadProjection);
+    assert.lengthOf(texts, 1);
+    assert.include(texts[0]!, "Unknown call identifiers: call:save-unknown");
+    assert.include(texts[0]!, "Child agent identifiers: native-child:unknown");
+    assert.include(texts[0]!, "Do not replay uncertain calls or recreate native children");
   }),
 );
 
@@ -1281,11 +1325,11 @@ it.effect("prepares later threads' continuations when one thread fails", () =>
 );
 
 it.effect.each([
-  ["user_input", "pending", "live", false],
-  ["user_input", "expired", "not_resumable", false],
-  ["user_input", "cancelled", "not_resumable", false],
-  ["command", "pending", "live", false],
-  ["command", "expired", "not_resumable", false],
+  ["user_input", "pending", "live", true],
+  ["user_input", "expired", "not_resumable", true],
+  ["user_input", "cancelled", "not_resumable", true],
+  ["command", "pending", "live", true],
+  ["command", "expired", "not_resumable", true],
   ["user_input", "resolved", "live", true],
   ["command", "cancelled", "live", true],
   ["user_input", "pending", "message", true],
@@ -1318,6 +1362,12 @@ it.effect.each([
         runtimeRequests,
       } as unknown as OrchestrationV2ThreadProjection;
       assert.lengthOf(yield* continuationTexts(cut), shouldContinue ? 1 : 0);
+      if (status === "pending") {
+        const [text] = yield* continuationTexts(cut);
+        assert.include(text!, "Pending request identifiers: request:restart");
+        assert.include(text!, "must not answer or bypass them");
+        assert.equal(runtimeRequests[0]!.status, "pending");
+      }
     }),
 );
 
@@ -1337,19 +1387,28 @@ it.effect("does not wake a snoozed or settled thread, but continues once a snooz
   }),
 );
 
-it.effect("does not continue a run waiting on a secret the restart closed", () =>
+it.effect("reconciles a run waiting on a secret without bypassing its hold", () =>
   Effect.gen(function* () {
     const completedAt = DateTime.makeUnsafe("2026-10-03T10:05:00.000Z");
     const secret = (secretStatus: string, at: DateTime.Utc | null) =>
-      ({ type: "secret_request", runId, secretStatus, completedAt: at }) as never;
-    assert.isUndefined(
+      ({
+        id: "secret:held",
+        type: "secret_request",
+        runId,
+        secretStatus,
+        completedAt: at,
+      }) as never;
+    assert.isDefined(
       restartContinuationRun({ ...makeProjection(), turnItems: [secret("pending", null)] }, now),
     );
     const cut = cutMidTurn({ completedAt });
-    assert.deepEqual(
-      yield* continuationTexts({ ...cut, turnItems: [secret("cancelled", completedAt)] }),
-      [],
-    );
+    const texts = yield* continuationTexts({
+      ...cut,
+      turnItems: [secret("cancelled", completedAt)],
+    });
+    assert.lengthOf(texts, 1);
+    assert.include(texts[0]!, "secret:held");
+    assert.include(texts[0]!, "must not answer or bypass them");
     assert.lengthOf(
       yield* continuationTexts({
         ...cut,

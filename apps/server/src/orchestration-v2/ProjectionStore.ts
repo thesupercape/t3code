@@ -1,4 +1,5 @@
 import type { ProjectThreadAwarenessV2Input } from "@t3tools/shared/agentAwareness";
+import { preserveRunRecovery } from "@t3tools/shared/orchestrationV2Recovery";
 import { pendingGuestMessageCount } from "@t3tools/contracts";
 import { applyThreadPullRequestLinkUpdate } from "../sourceControl/threadPullRequests.ts";
 import { projectTurnItemForWire } from "./WireProjection.ts";
@@ -767,6 +768,11 @@ function preserveRunRecordedFields(
   if (current === undefined) return next;
   return {
     ...next,
+    ...(preserveRunRecovery(current.recovery, next.recovery) === undefined
+      ? {}
+      : {
+          recovery: preserveRunRecovery(current.recovery, next.recovery),
+        }),
     ...(next.delegatedCompletion === undefined && current.delegatedCompletion !== undefined
       ? { delegatedCompletion: current.delegatedCompletion }
       : {}),
@@ -2055,6 +2061,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
         ELSE ${payload}
       END
     `;
+    const keepRecovery = (payload: Statement.Fragment) => sql`
+      CASE WHEN json_extract(orchestration_v2_projection_runs.payload_json, '$.recovery.status') = 'stopped_by_user'
+        OR (json_type(orchestration_v2_projection_runs.payload_json, '$.recovery') IS NOT NULL AND
+          (json_type(excluded.payload_json, '$.recovery') IS NULL OR
+           json_extract(orchestration_v2_projection_runs.payload_json, '$.recovery.updatedAt') > json_extract(excluded.payload_json, '$.recovery.updatedAt')))
+      THEN json_set(${payload}, '$.recovery', json_extract(orchestration_v2_projection_runs.payload_json, '$.recovery'))
+      ELSE ${payload} END
+    `;
 
     const apply: ProjectionStoreV2Shape["apply"] =
       /* This helper runs for individual orchestration events; the enclosing operation owns the span. */
@@ -2194,12 +2208,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 status = excluded.status,
                 requested_at = excluded.requested_at,
                 completed_at = excluded.completed_at,
-                payload_json = ${keepRecordedRunField(
+                payload_json = ${keepRecovery(
                   keepRecordedRunField(
-                    keepRecordedRunField(sql`excluded.payload_json`, "$.delegatedCompletion"),
-                    "$.sectionContext",
+                    keepRecordedRunField(
+                      keepRecordedRunField(sql`excluded.payload_json`, "$.delegatedCompletion"),
+                      "$.sectionContext",
+                    ),
+                    "$.restartCancelledBackgroundWork",
                   ),
-                  "$.restartCancelledBackgroundWork",
                 )}
             `;
               break;

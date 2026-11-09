@@ -1403,6 +1403,13 @@ const restartCancelledWorkSurvivesStaleRunUpdate = Effect.gen(function* () {
   const run = (yield* store.getThreadProjection(threadId)).runs[0]!;
   const now = yield* DateTime.now;
   const work = [{ kind: "subagent" as const, label: "Background subagent test" }];
+  const recovery = {
+    status: "stopped_by_user" as const,
+    updatedAt: DateTime.add(now, { seconds: 10 }),
+    unknownCallIds: ["call-unknown"],
+    childAgentIds: [],
+    pendingRequestIds: [],
+  };
   const sectionContext = {
     sectionId: "acme",
     sectionName: "Acme",
@@ -1417,7 +1424,7 @@ const restartCancelledWorkSurvivesStaleRunUpdate = Effect.gen(function* () {
     runId: run.id,
     providerInstanceId,
     occurredAt: now,
-    payload: { ...run, sectionContext },
+    payload: { ...run, sectionContext, recovery },
   });
   yield* store.apply({
     id: EventId.make("event:restart-cancelled-work-stale-update:recorded"),
@@ -1435,12 +1442,18 @@ const restartCancelledWorkSurvivesStaleRunUpdate = Effect.gen(function* () {
     runId: run.id,
     providerInstanceId,
     occurredAt: now,
-    payload: { ...run, status: "completed", completedAt: now },
+    payload: {
+      ...run,
+      status: "completed",
+      completedAt: now,
+      recovery: { ...recovery, status: "resumed", updatedAt: now },
+    },
   });
   const updated = (yield* store.getThreadProjection(threadId)).runs[0];
   assert.equal(updated?.status, "completed");
   assert.deepEqual(updated?.restartCancelledBackgroundWork, work);
   assert.deepEqual(updated?.sectionContext, sectionContext);
+  assert.deepEqual(updated?.recovery, recovery);
 });
 
 const threadWorktreePathsIncludeArchivedOnRequest = Effect.gen(function* () {

@@ -16,7 +16,7 @@ import type { ProjectionRuntimeRecoveryState } from "./ProjectionStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { isNativeMaintenanceCommand } from "./CommandPolicy.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
-import { readUpdateCheckpoint } from "./UpdateCheckpoint.ts";
+import { liveRunRecovery, readUpdateCheckpoint } from "./UpdateCheckpoint.ts";
 import {
   awaitingProviderThreadId,
   cancelledRosterTaskWork,
@@ -47,6 +47,7 @@ function restartContinuationBlocked(
   settled: boolean,
 ): boolean {
   const { thread } = projection;
+  if (source.recovery?.status === "stopped_by_user") return true;
   if (
     thread.archivedAt !== null ||
     thread.deletedAt !== null ||
@@ -61,28 +62,8 @@ function restartContinuationBlocked(
     (turn.status === "completed" || turn.status === "failed" || turn.status === "interrupted")
   )
     return true;
-  const waitingRequest = projection.runtimeRequests.some(
-    (request) =>
-      request.kind !== "dynamic_tool_call" &&
-      request.kind !== "auth_refresh" &&
-      request.responseCapability.type !== "message" &&
-      (request.status === "pending" ||
-        ((request.status === "expired" || request.status === "cancelled") &&
-          request.responseCapability.type === "not_resumable" &&
-          turn !== undefined &&
-          turn.id === request.providerTurnId)),
-  );
-  if (waitingRequest) return true;
-  return projection.turnItems.some(
-    (item) =>
-      item.type === "secret_request" &&
-      item.runId === source.id &&
-      (item.secretStatus === "pending" ||
-        (item.secretStatus === "cancelled" &&
-          item.completedAt !== null &&
-          source.completedAt !== null &&
-          DateTime.Equivalence(item.completedAt, source.completedAt))),
-  );
+  // A pending operation remains held, but does not prevent independent read-only recovery.
+  return false;
 }
 
 /** App-owned delegations continue in their own threads and report back. */
@@ -191,7 +172,6 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
   }) {
     const checkpoint =
       input.updateCheckpointDecision ?? (yield* readUpdateCheckpoint(input.sourceRunId));
-    if (checkpoint === "held") return;
     const settings = yield* ServerSettings.ServerSettingsService;
     const enabled = yield* settings.getSettings.pipe(Effect.orElseSucceed(() => null));
     if (!enabled) return;
@@ -199,11 +179,19 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
     const messageId = MessageId.make(`message:restart-continuation:${input.sourceRunId}`);
     const projection = yield* threads.getThreadRecords(
       input.threadId,
-      ["messages", "runs", "providerTurns", "attempts", "runtimeRequests", "turnItems"],
-      { messageIds: [messageId], turnItemTypes: ["secret_request"] },
+      [
+        "messages",
+        "runs",
+        "providerTurns",
+        "attempts",
+        "runtimeRequests",
+        "turnItems",
+        "subagents",
+      ],
+      { messageIds: [messageId] },
     );
     if (
-      checkpoint !== "continue" &&
+      checkpoint === undefined &&
       !resolveProjectSettings(enabled, projection.thread.projectId).settings
         .continueThreadsAfterServerUpdate
     )
@@ -308,12 +296,21 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
     );
     const noteText =
       note.work.length === 0 ? undefined : restartCancelledBackgroundWorkNote(note.work);
+    const recovery = liveRunRecovery(projection, source, yield* DateTime.now);
+    const reconcile =
+      recovery.unknownCallIds.length +
+        recovery.childAgentIds.length +
+        recovery.pendingRequestIds.length >
+        0 || checkpoint === "held"
+        ? `Reconcile before continuing. Do not replay uncertain calls or recreate native children. Unknown call identifiers: ${recovery.unknownCallIds.join(", ") || "none recorded"}. Child agent identifiers: ${recovery.childAgentIds.join(", ") || "none recorded"}. Pending request identifiers: ${recovery.pendingRequestIds.join(", ") || "none recorded"}. Read the persisted tool results and current child state first. Keep pending business actions, approvals, secrets, authentication, company/realm and security requirements held; this continuation grants no new authority and must not answer or bypass them. If an outcome cannot be confirmed, report that exact item as unknown and continue only independent authorized work.\n\n`
+        : "";
     const text =
-      noteText === undefined
+      reconcile +
+      (noteText === undefined
         ? CONTINUE_PROMPT
         : note.settled
           ? noteText
-          : `${noteText}\n\n${CONTINUE_PROMPT}`;
+          : `${noteText}\n\n${CONTINUE_PROMPT}`);
     yield* threads
       .dispatch({
         type: "message.dispatch",

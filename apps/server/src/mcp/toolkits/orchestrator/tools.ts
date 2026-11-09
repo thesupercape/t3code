@@ -29,6 +29,8 @@ import {
   OrchestratorMcpThreadListInput,
   OrchestratorMcpThreadListResult,
   OrchestratorMcpThreadReadInput,
+  OrchestratorMcpRunRecoveryInput,
+  OrchestratorMcpRunRecoveryResult,
   OrchestratorMcpThreadReadResult,
   OrchestratorMcpThreadSendInput,
   OrchestratorMcpThreadSendResult,
@@ -236,6 +238,20 @@ const ThreadListTool = Tool.make("t3_thread_list", {
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, true);
 
+const RunRecoveryTool = Tool.make("t3_run_recovery", {
+  description:
+    "Inspect committed recovery state for a thread, optionally one run. Read-only: never acknowledges child results or retries work. Returns at most 20 recent runs and 100 tools, children and pending requests per run; detailsTruncated marks omitted details. Unknown results may include external saves or sends: reconcile before retrying. Run status describes the worker, not a business hold; providerTurnAccepted requires a persisted native start. No tool arguments or output are returned.",
+  parameters: OrchestratorMcpRunRecoveryInput,
+  success: OrchestratorMcpRunRecoveryResult,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies,
+})
+  .annotate(Tool.Title, "Inspect run recovery")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true);
+
 const ThreadReadTool = Tool.make("t3_thread_read", {
   description:
     "Read any thread by id. `messages` (default): user and assistant messages and plans. `activity`: all timeline items. Keep reads small: low `limit` and `maxCharsPerItem`. Page with `afterPosition=nextPosition`. Cut-off text: `itemId` with `textOffset=nextTextOffset`. Reading a child's final result marks it delivered. In your reply, name it as its `link` verbatim.",
@@ -363,6 +379,7 @@ export const OrchestratorToolkit = Toolkit.make(
   CreateThreadsTool,
   ThreadListTool,
   ThreadReadTool,
+  RunRecoveryTool,
   ThreadUpdateTool,
   ThreadSendTool,
   ThreadWaitTool,

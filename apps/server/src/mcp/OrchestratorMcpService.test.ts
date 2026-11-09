@@ -3438,6 +3438,84 @@ describe("OrchestratorMcpService thread lookup", () => {
     }),
   );
 
+  it.effect(
+    "reads recovery without acknowledging results and observes late committed tool completion",
+    () =>
+      Effect.gen(function* () {
+        const sent = yield* Ref.make(0);
+        const projection = idleThreadProjection({ ...launched, id: bareId });
+        const run = {
+          id: RunId.make("run:recovery"),
+          ordinal: 1,
+          status: "cancelled",
+          modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "test" },
+          requestedAt: DateTime.makeUnsafe("2026-11-09T00:00:00Z"),
+          startedAt: null,
+          completedAt: null,
+        };
+        let completed = false;
+        let outputKnown = false;
+        const layer = service([{ ...launched, id: bareId }], sent, {
+          getProjectThreadRecords: () => Effect.succeed({ ...projection, runs: [run] } as never),
+          getThreadRecords: () =>
+            Effect.sync(
+              () =>
+                ({
+                  ...projection,
+                  runs: [run],
+                  nodes: outputKnown ? [{ id: "node:recovery", runId: run.id }] : [],
+                  providerTurns: outputKnown
+                    ? [{ nodeId: "node:recovery", startedAt: run.requestedAt }]
+                    : [],
+                  turnItems: [
+                    {
+                      id: "item:recovery",
+                      runId: run.id,
+                      type: "dynamic_tool",
+                      status: completed ? "completed" : "cancelled",
+                      input: { token: "never-return-this" },
+                      ...(outputKnown ? { output: "secret-result" } : {}),
+                    },
+                  ],
+                }) as never,
+            ),
+        });
+        yield* Effect.gen(function* () {
+          const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
+          const before = yield* mcp.runRecovery(client, { threadId: bareId });
+          assert.equal(before.runs[0]?.saveOrSendUncertain, true);
+          assert.equal(before.runs[0]?.userStopEvidence, false);
+          assert.equal(before.runs[0]?.providerTurnAccepted, false);
+          assert.equal(before.runs[0]?.toolCalls[0]?.resultKnown, false);
+          completed = true;
+          const withoutOutput = yield* mcp.runRecovery(client, { threadId: bareId });
+          assert.equal(withoutOutput.runs[0]?.saveOrSendUncertain, true);
+          outputKnown = true;
+          const after = yield* mcp.runRecovery(client, { threadId: bareId, runId: run.id });
+          assert.equal(after.runs[0]?.saveOrSendUncertain, false);
+          assert.equal(after.runs[0]?.toolCalls[0]?.resultKnown, true);
+          assert.equal(after.runs[0]?.providerTurnAccepted, true);
+          const stoppedRun = {
+            ...run,
+            recovery: {
+              status: "stopped_by_user",
+              updatedAt: run.requestedAt,
+              unknownCallIds: [],
+              childAgentIds: [],
+              pendingRequestIds: [],
+            },
+          };
+          Object.assign(run, stoppedRun);
+          const stopped = yield* mcp.runRecovery(client, { threadId: bareId });
+          assert.equal(stopped.runs[0]?.userStopEvidence, true);
+          assert.equal(stopped.runs[0]?.recovery?.updatedAt, "2026-11-09T00:00:00.000Z");
+          assert.notInclude(JSON.stringify(after), "secret");
+          assert.notInclude(JSON.stringify(before), "never-return-this");
+          assert.equal(yield* Ref.get(sent), 0);
+        }).pipe(Effect.provide(layer));
+      }),
+  );
+
   it.effect("keeps the plain message for an id that matches nothing", () =>
     Effect.gen(function* () {
       const { read, send, wait } = yield* failuresFor([]);

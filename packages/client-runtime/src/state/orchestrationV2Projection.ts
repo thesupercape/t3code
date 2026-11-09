@@ -1,4 +1,5 @@
 import { applyThreadPullRequestLinkUpdate } from "../threadPullRequests.ts";
+import { preserveRunRecovery } from "@t3tools/shared/orchestrationV2Recovery";
 import type {
   OrchestrationV2DomainEvent,
   OrchestrationV2Run,
@@ -300,7 +301,17 @@ export function applyOrchestrationV2ProjectionEvent(
       return { ...projection, thread: event.payload };
     case "run.created":
     case "run.updated": {
-      const next = { ...base, runs: upsertEntity(base.runs, event.payload) };
+      const recovery = preserveRunRecovery(
+        base.runs.find((run) => run.id === event.payload.id)?.recovery,
+        event.payload.recovery,
+      );
+      const next = {
+        ...base,
+        runs: upsertEntity(base.runs, {
+          ...event.payload,
+          ...(recovery === undefined ? {} : { recovery }),
+        }),
+      };
       return { ...next, visibleTurnItems: activeVisibleTurnItems(next) };
     }
     case "run.background-work-cancelled":

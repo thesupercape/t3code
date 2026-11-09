@@ -239,6 +239,10 @@ it.effect("marks a never-visited thread's first completion unread", () =>
       threadId,
       runId: (yield* projections.getThreadProjection(threadId)).runs[0]!.id,
     });
+    assert.equal(
+      (yield* projections.getThreadProjection(threadId)).runs[0]!.recovery?.status,
+      "stopped_by_user",
+    );
     // The run ends in the dispatch's millisecond and must still be unread.
     const ended = yield* projections.getThreadShell(threadId);
     assert.ok(ended?.lastVisitedAt && ended.latestRunCompletedAt);

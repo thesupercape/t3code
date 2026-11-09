@@ -3,6 +3,10 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./orchestrationV2Recovery": {
+      "types": "./src/orchestrationV2Recovery.ts",
+      "import": "./src/orchestrationV2Recovery.ts"
+    },
     "./usageResetReport": {
       "types": "./src/usageResetReport.ts",
       "import": "./src/usageResetReport.ts"
