@@ -152,7 +152,7 @@ def recover_running(config, captured, rt, root):
             if source is None or source.get('status') not in {'cancelled', 'interrupted'} or not source.get('completedAt'):
                 raise ReleaseHeld('Source was not cancelled by this release')
             cancelled = dt.datetime.fromisoformat(source['completedAt'].replace('Z', '+00:00'))
-            if cancelled < dt.datetime.fromisoformat(captured['capturedAt']):
+            if cancelled < dt.datetime.fromisoformat(captured['capturedAt'].replace('Z', '+00:00')):
                 raise ReleaseHeld('Source cancellation predates this release snapshot')
             for message in detail.get('messages', []):
                 if message.get('role') == 'user' and message['id'] not in row.get('userMessageIds', []):

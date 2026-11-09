@@ -212,7 +212,7 @@ class ContinuationTests(unittest.TestCase):
 
     def test_client_recovery_uses_native_restart_identity_and_preserves_checkpoint_and_user_stops(self):
         config = dict(threadId='owner', releaseId='release', automationId='test')
-        captured = dict(capturedAt='2026-11-08T12:00:00+00:00', runs=[dict(
+        captured = dict(capturedAt='2026-11-08T12:00:00Z', runs=[dict(
             threadId='thread', projectId='project', runId='source', lane=False,
             title='Client task', owner=dict(providerInstanceId='account'), userMessageIds=['human'])])
         with tempfile.TemporaryDirectory() as directory:
