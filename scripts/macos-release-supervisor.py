@@ -137,6 +137,7 @@ def recover_running(config, captured, rt, root):
             continue
         result = dict(threadId=row['threadId'], runId=row['runId'], title=row['title'], owner=row['owner'])
         try:
+            check_stops(Path(config['stopDirectory']), config['automationId'])
             if row['threadId'] == config['threadId']:
                 raise ReleaseHeld('Owning thread uses its existing stable continuation identity')
             detail = rt._detail(row['threadId'])
@@ -170,6 +171,7 @@ def recover_running(config, captured, rt, root):
                                releaseId=config['releaseId'] + ':' + row['threadId'] + ':' + row['runId'],
                                continuationText='Continue from your checkpoint; you were cancelled by a T3 release, not by a decision. This is the same task with no new authority. Read your current checkpoint, receipts and holds first. Reconcile any uncertain action before continuing; never replay confirmed saves, sends or other writes. Preserve STOP controls and all existing client and security limits.')
             command = continuation(lane_config, detail)
+            check_stops(Path(config['stopDirectory']), config['automationId'])
             receipt = rt._dispatch_once(command, 'release-lane-' + lane_config['releaseId'])
             result.update(status='acknowledged', receipt=receipt)
         except Exception as error:

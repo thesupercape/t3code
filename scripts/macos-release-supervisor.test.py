@@ -191,6 +191,7 @@ class ContinuationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / 'runtime').mkdir()
+            config['stopDirectory'] = str(root)
             (root / 'runtime/update-checkpoint.json').write_text(json.dumps(dict(version=1, authorizedRunIds=['source'], heldRunIds=[])))
             rt.state_dir = root / 'userdata'
             first = supervisor.recover_running(config, captured, rt, root)
@@ -216,6 +217,7 @@ class ContinuationTests(unittest.TestCase):
             title='Client task', owner=dict(providerInstanceId='account'), userMessageIds=['human'])])
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
+            config['stopDirectory'] = str(root)
             (root / 'runtime').mkdir()
             fence = root / 'runtime/update-checkpoint.json'
             fence.write_text(json.dumps(dict(version=1, active=True, authorizedRunIds=['source'], heldRunIds=[])))
@@ -226,7 +228,7 @@ class ContinuationTests(unittest.TestCase):
                                      providerInstanceId='account', modelSelection=dict(instanceId='account', model='dummy'))
             rt._detail.return_value = detail
             rt._dispatch_once.return_value = dict(status='acknowledged')
-            for name in ('accepted', 'checkpoint', 'stop', 'identity', 'secret', 'delegate', 'observed'):
+            for name in ('accepted', 'checkpoint', 'stop', 'identity', 'secret', 'delegate', 'control', 'observed'):
                 (root / name).mkdir()
             result = supervisor.recover_running(config, captured, rt, root / 'accepted')
             self.assertEqual(result[0]['status'], 'acknowledged')
@@ -236,7 +238,7 @@ class ContinuationTests(unittest.TestCase):
             self.assertEqual(command['restartContinuationOfRunId'], 'source')
             self.assertEqual(command['modelSelection']['instanceId'], 'account')
             self.assertIn('never replay confirmed saves', command['text'])
-            for hold in ('checkpoint', 'stop', 'identity', 'secret', 'delegate'):
+            for hold in ('checkpoint', 'stop', 'identity', 'secret', 'delegate', 'control'):
                 rt._dispatch_once.reset_mock()
                 fence.write_text(json.dumps(dict(version=1, active=True, authorizedRunIds=['source'], heldRunIds=['source'] if hold == 'checkpoint' else [])))
                 detail['turnItems'] = [dict(type='run_interrupt_request', runId='source')] if hold == 'stop' else []
@@ -244,9 +246,13 @@ class ContinuationTests(unittest.TestCase):
                     detail['turnItems'] = [dict(type='secret_request', runId='source', secretStatus='cancelled')]
                 detail['thread']['lineage'] = dict(relationshipToParent='subagent' if hold == 'delegate' else None)
                 detail['thread']['providerInstanceId'] = 'other' if hold == 'identity' else 'account'
+                if hold == 'control':
+                    (root / 'STOP-ALL').write_text('synthetic stop')
                 result = supervisor.recover_running(config, captured, rt, root / hold)
                 self.assertEqual(result[0]['status'], 'held')
                 rt._dispatch_once.assert_not_called()
+                if hold == 'control':
+                    (root / 'STOP-ALL').unlink()
             detail['thread']['providerInstanceId'] = 'account'
             detail['thread']['lineage'] = dict(relationshipToParent=None)
             detail['runs'].append(dict(id='already-resumed', ordinal=2, status='running', restartContinuationOfRunId='source'))
