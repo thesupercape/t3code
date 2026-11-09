@@ -1,4 +1,5 @@
 import { Button } from "../../components/ui/Button";
+import { MessageFeedbackButtons } from "./MessageFeedbackButtons";
 import * as Dialog from "../../components/ui/Dialog";
 import { useOpenPullRequest } from "../../native/useOpenPullRequest";
 import { useWorkspaceSettledContentWidth } from "../layout/workspace-content-width";
@@ -2289,6 +2290,16 @@ function renderFeedEntry(
               buttonSize={props.replyActionSize.button}
               iconSize={props.replyActionSize.icon}
             />
+            {message.projectedItem ? (
+              <MessageFeedbackButtons
+                environmentId={props.environmentId}
+                threadId={message.projectedItem.sourceThreadId}
+                messageId={message.id}
+                iconColor={iconSubtleColor}
+                buttonSize={props.replyActionSize.button}
+                iconSize={props.replyActionSize.icon}
+              />
+            ) : null}
             {message.projectedItem ? (
               <AssistantForkButton
                 environmentId={props.environmentId}

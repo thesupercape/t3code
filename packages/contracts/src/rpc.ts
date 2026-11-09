@@ -1,4 +1,11 @@
 import { UsageReportInput, UsageReport } from "./usage.ts";
+import {
+  MessageFeedback,
+  MessageFeedbackError,
+  MessageFeedbackSetInput,
+  MessageFeedbackListInput,
+  MessageFeedbackListResult,
+} from "./messageFeedback.ts";
 import { ResetCheckState } from "./resetCheck.ts";
 import { CommunityCheckState } from "./communityCheck.ts";
 import {
@@ -475,6 +482,8 @@ export const WS_METHODS = {
   providerInstallRemove: "provider.install.remove",
 
   vcsPull: "vcs.pull",
+  messageFeedbackSet: "messageFeedback.set",
+  messageFeedbackList: "messageFeedback.list",
   vcsRefreshStatus: "vcs.refreshStatus",
   vcsListRefs: "vcs.listRefs",
   vcsCreateWorktree: "vcs.createWorktree",
@@ -1775,6 +1784,17 @@ const WsOrchestrationV2SearchThreadRpc = Rpc.make(ORCHESTRATION_V2_WS_METHODS.se
   error: Schema.Union([OrchestrationV2SearchThreadError, EnvironmentAuthorizationError]),
 });
 
+const WsMessageFeedbackSetRpc = Rpc.make(WS_METHODS.messageFeedbackSet, {
+  payload: MessageFeedbackSetInput,
+  success: MessageFeedback,
+  error: Schema.Union([MessageFeedbackError, EnvironmentAuthorizationError]),
+});
+const WsMessageFeedbackListRpc = Rpc.make(WS_METHODS.messageFeedbackList, {
+  payload: MessageFeedbackListInput,
+  success: MessageFeedbackListResult,
+  error: Schema.Union([MessageFeedbackError, EnvironmentAuthorizationError]),
+});
+
 const WsOrchestrationV2SearchThreadStreamRpc = Rpc.make(
   ORCHESTRATION_V2_WS_METHODS.searchThreadStream,
   {
@@ -2300,6 +2320,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsOrchestrationV2GetFullThreadDiffRpc,
   WsOrchestrationV2SearchThreadsRpc,
   WsOrchestrationV2SearchThreadRpc,
+  WsMessageFeedbackSetRpc,
+  WsMessageFeedbackListRpc,
   WsOrchestrationV2SearchThreadStreamRpc,
   WsOrchestrationV2GetArchivedShellSnapshotRpc,
   WsOrchestrationV2GetThreadFamilyRpc,

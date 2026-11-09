@@ -11,6 +11,8 @@ type WsRpcMethod = RpcGroup.Rpcs<typeof WsRpcGroup>["_tag"];
 
 // Trace queries and dashboards depend on these labels, including deviations from method prefixes.
 const RPC_AGGREGATES = {
+  [WS_METHODS.messageFeedbackSet]: "orchestration",
+  [WS_METHODS.messageFeedbackList]: "orchestration",
   [WS_METHODS.previewAutomationConnect]: "preview",
   [WS_METHODS.previewAutomationRespond]: "preview",
   [WS_METHODS.previewAutomationFocusHost]: "preview",
