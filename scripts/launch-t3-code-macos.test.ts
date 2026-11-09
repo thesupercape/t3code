@@ -16,6 +16,29 @@ const source = NodeFS.readFileSync(scriptPath, "utf8");
 const bash = NodeOS.type() === "Windows_NT" ? "C:/Program Files/Git/bin/bash.exe" : "/bin/bash";
 
 describe("launch-t3-code-macos", () => {
+  it("uses the reviewed operator recovery helper when the app source is older", () => {
+    const recovery = source.match(/release_recovery\(\) \{[\s\S]*?\n\}/)?.[0];
+    assert.isString(recovery);
+    const directory = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-operator-recovery-"));
+    try {
+      NodeFS.mkdirSync(NodePath.join(directory, "scripts"));
+      NodeFS.writeFileSync(
+        NodePath.join(directory, "scripts/macos-release-supervisor.py"),
+        "import sys\nprint(':'.join(sys.argv[1:]))\n",
+      );
+      const output = NodeChildProcess.execFileSync(
+        bash,
+        [
+          "-c",
+          `ROOT='${directory}'; SOURCE_ROOT=/missing-old-source\n${recovery}\nrelease_recovery capture-host manifest`,
+        ],
+        { encoding: "utf8" },
+      );
+      assert.equal(output.trim(), "capture-host:manifest");
+    } finally {
+      NodeFS.rmSync(directory, { recursive: true, force: true });
+    }
+  });
   it.each(["graceful", "forced", "stubborn"])(
     "returns the actual captured-process stop result: %s",
     (mode) => {

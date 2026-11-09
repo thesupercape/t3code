@@ -16,6 +16,9 @@ RUN_ID=""; RUN_DIR=""; LOG_PATH=/dev/null; STATE_PATH=""; STAGED_APP=""; PREVIOU
 EXPECTED_ENVIRONMENT_ID=""
 VP_PATH=""; declare -a OWNED_PIDS=()
 STORAGE_HELPER="$(dirname -- "${BASH_SOURCE[0]}")/macos-storage.py"
+release_recovery() {
+  /usr/bin/python3 "$ROOT/scripts/macos-release-supervisor.py" "$@"
+}
 RESTART_OLD_ON_FAILURE=0
 ROLLBACK_REQUIRED=0
 LIVE_HEALTH_DEADLINE=0
@@ -222,7 +225,7 @@ check_listeners() { local p; while read -r p; do [[ -z "$p" ]] || in_owned "$p" 
 stop_tree() {
   if [[ "${1:-}" != recovery && -n "${T3CODE_PRESTOP_GUARD:-}" ]]; then /usr/bin/python3 "$T3CODE_PRESTOP_GUARD" --gate-only || fail "overnight idle gate changed"; fi
   if [[ "${1:-}" != recovery && "$DRY_RUN" -eq 0 && -n "${T3CODE_RELEASE_RECOVERY_MANIFEST:-}" ]]; then
-    /usr/bin/python3 "$SOURCE_ROOT/scripts/macos-release-supervisor.py" capture-host "$T3CODE_RELEASE_RECOVERY_MANIFEST" || fail "Release lane inventory could not be captured"
+    release_recovery capture-host "$T3CODE_RELEASE_RECOVERY_MANIFEST" || fail "Release lane inventory could not be captured"
   fi
   local p i live; [[ "${#OWNED_PIDS[@]}" -gt 0 ]] || return 0; plan "Stopping captured T3 PID ${OWNED_PIDS[0]} and its descendants."
   # Inventory and ownership checks run while the old app is still healthy.
@@ -493,7 +496,7 @@ launch_verify() {
         if [[ "$actual_environment_id" == "$EXPECTED_ENVIRONMENT_ID" ]] && session_body="$(curl --fail --silent --show-error --max-time 5 "http://127.0.0.1:$SERVER_PORT/api/auth/session" 2>>"$log")" && [[ -n "$session_body" ]] && curl --fail --silent --max-time 5 "http://127.0.0.1:$SERVER_PORT/api/health" >/dev/null; then
           check_listeners; printf 'health passed: PID %s, environment identity and auth/session APIs on 127.0.0.1:%s\n' "$root_pid" "$SERVER_PORT"
           if [[ -n "${T3CODE_RELEASE_RECOVERY_MANIFEST:-}" ]]; then
-            /usr/bin/python3 "$SOURCE_ROOT/scripts/macos-release-supervisor.py" mark-health "$T3CODE_RELEASE_RECOVERY_MANIFEST" || printf 'early recovery health signal held; final recovery remains pending\n' >&2
+            release_recovery mark-health "$T3CODE_RELEASE_RECOVERY_MANIFEST" || printf 'early recovery health signal held; final recovery remains pending\n' >&2
           fi
           return 0
         fi
@@ -518,7 +521,7 @@ launch_previous() {
       --home "$T3_HOME" --port "$SERVER_PORT" --environment-id "$EXPECTED_ENVIRONMENT_ID" \
       --wait-seconds "$WAIT_SECONDS" || return $?
     if [[ -n "${T3CODE_RELEASE_RECOVERY_MANIFEST:-}" ]]; then
-      /usr/bin/python3 "$SOURCE_ROOT/scripts/macos-release-supervisor.py" mark-health "$T3CODE_RELEASE_RECOVERY_MANIFEST" || printf 'early recovery health signal held; final recovery remains pending\n' >&2
+      release_recovery mark-health "$T3CODE_RELEASE_RECOVERY_MANIFEST" || printf 'early recovery health signal held; final recovery remains pending\n' >&2
     fi
   else
     launch_verify
