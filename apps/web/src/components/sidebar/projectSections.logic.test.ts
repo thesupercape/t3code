@@ -3,6 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   groupThreadsIntoSections,
   isOtisWorkThread,
+  isSectionHelperThread,
   projectSectionDropId,
   reorderProjectSection,
   resolveProjectSectionDrop,
@@ -122,15 +123,47 @@ describe("project sections", () => {
       { id: "business", sectionId: "a", title: "Keep me" },
     ];
     const grouped = groupThreadsIntoSections(sourceSections, threads, false, true);
-    expect(grouped[0]?.threads).toEqual([
-      { ...threads[0], title: "11/6 Source title" },
-      threads[1],
-    ]);
+    expect(grouped[0]?.threads).toEqual(threads);
     expect(groupThreadsIntoSections(sourceSections, threads)[0]?.threads).toEqual(
       grouped[0]?.threads,
     );
     expect(threads[0]?.title).toBe("11/7 Handoff title");
     expect(threads[1]).toEqual({ id: "business", sectionId: "a", title: "Keep me" });
+  });
+
+  it("keeps exact current 11/8 titles and excludes helpers without modifying their records", () => {
+    const rows = [
+      { id: "lmr", title: "11/8 LMR October Invoice Custom Reports", sectionId: "a" },
+      { id: "vendor", title: "11/8 Enter ITA vendor invoices", sectionId: "a" },
+      {
+        id: "native-child",
+        title: "/root/pinnacle_entry",
+        sectionId: "a",
+        lineage: { parentThreadId: "vendor", relationshipToParent: "subagent" },
+      },
+      { id: "thread:delegated-task:repair", title: "Otis repair: connection", sectionId: "a" },
+      { id: "orphan", title: "/root/ap_inventory_retry", sectionId: "a", createdBy: "agent" },
+      {
+        id: "fork",
+        title: "11/8 Human fork",
+        sectionId: "a",
+        lineage: { parentThreadId: "vendor", relationshipToParent: "fork" },
+      },
+    ];
+    const before = JSON.stringify(rows);
+    expect(
+      groupThreadsIntoSections(
+        [{ id: "a", name: "HT ITA IT Ally", collapsed: false }],
+        rows,
+      )[0]!.threads.map((t) => t.title),
+    ).toEqual([
+      "11/8 Human fork",
+      "11/8 LMR October Invoice Custom Reports",
+      "11/8 Enter ITA vendor invoices",
+    ]);
+    expect(isSectionHelperThread(rows[2]!)).toBe(true);
+    expect(isSectionHelperThread(rows[5]!)).toBe(false);
+    expect(JSON.stringify(rows)).toBe(before);
   });
 
   it("freezes saved section positions across completion, updates, continuation and reload", () => {

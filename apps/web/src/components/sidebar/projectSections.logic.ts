@@ -44,6 +44,41 @@ export function isOtisWorkThread(
   );
 }
 
+/** Helpers remain reachable in their parent chat, not as client-section work. */
+export function isSectionHelperThread(thread: {
+  readonly id?: string;
+  readonly title?: string;
+  readonly createdBy?: string;
+  readonly lineage?: {
+    readonly parentThreadId: string | null;
+    readonly relationshipToParent: string | null;
+  };
+  readonly delegatedFrom?: unknown;
+  readonly source?: {
+    readonly createdBy?: string;
+    readonly title?: string;
+    readonly lineage?: {
+      readonly parentThreadId: string | null;
+      readonly relationshipToParent: string | null;
+    };
+  };
+}) {
+  const lineage = thread.lineage ?? thread.source?.lineage;
+  const agentCreated = (thread.createdBy ?? thread.source?.createdBy) === "agent";
+  if (
+    (lineage?.parentThreadId &&
+      (lineage.relationshipToParent === "subagent" ||
+        (lineage.relationshipToParent === "child" && agentCreated))) ||
+    thread.delegatedFrom != null ||
+    thread.id?.startsWith("thread:delegated-task:")
+  )
+    return true;
+  return (
+    agentCreated &&
+    /^(?:\/root(?:\/|$)|Otis repair\b)/i.test(thread.source?.title ?? thread.title ?? "")
+  );
+}
+
 function orderedProjectSections(sections: readonly ProjectSection[]) {
   const roots = sections.filter((section) => !section.parentSectionId);
   const ordered = roots.flatMap((section) => [
@@ -62,6 +97,10 @@ export function groupThreadsIntoSections<
     readonly id?: string;
     readonly title?: string;
     readonly createdAt?: string;
+    readonly lineage?: {
+      readonly parentThreadId: string | null;
+      readonly relationshipToParent: string | null;
+    };
   },
 >(
   sections: readonly ProjectSection[],
@@ -72,6 +111,7 @@ export function groupThreadsIntoSections<
   const bySection = new Map(sections.map((section) => [section.id, [] as T[]]));
   const unsorted: T[] = [];
   for (const thread of threads) {
+    if (isSectionHelperThread(thread)) continue;
     (bySection.get(thread.sectionId ?? "") ?? unsorted).push(thread);
   }
   return [
@@ -79,32 +119,21 @@ export function groupThreadsIntoSections<
       const order =
         section.threadOrder ?? section.nativeSource?.threads.map((source) => source.threadId) ?? [];
       const positions = new Map<string, number>(order.map((id, index) => [id, index]));
-      const titles = new Map(
-        section.nativeSource?.threads.map((source) => [source.threadId as string, source.title]) ??
-          [],
-      );
       const assigned = bySection.get(section.id)!;
       return {
         ...section,
-        threads: [...assigned]
-          .sort((a, b) => {
-            const aPosition = positions.get(a.id ?? "");
-            const bPosition = positions.get(b.id ?? "");
-            if (aPosition !== undefined || bPosition !== undefined) {
-              return (
-                (aPosition ?? Number.MAX_SAFE_INTEGER) - (bPosition ?? Number.MAX_SAFE_INTEGER)
-              );
-            }
-            // New chats append. Session/run/update timestamps are never order inputs.
-            return (
-              (a.createdAt ?? "").localeCompare(b.createdAt ?? "") ||
-              (a.id ?? "").localeCompare(b.id ?? "")
-            );
-          })
-          .map((thread) => {
-            const title = titles.get(thread.id ?? "");
-            return title === undefined ? thread : { ...thread, title };
-          }),
+        threads: [...assigned].sort((a, b) => {
+          const aPosition = positions.get(a.id ?? "");
+          const bPosition = positions.get(b.id ?? "");
+          if (aPosition !== undefined || bPosition !== undefined) {
+            return (aPosition ?? Number.MAX_SAFE_INTEGER) - (bPosition ?? Number.MAX_SAFE_INTEGER);
+          }
+          // New chats append. Session/run/update timestamps are never order inputs.
+          return (
+            (a.createdAt ?? "").localeCompare(b.createdAt ?? "") ||
+            (a.id ?? "").localeCompare(b.id ?? "")
+          );
+        }),
       };
     }),
     { id: null, name: "Unsorted", collapsed: unsortedCollapsed, threads: unsorted },

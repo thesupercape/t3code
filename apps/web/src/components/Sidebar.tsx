@@ -296,6 +296,7 @@ import {
   buildMoveToSectionMenuItem,
   groupThreadsIntoSections,
   isOtisWorkThread,
+  isSectionHelperThread,
   resolveProjectSectionDrop,
   type ProjectSection,
 } from "./sidebar/projectSections.logic";
@@ -1267,19 +1268,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     );
   });
   const workKeys = new Set(workCandidates.map(threadShellKey));
-  const nativeDisplayTitles = new Map(
-    projects.flatMap((project) =>
-      (project.sections ?? []).flatMap((section) =>
-        (section.nativeSource?.threads ?? []).map(
-          (peer) =>
-            [
-              threadShellKey({ environmentId: project.environmentId, id: peer.threadId }),
-              peer.title,
-            ] as const,
-        ),
-      ),
-    ),
-  );
   const workRoots = buildSidebarThreadTree(workCandidates).roots;
   const threads = [
     ...new Map(
@@ -3673,9 +3661,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           section === "active" || section === "pinned" || section === "working";
                         const children = (childrenByParentKey.get(threadKey) ?? []).filter(
                           (child) =>
-                            !sectionLayoutEnabled ||
-                            section === "settled" ||
-                            sectionByThreadKey.get(threadShellKey(child)) !== "settled",
+                            (!sectionLayoutEnabled ||
+                              workKeys.has(threadKey) ||
+                              !isSectionHelperThread(child)) &&
+                            (!sectionLayoutEnabled ||
+                              section === "settled" ||
+                              sectionByThreadKey.get(threadShellKey(child)) !== "settled"),
                         );
                         const rowVariant = nested
                           ? "slim"
@@ -3703,9 +3694,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                   optimisticDrop !== null)
                             }
                             thread={thread}
-                            displayTitle={
-                              sectionLayoutEnabled ? nativeDisplayTitles.get(threadKey) : undefined
-                            }
                             childThread={nested}
                             childCount={children.length}
                             onToggleChildren={() => {

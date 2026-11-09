@@ -125,7 +125,7 @@ describe("sidebar project sections", () => {
       </ul>,
       { router: false },
     );
-    await expect.element(screen.getByText("Codex source title")).toBeVisible();
+    await expect.element(screen.getByText("Existing handoff title")).toBeVisible();
     await expect.element(screen.getByText("Protected business")).toBeVisible();
     expect(screen.container.textContent).not.toContain("Lane A");
     await userEvent.click(screen.getByRole("button", { name: "Otis work (2)" }));
@@ -136,7 +136,7 @@ describe("sidebar project sections", () => {
     expect(update).not.toHaveBeenCalled();
     expect(JSON.stringify([peer, business, ...lanes])).toBe(before);
   });
-  it("reads saved child expansion, nests across filing sections, and opens descendants", async () => {
+  it("preserves user child expansion but keeps agent subagents out of business sections", async () => {
     using stack = new DisposableStack();
     const previousSettings = getClientSettings();
     stack.defer(() => __setClientSettingsForTests(previousSettings));
@@ -254,18 +254,10 @@ describe("sidebar project sections", () => {
     ).toBe("client-a");
     expect(row(child.id)?.querySelector("[data-child-status]")?.textContent).toMatch(/Working\d/);
     expect(row(grandchild.id)).toBeNull();
-    await screen.getByRole("button", { name: "Expand children of Child work, 1 child" }).click();
-    await screen.rerender(ui());
+    expect(screen.container.textContent).not.toContain("Grandchild work");
     expect(
-      row(grandchild.id)?.closest("[data-project-section]")?.getAttribute("data-project-section"),
-    ).toBe("client-a");
-    expect(row(grandchild.id)?.querySelector("[data-child-status]")?.textContent).toContain(
-      "Waiting on you",
-    );
-    await userEvent.click(row(grandchild.id)!.querySelector<HTMLElement>("[data-sidebar-row]")!);
-    await vi.waitFor(() =>
-      expect(screen.router?.state.location.pathname).toBe("/environment-test/grandchild"),
-    );
+      screen.container.querySelector('[aria-label="Expand children of Child work, 1 child"]'),
+    ).toBeNull();
     await screen.getByRole("button", { name: "Collapse children of Parent work, 1 child" }).click();
     await screen.rerender(ui());
     expect(row(child.id)).toBeNull();
