@@ -1859,7 +1859,8 @@ effectIt.effect("does not overwrite a run interrupted while its provider session
 
 effectIt.effect("fails the run instead of replacing a native thread another client holds", () =>
   Effect.gen(function* () {
-    const detail = "This conversation is open in another Codex client.";
+    const detail =
+      "Close this chat in the other Codex window, then send again here. You do not need a new chat.";
     const harness = makeLocalCommandHarness({
       text: "Continue",
       resumeFailure: new ProviderAdapter.ProviderAdapterThreadInUseError({
@@ -1884,7 +1885,7 @@ effectIt.effect("fails the run instead of replacing a native thread another clie
     expect(projection.turnItems).toMatchObject([
       {
         type: "error",
-        title: "Provider turn failed to start",
+        title: detail,
         failure: { class: "provider_error", message: detail },
       },
     ]);

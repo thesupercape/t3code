@@ -616,6 +616,35 @@ function usageLimitEntries(resetAt: string) {
 }
 
 describe("MessagesTimeline usage limit notice", () => {
+  it("shows an unavailable Codex writer handoff as one plain instruction without duplicating it", async () => {
+    const at = DateTime.makeUnsafe(CREATED_AT);
+    const instruction =
+      "Close this chat in the other Codex window, then send again here. You do not need a new chat.";
+    const entries = deriveTimelineEntriesFromVisibleTurnItems({
+      visibleTurnItems: [
+        v2Item("error", {
+          status: "failed",
+          title: instruction,
+          startedAt: at,
+          completedAt: at,
+          updatedAt: at,
+          failure: {
+            class: "provider_error",
+            message: instruction,
+            code: null,
+            retryable: true,
+            resetAt: null,
+          },
+        }),
+      ],
+      optimisticMessages: [],
+    });
+    await using screen = await renderTimeline(entries);
+    await expect.element(page.getByText(instruction, { exact: true })).toBeVisible();
+    expect(screen.text().split(instruction).length - 1).toBe(1);
+    expect(screen.text()).not.toContain("Provider turn failed to start");
+  });
+
   it("labels the retry time with the viewer's timezone", async () => {
     await using screen = await renderTimeline(usageLimitEntries("2026-03-17T19:30:00.000Z"));
     const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;

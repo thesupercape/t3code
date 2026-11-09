@@ -8,6 +8,8 @@ import {
 import { buildCodexAppServerCommandArgs } from "../../provider/CodexSubagentPolicy.ts";
 import {
   codexDesktopDaemonEnvironment,
+  codexImportedThreadSettings,
+  codexWriterApp,
   makeCodexDesktopDaemonStdio,
   resolveCodexBinaryPath,
 } from "../../provider/CodexAppServerTransport.ts";
@@ -364,7 +366,7 @@ function toProtocolError(
 }
 
 const CODEX_THREAD_IN_USE_MESSAGE =
-  "This conversation is open in another Codex client, such as the Codex app, the Codex CLI, or an IDE extension. Codex lets one client write to a conversation at a time. Quit that client, then send your message again.";
+  "Close this chat in the other Codex window, then send again here. You do not need a new chat.";
 
 const isCodexAppServerRequestError = Schema.is(CodexErrors.CodexAppServerRequestError);
 
@@ -1887,7 +1889,31 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                     }),
                 ),
               );
-        if (!adapterOptions.settings.useDesktopAppDaemon && adapterOptions.settings.homePath) {
+        const homeDirectory = yield* HostProcess.HomeDirectory;
+        const writerHome =
+          adapterOptions.settings.homePath ||
+          codexDesktopDaemonEnvironment(adapterOptions.environment).CODEX_HOME ||
+          path.join(homeDirectory, ".codex");
+        const selectedSettings = codexImportedThreadSettings({
+          settings: resolvedRuntime?.config ?? adapterOptions.settings,
+          instanceId: adapterOptions.instanceId,
+          threadId: input.threadId,
+          nativeThreadId: input.initialNativeThreadId,
+          homeDirectory,
+          hostEnvironment: process.env,
+          managed: resolvedRuntime !== undefined,
+        });
+        const sessionSettings =
+          selectedSettings.useDesktopAppDaemon && !adapterOptions.settings.useDesktopAppDaemon
+            ? {
+                ...selectedSettings,
+                binaryPath: yield* resolveCodexBinaryPath(selectedSettings).pipe(
+                  Effect.provideService(FileSystem.FileSystem, fileSystem),
+                  Effect.provideService(Path.Path, path),
+                ),
+              }
+            : selectedSettings;
+        if (!sessionSettings.useDesktopAppDaemon && adapterOptions.settings.homePath) {
           const configured = yield* resolveCodexHomeLayout({
             ...adapterOptions.settings,
             homePath: "",
@@ -1915,7 +1941,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           threadId: input.threadId,
           providerSessionId: input.providerSessionId,
           runtimePolicy: input.runtimePolicy,
-          settings: resolvedRuntime?.config ?? adapterOptions.settings,
+          settings: sessionSettings,
           environment: resolvedRuntime?.environment ?? adapterOptions.environment,
         });
         const additionalContextByThread = yield* Ref.make(
@@ -1999,7 +2025,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               });
             }
             yield* client.notify("initialized", undefined);
-            if (adapterOptions.settings.useDesktopAppDaemon)
+            if (sessionSettings.useDesktopAppDaemon)
               yield* attachCodexDesktopPluginSkills(client, adapterOptions.environment).pipe(
                 Effect.provideService(FileSystem.FileSystem, fileSystem),
                 Effect.provideService(Path.Path, path),
@@ -7018,7 +7044,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               browserToolsAvailable: mcpSession?.browserToolsAvailable ?? true,
               deviceToolsAvailable: mcpSession?.capabilities?.has("device") ?? false,
               computerControlAvailable: mcpSession?.capabilities?.has("computer") ?? false,
-              useDesktopAppDaemon: adapterOptions.settings.useDesktopAppDaemon,
+              useDesktopAppDaemon: sessionSettings.useDesktopAppDaemon,
               omitServiceTier: adapterOptions.resolveRuntime !== undefined,
               ...(turnInput.appContext === undefined ? {} : { appContext: turnInput.appContext }),
               ...(turnInput.sectionContext === undefined
@@ -7393,20 +7419,40 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             },
             (effect, threadInput) =>
               effect.pipe(
-                Effect.mapError((cause) =>
-                  isCodexActiveWriterError(cause)
-                    ? new ProviderAdapter.ProviderAdapterThreadInUseError({
-                        driver: CODEX_PROVIDER,
-                        providerThreadId: threadInput.providerThread.id,
-                        detail: CODEX_THREAD_IN_USE_MESSAGE,
-                        cause,
-                      })
-                    : new ProviderAdapter.ProviderAdapterResumeThreadError({
-                        driver: CODEX_PROVIDER,
-                        providerSessionId: input.providerSessionId,
-                        providerThreadId: threadInput.providerThread.id,
-                        cause,
-                      }),
+                Effect.catch(
+                  (
+                    cause,
+                  ): Effect.Effect<
+                    never,
+                    | ProviderAdapter.ProviderAdapterThreadInUseError
+                    | ProviderAdapter.ProviderAdapterResumeThreadError
+                  > =>
+                    isCodexActiveWriterError(cause)
+                      ? codexWriterApp(
+                          writerHome,
+                          threadInput.providerThread.nativeThreadRef?.nativeId ?? "",
+                        ).pipe(
+                          Effect.flatMap((app) =>
+                            Effect.fail(
+                              new ProviderAdapter.ProviderAdapterThreadInUseError({
+                                driver: CODEX_PROVIDER,
+                                providerThreadId: threadInput.providerThread.id,
+                                detail: app
+                                  ? `Close this chat in ${app}, then send again here. You do not need a new chat.`
+                                  : CODEX_THREAD_IN_USE_MESSAGE,
+                                cause,
+                              }),
+                            ),
+                          ),
+                        )
+                      : Effect.fail(
+                          new ProviderAdapter.ProviderAdapterResumeThreadError({
+                            driver: CODEX_PROVIDER,
+                            providerSessionId: input.providerSessionId,
+                            providerThreadId: threadInput.providerThread.id,
+                            cause,
+                          }),
+                        ),
                 ),
               ),
           ),

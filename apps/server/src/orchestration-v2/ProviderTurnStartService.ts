@@ -885,7 +885,10 @@ export const layer: Layer.Layer<
         if (input.willRetry === true) return yield* loaded.failure;
         yield* settleStartFailure({
           signal: "provider-thread-load-failure",
-          title: "Provider turn failed to start",
+          title:
+            loaded.failure._tag === "ProviderAdapterThreadInUseError"
+              ? loaded.failure.detail
+              : "Provider turn failed to start",
           error: loaded.failure,
         });
         return undefined;

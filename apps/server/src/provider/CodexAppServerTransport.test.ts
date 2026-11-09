@@ -18,6 +18,8 @@ import {
   codexAppServerTransport,
   codexDaemonVersionReportsRunning,
   codexDesktopDaemonEnvironment,
+  codexImportedThreadSettings,
+  codexWriterAppName,
   codexDesktopDaemonRepairMessage,
   codexManagedCliPath,
   ensureCodexDesktopDaemonStarted,
@@ -28,6 +30,62 @@ import {
 } from "./CodexAppServerTransport.ts";
 
 describe("CodexAppServerTransport", () => {
+  it("names the actual lock holder without guessing an app for an unknown executable", () => {
+    expect(
+      codexWriterAppName(
+        "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex",
+      ),
+    ).toBe("ChatGPT");
+    expect(codexWriterAppName("/Applications/Codex.app/Contents/Resources/codex")).toBe("Codex");
+    expect(codexWriterAppName("/Applications/Visual Studio Code.app/Contents/MacOS/Electron")).toBe(
+      "Visual Studio Code",
+    );
+    expect(codexWriterAppName("/Applications/Cursor.app/Contents/MacOS/Cursor")).toBe("Cursor");
+    expect(codexWriterAppName("/usr/local/bin/codex")).toBeUndefined();
+  });
+  it("shares the app writer only for an exact imported conversation in the same account home", () => {
+    const settings = {
+      homePath: "/Users/host/.codex",
+      shadowHomePath: "",
+      useDesktopAppDaemon: false,
+    };
+    const input = {
+      settings,
+      instanceId: "codex-christine",
+      threadId: "import:codex-christine:native-1",
+      nativeThreadId: "native-1",
+      homeDirectory: "/Users/host",
+      hostEnvironment: {},
+      managed: false,
+    };
+    expect(codexImportedThreadSettings(input)).toEqual({
+      ...settings,
+      useDesktopAppDaemon: true,
+      homePath: "",
+    });
+    for (const change of [
+      { threadId: "ordinary-t3-chat" },
+      { threadId: "import:codex-jared:native-1" },
+      { nativeThreadId: "other-native-id" },
+      { nativeThreadId: undefined },
+      { managed: true },
+      { settings: { ...settings, homePath: "/Users/host/.codex-jared" } },
+      { settings: { ...settings, shadowHomePath: "/private/auth-overlay" } },
+      { hostEnvironment: { CODEX_HOME: "/Users/host/.codex-jared" } },
+    ])
+      expect(codexImportedThreadSettings({ ...input, ...change })).toBe(
+        change.settings ?? settings,
+      );
+    const redirected = { ...settings, homePath: "/Users/host/private-codex" };
+    expect(
+      codexImportedThreadSettings({
+        ...input,
+        settings: redirected,
+        hostEnvironment: { codex_home: redirected.homePath },
+      }),
+    ).toEqual({ ...redirected, useDesktopAppDaemon: true, homePath: "" });
+  });
+
   it("uses the managed daemon proxy only when the desktop bridge is enabled", () => {
     expect(codexAppServerTransport({ useDesktopAppDaemon: false })).toBe("stdio");
     expect(codexAppServerTransport({ useDesktopAppDaemon: true })).toBe("desktop-daemon");

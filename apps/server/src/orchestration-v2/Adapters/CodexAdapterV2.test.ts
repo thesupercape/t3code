@@ -3479,7 +3479,11 @@ describe("CodexAdapterV2 post-settle continuation", () => {
 
         assert.equal(error._tag, "ProviderAdapterThreadInUseError");
         assert.nestedPropertyVal(error, "providerThreadId", harness.providerThread.id);
-        assert.include(error.message, "open in another Codex client");
+        assert.nestedPropertyVal(
+          error,
+          "detail",
+          "Close this chat in the other Codex window, then send again here. You do not need a new chat.",
+        );
         assert.nestedPropertyVal(
           error,
           "cause.errorMessage",

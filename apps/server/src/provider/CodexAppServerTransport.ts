@@ -1,5 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off - The desktop daemon socket requires a Node duplex transport.
 import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+import * as NodeChildProcess from "node:child_process";
 import * as NodeNet from "node:net";
 import * as NodeStream from "node:stream";
 
@@ -26,6 +28,83 @@ import * as CodexErrors from "effect-codex-app-server/errors";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 
 export type CodexAppServerTransport = "stdio" | "desktop-daemon";
+
+export function codexWriterAppName(command: string): string | undefined {
+  if (/\/ChatGPT\.app\//u.test(command)) return "ChatGPT";
+  if (/\/Codex\.app\//u.test(command)) return "Codex";
+  if (/\/Visual Studio Code\.app\/|\/\.vscode\/extensions\//u.test(command))
+    return "Visual Studio Code";
+  if (/\/Cursor\.app\//u.test(command)) return "Cursor";
+  if (/\/iTerm\.app\//u.test(command)) return "iTerm";
+  if (/\/Terminal\.app\//u.test(command)) return "Terminal";
+  return undefined;
+}
+
+export const codexWriterApp = Effect.fn("codexWriterApp")(function (
+  home: string,
+  nativeId: string,
+  platform: NodeJS.Platform = HostProcessPlatform.defaultValue(),
+) {
+  if (platform !== "darwin" || !/^[a-zA-Z0-9_-]{1,128}$/u.test(nativeId)) return Effect.undefined;
+  const capture = (file: string, args: ReadonlyArray<string>) =>
+    new Promise<string>((resolve) => {
+      NodeChildProcess.execFile(
+        file,
+        [...args],
+        { timeout: 1500, maxBuffer: 8192 },
+        (error, stdout) => resolve(error ? "" : stdout),
+      );
+    });
+  return Effect.promise(async () => {
+    const owners = await capture("/usr/sbin/lsof", [
+      "-nP",
+      "-Fpu",
+      "--",
+      NodePath.join(home, "thread-writer-locks", `${nativeId}.lock`),
+    ]);
+    const records = owners
+      .split(/\np/u)
+      .map((record) => (record.startsWith("p") ? record.slice(1) : record));
+    for (const record of records) {
+      const [pid, ...fields] = record.trim().split("\n");
+      if (!pid || !/^\d+$/u.test(pid) || !fields.includes(`u${process.getuid?.()}`)) continue;
+      const command = await capture("/bin/ps", ["-p", pid, "-o", "comm="]);
+      const app = codexWriterAppName(command);
+      if (app) return app;
+    }
+    return undefined;
+  });
+});
+
+export function codexImportedThreadSettings<
+  Settings extends Pick<CodexSettings, "homePath" | "shadowHomePath" | "useDesktopAppDaemon">,
+>(input: {
+  readonly settings: Settings;
+  readonly instanceId: string;
+  readonly threadId: string;
+  readonly nativeThreadId: string | undefined;
+  readonly homeDirectory: string;
+  readonly hostEnvironment: NodeJS.ProcessEnv;
+  readonly managed: boolean;
+}): Settings {
+  const settings = input.settings;
+  if (
+    settings.useDesktopAppDaemon ||
+    input.managed ||
+    !input.nativeThreadId ||
+    input.threadId !== `import:${input.instanceId}:${input.nativeThreadId}` ||
+    settings.shadowHomePath.trim()
+  )
+    return settings;
+  const daemonHome =
+    Object.entries(input.hostEnvironment).find(
+      ([name]) => name.toUpperCase() === "CODEX_HOME",
+    )?.[1] ?? NodePath.join(input.homeDirectory, ".codex");
+  const instanceHome = settings.homePath || daemonHome;
+  if (NodePath.resolve(instanceHome) !== NodePath.resolve(daemonHome)) return settings;
+  // Share the native app-server writer, never transfer files or another account.
+  return { ...settings, homePath: "", useDesktopAppDaemon: true };
+}
 
 export function codexDesktopDaemonEnvironment(
   environment: NodeJS.ProcessEnv = process.env,
