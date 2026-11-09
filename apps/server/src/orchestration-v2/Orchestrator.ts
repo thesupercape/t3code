@@ -2986,6 +2986,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       id: command.threadId,
       projectId: command.projectId,
       title: command.title,
+      ...(command.generateTitle === true ? { initialTitleGenerationPending: true } : {}),
       providerInstanceId: command.modelSelection.instanceId,
       modelSelection: command.modelSelection,
       runtimeMode: command.runtimeMode,
@@ -3937,7 +3938,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   sectionManualOverride:
                     command.sectionAssignment !== "auto" || thread.sectionManualOverride === true,
                 }),
-            ...(command.title === undefined ? {} : { title: command.title }),
+            ...(command.title === undefined || command.renameTitle !== true
+              ? {}
+              : { title: command.title, initialTitleGenerationPending: false }),
             ...(command.paused === undefined ? {} : { paused: command.paused }),
             ...(command.childrenExpanded === undefined
               ? {}
@@ -3991,8 +3994,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   ],
                 }),
             ...(command.regenerateTitle === true
-              ? { titleRegeneration: { requestId: command.commandId, startedAt: now } }
-              : command.regenerateTitle === false || command.title !== undefined
+              ? {
+                  titleRegeneration: {
+                    requestId: command.commandId,
+                    startedAt: now,
+                    source: "user" as const,
+                  },
+                  initialTitleGenerationPending: false,
+                }
+              : command.regenerateTitle === false ||
+                  (command.title !== undefined && command.renameTitle === true)
                 ? { titleRegeneration: null }
                 : {}),
             updatedAt: expansionOnly ? thread.updatedAt : now,
@@ -4218,7 +4229,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           return thread.titleRegeneration?.requestId === command.requestId
             ? {
                 ...thread,
-                ...(command.title === undefined ? {} : { title: command.title }),
+                ...(command.title === undefined || thread.titleRegeneration.source === undefined
+                  ? {}
+                  : { title: command.title }),
                 titleRegeneration: null,
                 updatedAt: now,
               }
@@ -5890,22 +5903,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
       projection = applyToProjection(projection, event);
     }
-    const userMessages = projection.messages.filter((message) => message.role === "user");
-    const onlyMaintenanceHistory =
-      userMessages.length > 0 && userMessages.every(isNativeMaintenanceCommand);
     if (
       !isNativeMaintenanceCommand(command) &&
-      ((command.titleSeed !== undefined &&
-        (yield* projectionStore
-          .getMessageCount(command.threadId)
-          .pipe(mapDispatchError(command))) === 0) ||
-        (command.createdBy === "user" && onlyMaintenanceHistory))
+      projection.thread.initialTitleGenerationPending === true &&
+      projection.messages.every(
+        (message) => message.role !== "user" || isNativeMaintenanceCommand(message),
+      )
     ) {
       const now = yield* DateTime.now;
       const thread: OrchestrationV2AppThread = {
         ...projection.thread,
         title: command.titleSeed ?? projection.thread.title,
-        titleRegeneration: { requestId: command.commandId, startedAt: now },
+        initialTitleGenerationPending: false,
+        titleRegeneration: { requestId: command.commandId, startedAt: now, source: "initial" },
         updatedAt: now,
       };
       const event = yield* emit(

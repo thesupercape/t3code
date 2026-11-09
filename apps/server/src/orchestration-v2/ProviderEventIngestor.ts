@@ -478,8 +478,7 @@ export const layer: Layer.Layer<
               if (
                 existing !== null &&
                 (input.event.createOnly === true ||
-                  (existing.title === offered.title &&
-                    modelSelectionsEqual(existing.modelSelection, offered.modelSelection)))
+                  modelSelectionsEqual(existing.modelSelection, offered.modelSelection))
               )
                 return [];
               const now = yield* DateTime.now;
@@ -492,7 +491,6 @@ export const layer: Layer.Layer<
                       ? offered
                       : {
                           ...existing,
-                          title: offered.title,
                           modelSelection: offered.modelSelection,
                           updatedAt: now,
                         },

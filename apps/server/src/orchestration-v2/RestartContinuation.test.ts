@@ -499,7 +499,11 @@ it.effect.each(["continue", "held", "late-unknown"] as const)(
   (decision) =>
     Effect.gen(function* () {
       const base = makeProjection();
-      let projection = { ...base, runs: [{ ...base.runs[0]!, status: "cancelled" as const }] };
+      let projection = {
+        ...base,
+        runs: [{ ...base.runs[0]!, status: "cancelled" as const }],
+        providerTurns: [{ ...base.providerTurns[0]!, status: "interrupted" as const }],
+      };
       const commands: Parameters<
         ThreadManagementService.ThreadManagementService["Service"]["dispatch"]
       >[0][] = [];
@@ -533,14 +537,14 @@ it.effect.each(["continue", "held", "late-unknown"] as const)(
     }),
 );
 
-it.effect(
-  "recovers an update checkpoint even when the old opted-out server already stopped its run",
-  () =>
+it.effect.each(["continue", "held", "late"] as const)(
+  "recovers a %s checkpoint even when the outgoing server already stopped its run",
+  (decision) =>
     Effect.gen(function* () {
       const base = makeProjection();
       const projection = {
         ...base,
-        runs: [{ ...base.runs[0]!, status: "cancelled" }],
+        runs: [{ ...base.runs[0]!, status: "cancelled", completedAt: now }],
         providerThreads: [{ ...base.providerThreads[0]!, status: "idle" }],
         providerSessions: [{ ...base.providerSessions[0]!, status: "stopped" }],
         providerTurns: [{ ...base.providerTurns[0]!, status: "interrupted" }],
@@ -549,9 +553,10 @@ it.effect(
       const checkpoint = {
         version: 1,
         active: true,
-        authorizedRunIds: [runId],
-        heldRunIds: [],
-        sourceThreadIds: [threadId],
+        authorizedRunIds: decision === "continue" ? [runId] : [],
+        heldRunIds: decision === "held" ? [runId] : [],
+        sourceThreadIds: decision === "late" ? [] : [threadId],
+        restartRecoverySince: DateTime.formatIso(DateTime.subtract(now, { seconds: 1 })),
       };
       const recovery = yield* ProviderRuntimeRecovery.make.pipe(
         Effect.provide(
@@ -563,7 +568,8 @@ it.effect(
               readFileString: () => Effect.succeed(JSON.stringify(checkpoint)),
             }),
             Layer.mock(ProjectionStore.ProjectionStoreV2)({
-              getRecoveryThreadIds: () => Effect.succeed([]),
+              getRecoveryThreadIds: (_kind, options) =>
+                Effect.succeed(options?.cancelledSince ? [threadId] : []),
               getRuntimeRecoveryProjection: () => Effect.succeed(projection),
             }),
             Layer.mock(EventSink.EventSinkV2)({
@@ -1014,9 +1020,10 @@ it.effect("continues a cut run past queued follow-ups, which stay held", () =>
       ...cut,
       runs: [...cut.runs, queuedFollowUp],
     } as unknown as OrchestrationV2ThreadProjection);
-    assert.deepEqual(texts, [
-      "Continue where you left off. Your last turn was cut short, so a command or other action it started may have finished or may still be running. Before you repeat one that changes state, confirm it did not take effect and is not still running; if you cannot tell, say so instead of repeating it.",
-    ]);
+    assert.lengthOf(texts, 1);
+    assert.include(texts[0]!, "Continue where you left off.");
+    assert.include(texts[0]!, "normal approved route without changing account");
+    assert.include(texts[0]!, "Never repeat a confirmed or uncertain save or send.");
   }),
 );
 
@@ -1046,9 +1053,10 @@ it.effect("continues a resumed queued run that ran after an earlier continuation
       ...cut,
       runs: [...cut.runs, finishedContinuation],
     } as unknown as OrchestrationV2ThreadProjection);
-    assert.deepEqual(texts, [
-      "Continue where you left off. Your last turn was cut short, so a command or other action it started may have finished or may still be running. Before you repeat one that changes state, confirm it did not take effect and is not still running; if you cannot tell, say so instead of repeating it.",
-    ]);
+    assert.lengthOf(texts, 1);
+    assert.include(texts[0]!, "Continue where you left off.");
+    assert.include(texts[0]!, "normal approved route without changing account");
+    assert.include(texts[0]!, "Never repeat a confirmed or uncertain save or send.");
   }),
 );
 

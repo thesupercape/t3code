@@ -284,6 +284,28 @@ class ContinuationTests(unittest.TestCase):
             self.assertEqual(captured['runs'][1]['userMessageIds'], ['client-request'])
             self.assertEqual(captured['runs'][2]['status'], 'queued')
 
+    def test_fresh_capture_preserves_uncertainty_and_covers_late_shutdowns(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            state = root / 'userdata'
+            state.mkdir()
+            (state / 'environment-id').write_text('environment')
+            with sqlite3.connect(state / 'statev2.sqlite') as db:
+                db.executescript('CREATE TABLE orchestration_v2_projection_threads(payload_json); CREATE TABLE orchestration_v2_projection_runs(payload_json); CREATE TABLE orchestration_v2_projection_messages(thread_id, role, created_at, message_id, payload_json);')
+                db.executescript('CREATE TABLE projection_projects(project_id,title,workspace_root,sections_json,unsorted_section_collapsed,pinned_at,archived_at,deleted_at); CREATE TABLE orchestration_v2_projection_turn_items(run_id,type,status,payload_json);')
+            (root / 'runtime').mkdir()
+            fence = root / 'runtime/update-checkpoint.json'
+            fence.write_text(json.dumps(dict(version=1, active=True, authorizedRunIds=['safe'], heldRunIds=['unknown'], heldReasons={'unknown': ['read-back-first']})))
+            with unittest.mock.patch.object(supervisor, 'runtime', return_value=Mock(state_dir=state)):
+                supervisor.capture_host(dict(releaseId='fresh', stopDirectory=str(root), automationId='test', nativeRecovery=True), root)
+            after = json.loads(fence.read_text())
+            captured = json.loads((root / 'host-running-before.json').read_text())
+            self.assertEqual(after['restartRecoverySince'], captured['capturedAt'])
+            self.assertEqual(after['heldRunIds'], ['unknown'])
+            self.assertEqual(after['heldReasons'], {'unknown': ['read-back-first']})
+            self.assertEqual(after['authorizedRunIds'], ['safe'])
+            self.assertTrue(after['restartRecoveryInProgress'])
+
 
 if __name__ == '__main__':
     unittest.main()

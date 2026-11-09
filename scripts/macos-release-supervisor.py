@@ -103,10 +103,22 @@ def capture_host(config, root):
     check_stops(Path(config['stopDirectory']), config['automationId'])
     rt = runtime(config, root)
     rt._verify_environment()
+    captured_at = dt.datetime.now(dt.timezone.utc).isoformat()
     with sqlite3.connect((rt.state_dir / 'statev2.sqlite').as_uri() + '?mode=ro', uri=True) as db:
         db.execute('PRAGMA query_only=ON')
         db.execute('BEGIN')
         threads = {t['id']: t for (raw,) in db.execute('SELECT payload_json FROM orchestration_v2_projection_threads') for t in [json.loads(raw)]}
+        protected = {}
+        if config.get('nativeRecovery') is True:
+            keys = ('id', 'title', 'projectId', 'sectionId', 'sectionManualOverride',
+                    'activeOrderKey', 'pinOrderKey', 'pinnedAt', 'archivedAt', 'deletedAt',
+                    'settledAt', 'settledOverride', 'autoSettleDisabledAt')
+            protected = dict(
+                sidebar=[{key: thread.get(key) for key in keys} for thread in threads.values()],
+                projects=db.execute('SELECT project_id,title,workspace_root,sections_json,unsorted_section_collapsed,pinned_at,archived_at,deleted_at FROM projection_projects ORDER BY project_id').fetchall(),
+                completedItems={json.loads(raw)['id']: hashlib.sha256(raw.encode()).hexdigest()
+                    for (raw,) in db.execute("SELECT payload_json FROM orchestration_v2_projection_turn_items WHERE status='completed'")},
+                stoppedRunIds=[row[0] for row in db.execute("SELECT DISTINCT run_id FROM orchestration_v2_projection_turn_items WHERE type='run_interrupt_request' AND run_id IS NOT NULL")])
         runs = [r for (raw,) in db.execute('SELECT payload_json FROM orchestration_v2_projection_runs') for r in [json.loads(raw)] if r.get('status') in ACTIVE]
         captured = []
         for run in runs:
@@ -120,8 +132,25 @@ def capture_host(config, root):
                                  title=thread['title'], owner=dict(providerInstanceId=run.get('providerInstanceId'), createdBy=thread.get('createdBy'), creationSource=thread.get('creationSource')),
                                  lane=is_lane(thread, first), userMessageIds=human_ids))
     value = dict(releaseId=config['releaseId'], environmentId=(rt.state_dir / 'environment-id').read_text().strip(),
-                 capturedAt=dt.datetime.now(dt.timezone.utc).isoformat(), runs=captured)
+                 capturedAt=captured_at, runs=captured, **protected)
     write_once(root / 'host-running-before.json', value)
+    if config.get('nativeRecovery') is True:
+        # The outgoing binary cannot journal the new recovery field. Fence only
+        # this release's shutdown, including runs begun after this inventory.
+        fence_path = rt.state_dir.parent / 'runtime/update-checkpoint.json'
+        fence = json.loads(fence_path.read_text())
+        if fence.get('version') != 1 or fence.get('active') is not True:
+            raise ReleaseHeld('A fresh active checkpoint is required before the cut')
+        fence.update(restartRecoverySince=captured_at,
+                     restartRecoveryReleaseId=config['releaseId'],
+                     restartRecoveryInProgress=True)
+        temporary = fence_path.with_suffix('.capture')
+        with temporary.open('x') as stream:
+            os.chmod(temporary, 0o600)
+            json.dump(fence, stream)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, fence_path)
     print(json.dumps(dict(capturedRuns=len(captured), lanes=sum(r['lane'] for r in captured))))
 
 
@@ -146,6 +175,11 @@ def recover_running(config, captured, rt, root):
                 latest = max(existing, key=lambda run: run.get('ordinal', 0))
                 result.update(status='observed', continuationRunId=latest['id'], continuationStatus=latest['status'])
                 write_once(receipt_path, result)
+                results.append(result)
+                continue
+            if config.get('nativeRecovery') is True:
+                # Observe only. Native durable restart identities own every wake.
+                result.update(status='pending', reason='Native recovery has not accepted a provider turn yet')
                 results.append(result)
                 continue
             source = next((r for r in detail['runs'] if r['id'] == row['runId']), None)
@@ -234,6 +268,8 @@ def recover_and_continue(config, root):
         with (root / 'host-recovery.log').open('xb') as log:
             recovered = subprocess.run(command, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
         write_once(root / 'host-recovery-command.json', dict(exit=recovered.returncode))
+    if config.get('nativeRecovery') is True:
+        return
     if (root / 'continuation.json').exists() or (root / 'continuation-held.json').exists():
         return
     rt = runtime(config, root)

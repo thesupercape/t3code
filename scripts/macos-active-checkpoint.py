@@ -140,7 +140,9 @@ def verify(before, path, fence=None):
         continuations = [run for run in runs if run.get("restartContinuationOfRunId") == source["id"]]
         if len(continuations) > 1:
             raise ValueError("duplicate checkpoint continuation")
-        if source["decision"] == "held" or source["id"] in (fence or {}).get("heldRunIds", []):
+        reconcile_mode = (fence or {}).get("restartRecoverySince") is not None
+        user_stopped = "user-stop" in source.get("reasons", []) or "thread-held" in source.get("reasons", [])
+        if user_stopped or (not reconcile_mode and (source["decision"] == "held" or source["id"] in (fence or {}).get("heldRunIds", []))):
             if continuations:
                 raise ValueError("held checkpoint was resumed")
             held += 1
@@ -211,6 +213,7 @@ def main():
             result = verify(before["state"], m["database"], value)
             if result["verified"]:
                 value["active"] = False
+                value["restartRecoveryInProgress"] = False
                 atomic_private(fence, value)
         print(json.dumps(result, sort_keys=True))
         return 0 if result.get("verified", True) else 1

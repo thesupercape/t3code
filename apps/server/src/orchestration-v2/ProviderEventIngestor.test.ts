@@ -2370,10 +2370,14 @@ layer("ProviderEventIngestorV2", (it) => {
         const updated = yield* ingest({ ...offered, ...metadata });
         assert.deepEqual(
           updated.map((stored) => stored.event.type),
-          ["thread.metadata-updated"],
+          metadata.modelSelection.model === modelSelection.model ? [] : ["thread.metadata-updated"],
         );
         const thread = yield* projectionStore.getThread(childThreadId);
-        assert.deepEqual(thread, { ...saved, ...metadata, updatedAt: thread.updatedAt });
+        assert.deepEqual(thread, {
+          ...saved,
+          modelSelection: metadata.modelSelection,
+          updatedAt: thread.updatedAt,
+        });
       }
       assert.deepEqual(
         yield* ingest({
@@ -2448,7 +2452,7 @@ layer("ProviderEventIngestorV2", (it) => {
           false,
         );
         const saved = yield* projectionStore.getThread(childThreadId);
-        assert.equal(saved.title, "Review authentication");
+        assert.equal(saved.title, "Recovered subagent");
         assert.equal(saved.modelSelection.model, "claude-opus-4-6");
         assert.deepEqual(yield* ingest(recovered, true), []);
         assert.deepEqual(yield* projectionStore.getThread(childThreadId), saved);

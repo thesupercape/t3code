@@ -519,11 +519,14 @@ export const OrchestrationV2AppThread = Schema.Struct({
     Schema.withDecodingDefault(Effect.succeed(null)),
   ),
   opens: Schema.optional(LenientThreadOpens),
+  /** Fresh creation may grant one initial title. Existing records never infer it from empty history. */
+  initialTitleGenerationPending: Schema.optional(Schema.Boolean),
   titleRegeneration: Schema.optional(
     Schema.NullOr(
       Schema.Struct({
         requestId: CommandId,
         startedAt: Schema.DateTimeUtc,
+        source: Schema.optional(Schema.Literals(["initial", "user"])),
       }),
     ),
   ),
@@ -2211,6 +2214,7 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
       Schema.Struct({
         requestId: CommandId,
         startedAt: Schema.DateTimeUtc,
+        source: Schema.optional(Schema.Literals(["initial", "user"])),
       }),
     ),
   ),
@@ -2368,6 +2372,7 @@ export const OrchestrationV2AppThreadJson = OrchestrationV2AppThread.mapFields((
       Schema.Struct({
         requestId: CommandId,
         startedAt: Schema.DateTimeUtcFromString,
+        source: Schema.optional(Schema.Literals(["initial", "user"])),
       }),
     ),
   ),
@@ -2812,6 +2817,7 @@ export const OrchestrationV2ThreadShellJson = OrchestrationV2ThreadShell.mapFiel
       Schema.Struct({
         requestId: CommandId,
         startedAt: Schema.DateTimeUtcFromString,
+        source: Schema.optional(Schema.Literals(["initial", "user"])),
       }),
     ),
   ),
@@ -2994,6 +3000,7 @@ export const OrchestrationV2Command = Schema.Union([
   }),
   Schema.Struct({
     type: Schema.Literal("thread.create"),
+    generateTitle: Schema.optional(Schema.Boolean),
     parentThreadId: Schema.optional(ThreadId),
     clientName: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(128))),
     sectionId: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
@@ -3145,6 +3152,8 @@ export const OrchestrationV2Command = Schema.Union([
     commandId: CommandId,
     threadId: ThreadId,
     title: Schema.optional(TrimmedNonEmptyString),
+    /** Only an explicit rename action may replace an existing title. */
+    renameTitle: Schema.optional(Schema.Boolean),
     regenerateTitle: Schema.optional(Schema.Boolean),
     branch: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
     worktreePath: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),

@@ -776,8 +776,16 @@ export const make = Effect.gen(function* () {
             )
           : undefined;
       if (continuationRun === undefined && trigger === "startup") {
+        const since = yield* updateCheckpoint.since;
         for (const run of projection.runs) {
-          if (run.status === "cancelled" && (yield* updateCheckpoint.read(run.id)) === "continue") {
+          if (
+            run.status === "cancelled" &&
+            (run.recovery?.status === "reconciling" ||
+              (since !== undefined &&
+                run.completedAt !== null &&
+                DateTime.toEpochMillis(run.completedAt) >= Date.parse(since)) ||
+              (yield* updateCheckpoint.read(run.id)) === "continue")
+          ) {
             continuationRun = run;
           }
         }
@@ -861,8 +869,12 @@ export const make = Effect.gen(function* () {
     trigger: "startup" | "shutdown",
   ) {
     const continueAfterRestart = yield* settings.getSettings.pipe(Effect.orElseSucceed(() => null));
+    const cancelledSince = trigger === "startup" ? yield* updateCheckpoint.since : undefined;
     const recoveryThreadIds = yield* projections
-      .getRecoveryThreadIds("runtime")
+      .getRecoveryThreadIds(
+        "runtime",
+        cancelledSince === undefined ? undefined : { cancelledSince },
+      )
       .pipe(
         Effect.mapError(
           (cause) => new ProviderRuntimeRecoveryError({ operation: "read-projections", cause }),

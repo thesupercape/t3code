@@ -321,6 +321,39 @@ describe("ThreadTitleRegenerationService", () => {
       }),
   );
 
+  it.effect("keeps a named empty chat unchanged on its first and subsequent turns", () =>
+    Effect.gen(function* () {
+      const harness = makeHarness();
+      yield* Effect.gen(function* () {
+        const threads = yield* ThreadManagement.ThreadManagementService;
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        const threadId = yield* createThread({ command: "named:create", thread: "named:existing" });
+        for (const suffix of ["first", "next"]) {
+          const commandId = CommandId.make(`named:${suffix}`);
+          yield* threads.dispatch({
+            type: "message.dispatch",
+            commandId,
+            threadId,
+            messageId: MessageId.make(`named:${suffix}:message`),
+            text: "Continue the same task",
+            titleSeed: "11/9 A new title",
+            attachments: [],
+            modelSelection,
+            dispatchMode: { type: "defer_start" },
+            createdBy: "user",
+            creationSource: "web",
+          });
+          assert.equal((yield* threads.getThreadProjection(threadId)).thread.title, "Seed title");
+          assert.isFalse(
+            (yield* outbox.listByCommandId(commandId)).some(
+              (effect) => effect.request.type === "thread-title.generate",
+            ),
+          );
+        }
+      }).pipe(Effect.provide(harness.layer));
+    }),
+  );
+
   it.effect("arms and clears the regeneration marker through metadata commands", () =>
     Effect.gen(function* () {
       const harness = makeHarness();
@@ -352,9 +385,17 @@ describe("ThreadTitleRegenerationService", () => {
         yield* armRegeneration({ command: "command:title:arm:2", threadId });
         yield* threads.dispatch({
           type: "thread.metadata.update",
+          commandId: CommandId.make("command:title:automatic-rewrite"),
+          threadId,
+          title: "11/9 Unrequested replacement",
+        });
+        assert.equal((yield* threads.getThreadProjection(threadId)).thread.title, "Seed title");
+        yield* threads.dispatch({
+          type: "thread.metadata.update",
           commandId: CommandId.make("command:title:arm:rename"),
           threadId,
           title: "Manual title",
+          renameTitle: true,
         });
         const renamed = yield* threads.getThreadProjection(threadId);
         assert.equal(renamed.thread.title, "Manual title");

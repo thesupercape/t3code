@@ -429,6 +429,7 @@ it.effect(
         commandId: CommandId.make("rename-control"),
         threadId,
         title: "After",
+        renameTitle: true,
       });
       yield* orchestrator.dispatch({
         type: "thread.runtime-mode.set",

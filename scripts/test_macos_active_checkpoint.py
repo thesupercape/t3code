@@ -127,6 +127,18 @@ class CheckpointTests(unittest.TestCase):
         self.assertEqual(fence["heldRunIds"], ["r"])
         self.assertEqual(destination.stat().st_mode & 0o777, 0o600)
 
+    def test_release_uncertainty_resumes_to_reconcile_but_user_stop_does_not(self):
+        self.put('turn_items', {'id': 'unknown', 'runId': 'r', 'type': 'dynamic_tool', 'status': 'running'})
+        before = checkpoint.snapshot(self.path)
+        fence = {'restartRecoverySince': '2026-11-09T12:00:00Z', 'heldRunIds': ['r']}
+        self.assertEqual(checkpoint.verify(before, self.path, fence)['pending'], 1)
+        self.put('runs', {'id': 'resume', 'status': 'running', 'providerThreadId': 'pt', 'activeAttemptId': 'resume-attempt', 'restartContinuationOfRunId': 'r'})
+        self.put('provider_turns', {'id': 'accepted', 'runAttemptId': 'resume-attempt', 'providerThreadId': 'pt', 'status': 'running', 'startedAt': '2026-11-09T12:00:01Z', 'nativeTurnRef': {'driver': 'codex', 'strength': 'strong', 'nativeId': 'real-turn'}})
+        self.assertEqual(checkpoint.verify(before, self.path, fence)['resumedOnce'], 1)
+        before['runs'][0]['reasons'].append('user-stop')
+        with self.assertRaisesRegex(ValueError, 'held checkpoint was resumed'):
+            checkpoint.verify(before, self.path, fence)
+
     def test_natural_completion_and_recovery_hold_are_not_pending_retries(self):
         before = checkpoint.snapshot(self.path)
         with sqlite3.connect(self.path) as db:

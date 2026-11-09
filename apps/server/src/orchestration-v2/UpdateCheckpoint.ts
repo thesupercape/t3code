@@ -6,7 +6,7 @@ import * as Layer from "effect/Layer";
 import * as ServerConfig from "../config.ts";
 import type { ProjectionRuntimeRecoveryState } from "./ProjectionStore.ts";
 import type { OrchestrationV2Run } from "@t3tools/contracts";
-import type * as DateTime from "effect/DateTime";
+import * as DateTime from "effect/DateTime";
 
 /** Recovery is derived from the committed journal, never the update snapshot. */
 export function liveRunRecovery(
@@ -104,7 +104,28 @@ export const makeUpdateCheckpointAccess = Effect.gen(function* () {
     read: (runId: string) => readUpdateCheckpoint(runId).pipe(Effect.provide(layer)),
     hold: (runIds: readonly string[]) => holdUpdateCheckpoint(runIds).pipe(Effect.provide(layer)),
     threads: readUpdateCheckpointThreads().pipe(Effect.provide(layer)),
+    since: readRestartRecoverySince().pipe(Effect.provide(layer)),
   };
+});
+
+/** Only the current pre-stop capture may opt old-server cancellations into recovery. */
+const readRestartRecoverySince = Effect.fn("UpdateCheckpoint.restartRecoverySince")(function* () {
+  const config = yield* Effect.serviceOption(ServerConfig.ServerConfig);
+  const fs = yield* Effect.serviceOption(FileSystem.FileSystem);
+  if (Option.isNone(config) || Option.isNone(fs)) return undefined;
+  return yield* fs.value
+    .readFileString(`${config.value.baseDir}/runtime/update-checkpoint.json`)
+    .pipe(
+      Effect.flatMap(decodeCheckpoint),
+      Effect.map((checkpoint) =>
+        checkpoint.active === true &&
+        typeof checkpoint.restartRecoverySince === "string" &&
+        Number.isFinite(Date.parse(checkpoint.restartRecoverySince))
+          ? DateTime.formatIso(DateTime.makeUnsafe(checkpoint.restartRecoverySince))
+          : undefined,
+      ),
+      Effect.orElseSucceed(() => undefined),
+    );
 });
 
 const readUpdateCheckpointThreads = Effect.fn("UpdateCheckpoint.threads")(function* () {

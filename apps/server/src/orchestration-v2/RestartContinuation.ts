@@ -32,7 +32,7 @@ import {
 } from "./RestartBackgroundNote.ts";
 
 const CONTINUE_PROMPT =
-  "Continue where you left off. Your last turn was cut short, so a command or other action it started may have finished or may still be running. Before you repeat one that changes state, confirm it did not take effect and is not still running; if you cannot tell, say so instead of repeating it.";
+  "Continue where you left off. Your last turn was cut short, so a command or other action it started may have finished or may still be running. Before you repeat one that changes state, confirm it did not take effect and is not still running; if you cannot tell, leave that action unfinished and continue independent authorized work. If a previous browser session is unavailable, reopen through this task's normal approved route without changing account or permissions. Read the current record once before acting. Never repeat a confirmed or uncertain save or send.";
 
 const MAX_CONTINUATION_CHAIN = 3;
 const CONTINUATION_LOOP_WINDOW_MS = 5 * 60 * 1_000;
@@ -45,6 +45,7 @@ function restartContinuationBlocked(
   source: OrchestrationV2Run,
   now: DateTime.Utc,
   settled: boolean,
+  infrastructureCut = false,
 ): boolean {
   const { thread } = projection;
   if (source.recovery?.status === "stopped_by_user") return true;
@@ -58,6 +59,7 @@ function restartContinuationBlocked(
   const turn = latestProviderTurnForAttempt(projection.providerTurns, source.activeAttemptId);
   if (
     !settled &&
+    !(source.status === "cancelled" && infrastructureCut) &&
     turn !== undefined &&
     (turn.status === "completed" || turn.status === "failed" || turn.status === "interrupted")
   )
@@ -209,6 +211,7 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
         source,
         yield* DateTime.now,
         isRestartNoteSource(source, projection.providerTurns),
+        checkpoint !== undefined || source.recovery?.status === "reconciling",
       )
     )
       return;

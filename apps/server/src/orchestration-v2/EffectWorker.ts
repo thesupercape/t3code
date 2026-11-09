@@ -1,3 +1,5 @@
+// @effect-diagnostics nodeBuiltinImport:off - release admission reads host load without spawning a process.
+import * as NodeOS from "node:os";
 import { CommandId } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -9,6 +11,7 @@ import * as Layer from "effect/Layer";
 import * as Metric from "effect/Metric";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 
 import {
   increment,
@@ -96,13 +99,14 @@ export const layerExecutor: Layer.Layer<
     const threads = yield* ThreadManagementService.ThreadManagementService;
     const settings = yield* ServerSettings.ServerSettingsService;
     const updateCheckpoint = yield* makeUpdateCheckpointAccess;
+    const restartAdmission = yield* Semaphore.make(1);
     return OrchestrationEffectExecutorV2.of({
       execute: Effect.fn("OrchestrationEffectExecutorV2.execute")(function (effect, options) {
         const willRetry = options?.willRetry ?? false;
         switch (effect.request.type) {
           case "provider-runtime.continue": {
             const sourceRunId = effect.request.sourceRunId;
-            return updateCheckpoint.read(sourceRunId).pipe(
+            const resume = updateCheckpoint.read(sourceRunId).pipe(
               Effect.flatMap((decision) =>
                 continueRestartedRun({
                   threadId: effect.threadId,
@@ -125,6 +129,18 @@ export const layerExecutor: Layer.Layer<
                     cause,
                   }),
               ),
+            );
+            return restartAdmission.withPermits(1)(
+              Effect.gen(function* () {
+                if ((yield* updateCheckpoint.since) !== undefined) {
+                  const ratio =
+                    (NodeOS.loadavg()[0] ?? 0) / Math.max(1, NodeOS.availableParallelism());
+                  yield* Effect.sleep(
+                    Duration.millis(Math.min(5_000, Math.max(1_000, ratio * 1_000))),
+                  );
+                }
+                return yield* resume;
+              }),
             );
           }
           case "provider-session.detach":

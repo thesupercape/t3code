@@ -774,7 +774,7 @@ it.effect("arms durable title generation after accepting the first message", () 
         kind: { type: "initial", messageId: MessageId.make("Generate my title:id") },
       });
       const generated = yield* threads.getThreadProjection(launched.threadId);
-      assert.equal(generated.thread.title, "Generated title");
+      assert.match(generated.thread.title, /^\d{1,2}\/\d{1,2} Generated title$/u);
       assert.deepEqual(
         harness.generateThreadTitle.mock.calls[0]?.[0]?.modelSelection,
         DEFAULT_SERVER_SETTINGS.textGenerationModelSelection,
@@ -797,10 +797,10 @@ it.effect("arms durable title generation after accepting the first message", () 
         kind: { type: "regenerate" },
       });
       const regenerated = yield* threads.getThreadProjection(launched.threadId);
-      assert.equal(regenerated.thread.title, "Regenerated title");
+      assert.match(regenerated.thread.title, /^\d{1,2}\/\d{1,2} Regenerated title$/u);
       assert.equal(
         harness.generateThreadTitle.mock.calls[1]?.[0]?.previousTitle,
-        "Generated title",
+        generated.thread.title,
       );
 
       yield* threads.dispatch({
@@ -808,6 +808,7 @@ it.effect("arms durable title generation after accepting the first message", () 
         commandId: CommandId.make("command:title-generation:user-rename"),
         threadId: launched.threadId,
         title: "Keep my title",
+        renameTitle: true,
       });
       const renamed = yield* threads.getThreadProjection(launched.threadId);
       yield* TestClock.adjust(Duration.seconds(1));

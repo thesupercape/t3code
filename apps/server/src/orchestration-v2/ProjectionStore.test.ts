@@ -1975,6 +1975,54 @@ const runlessNativeSubagentNeedsRecovery = Effect.gen(function* () {
   }
 });
 
+it.effect("discovers only shutdown-cancelled sources inside the fresh release window", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const sql = yield* SqlClient.SqlClient;
+    const since = "2026-11-09T12:00:00.000Z";
+    for (const [suffix, occurredAt, commandId] of [
+      ["fresh-shutdown", "2026-11-09T12:00:01.000Z", "command:runtime-reconcile:shutdown:fresh"],
+      ["old-shutdown", "2026-11-09T11:59:59.000Z", "command:runtime-reconcile:shutdown:old"],
+      ["user-cancelled", "2026-11-09T12:00:01.000Z", "command:user-stop"],
+    ]) {
+      const threadId = yield* addRolledBackRecoveryCandidate(suffix!);
+      const projection = yield* store.getThreadProjection(threadId);
+      const run = {
+        ...projection.runs[0]!,
+        status: "cancelled" as const,
+        completedAt: DateTime.makeUnsafe(occurredAt!),
+      };
+      for (const item of projection.turnItems) {
+        yield* store.apply({
+          id: EventId.make(`event:${suffix}:item:${item.id}`),
+          type: "turn-item.updated",
+          threadId,
+          occurredAt: run.completedAt,
+          payload: { ...item, status: "cancelled", completedAt: run.completedAt },
+        });
+      }
+      yield* store.apply({
+        id: EventId.make(`event:${suffix}:cancelled`),
+        type: "run.updated",
+        threadId,
+        runId: run.id,
+        occurredAt: run.completedAt,
+        payload: run,
+      });
+      yield* sql`INSERT INTO orchestration_events
+        (event_id, aggregate_kind, stream_id, stream_version, event_type, occurred_at, command_id, actor_kind, payload_json, metadata_json, application_event_version)
+        VALUES (${`event:${suffix}:journal`}, 'thread', ${threadId}, 1, 'run.updated', ${occurredAt!}, ${commandId!}, 'server', ${encodeUnknownJsonString(run)}, '{}', 2)`;
+      assert.notInclude(yield* store.getRecoveryThreadIds("runtime"), threadId);
+      assert.equal(
+        (yield* store.getRecoveryThreadIds("runtime", { cancelledSince: since })).includes(
+          threadId,
+        ),
+        suffix === "fresh-shutdown",
+      );
+    }
+  }).pipe(Effect.provide(layerTest)),
+);
+
 const subagentRecordsSelectById = Effect.gen(function* () {
   const store = yield* ProjectionStore.ProjectionStoreV2;
   const threadId = yield* addRolledBackRecoveryCandidate("subagent-records-by-id");

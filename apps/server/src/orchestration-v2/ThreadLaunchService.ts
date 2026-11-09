@@ -961,6 +961,7 @@ const make = Effect.gen(function* () {
               })
             : threads.dispatch({
                 type: "thread.create",
+                ...(input.generateTitle === true ? { generateTitle: true } : {}),
                 ...(input.parentThreadId === undefined
                   ? {}
                   : { parentThreadId: input.parentThreadId }),

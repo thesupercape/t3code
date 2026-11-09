@@ -689,6 +689,7 @@ export interface ProjectionStoreV2Shape {
     projects?: {
       readonly include?: ReadonlyArray<string>;
       readonly exclude?: ReadonlyArray<string>;
+      readonly cancelledSince?: string;
     },
   ) => Effect.Effect<ReadonlyArray<ThreadId>, ProjectionStoreV2Error>;
   readonly getUnreadableThreadIds: () => Effect.Effect<
@@ -4231,6 +4232,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
         projects?: {
           readonly include?: ReadonlyArray<string>;
           readonly exclude?: ReadonlyArray<string>;
+          readonly cancelledSince?: string;
         },
       ) {
         const candidates = (() => {
@@ -4316,6 +4318,26 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 )
                 SELECT thread_id FROM orchestration_v2_projection_runs
                 WHERE status IN ('preparing', 'starting', 'running', 'waiting')
+                UNION
+                -- New servers journal recovery intent. During an upgrade the outgoing
+                -- old server cannot, so use only shutdown events after the fresh cut.
+                SELECT run.thread_id FROM orchestration_v2_projection_runs AS run
+                WHERE run.status = 'cancelled'
+                  AND (json_extract(run.payload_json, '$.recovery.status') = 'reconciling'
+                    OR (${projects?.cancelledSince ?? null} IS NOT NULL AND EXISTS (
+                      SELECT 1 FROM orchestration_events AS event
+                      WHERE event.stream_id = run.thread_id
+                        AND event.event_type = 'run.updated'
+                        AND event.command_id GLOB 'command:runtime-reconcile:shutdown:*'
+                        AND json_extract(event.payload_json, '$.id') = run.run_id
+                        AND json_extract(event.payload_json, '$.status') = 'cancelled'
+                        AND julianday(event.occurred_at) >= julianday(${projects?.cancelledSince ?? null})
+                    )))
+                  AND NOT EXISTS (
+                    SELECT 1 FROM orchestration_v2_projection_runs AS newer
+                    WHERE newer.thread_id = run.thread_id AND newer.ordinal > run.ordinal
+                      AND newer.status <> 'queued'
+                  )
                 UNION
                 -- A held queue already went through recovery; rereading it on
                 -- every boot costs a projection read per held thread.
