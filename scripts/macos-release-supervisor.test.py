@@ -12,6 +12,28 @@ spec.loader.exec_module(supervisor)
 
 
 class ContinuationTests(unittest.TestCase):
+    def test_requested_release_is_not_background_io_throttled(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            config = dict(releaseId='release', stopDirectory=directory, automationId='test',
+                          threadId='thread', sourceRunId='source', userMessageIds=['human'])
+            manifest = root / 'manifest.json'
+            manifest.write_text(json.dumps(config))
+            rt = Mock()
+            rt._detail.return_value = self.detail('running')
+            with unittest.mock.patch.object(supervisor, 'runtime', return_value=rt), \
+                    unittest.mock.patch.object(supervisor.subprocess, 'run') as run:
+                supervisor.launch(manifest)
+                run.assert_called_once()
+            with (root / 'supervisor.plist').open('rb') as stream:
+                plist = supervisor.plistlib.load(stream)
+            self.assertEqual(plist['ProcessType'], 'Standard')
+            self.assertFalse(plist['KeepAlive'])
+            self.assertTrue(plist['RunAtLoad'])
+            self.assertEqual(plist['ProgramArguments'][-1], str(manifest))
+            with self.assertRaises(supervisor.ReleaseHeld):
+                supervisor.launch(manifest)
+
     def test_quick_release_still_recovers_before_slow_final_verification(self):
         release = Mock(returncode=0)
         release.poll.return_value = 0

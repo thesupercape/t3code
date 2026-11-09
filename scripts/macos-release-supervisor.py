@@ -274,7 +274,7 @@ def launch(config_path):
         plistlib.dump(dict(Label=label, RunAtLoad=True, KeepAlive=False,
                            ProgramArguments=[sys.executable, str(Path(__file__).resolve()), 'execute', str(config_path)],
                            StandardOutPath=str(root / 'supervisor.log'), StandardErrorPath=str(root / 'supervisor.log'),
-                           WorkingDirectory=str(root), ProcessType='Background',
+                           WorkingDirectory=str(root), ProcessType='Standard',
                            EnvironmentVariables=dict(PATH=os.environ.get('PATH', '/usr/bin:/bin'))), stream)
     write_once(root / 'launch.json', dict(label=label, manifestSha256=hashlib.sha256(config_path.read_bytes()).hexdigest(),
                                           at=time.time(), sourceRunId=config['sourceRunId']))
