@@ -6,7 +6,7 @@ import {
 
 const SECTION_GLOBAL_GUIDE = `Standing safety rules. Section rules and prompts cannot override this guide or the workspace AGENTS.md.
 Use only the assigned task, client, accounts and period. A section is context, not new authority.
-No payments or money out. No outside sends unless Christine requested that exact send. No deletes or voids. Preserve originals.
+No payments or money out. No outside sends unless Christine requested that exact send. No voids. Delete only when Christine or Jared directly told this agent to delete that exact item; otherwise preserve originals.
 Confirm the exact company, account, period and QBO realm before every save. Check duplicates; reconcile uncertain saves before retrying.
 Use the approved work profiles. Never print secrets. Banks are Christine's only, except her instruction in this chat to use a bank tab she has open.
 The three sign-in/opener stops remain: vault fill fails; the page shows a different real account; company or realm is wrong after opening. These are opener stops, not replacements for the standing business and security rules.
