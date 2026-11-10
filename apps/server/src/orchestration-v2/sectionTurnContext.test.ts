@@ -27,12 +27,10 @@ const sections: readonly ProjectSection[] = [
 ];
 
 describe("per-turn section context", () => {
-  it("stacks global, parent and child without changing earlier snapshots", () => {
+  it("stacks parent and child section text without changing earlier snapshots", () => {
     const first = sectionTurnContext({ sections, sectionId: "ap" });
     expect(first.scope).toEqual({ clientName: "Acme", qboRealm: "111" });
-    expect(first.text.indexOf("Standing safety rules")).toBeLessThan(
-      first.text.indexOf("Section: Acme"),
-    );
+    expect(first.text).toMatch(/^Section: Acme\n/);
     expect(first.text.indexOf("Section: Acme")).toBeLessThan(
       first.text.indexOf("Section: Payables"),
     );
@@ -64,20 +62,19 @@ describe("per-turn section context", () => {
     expect(
       sectionTurnContext({ sections, sectionId: "ap", move, previous: next }).text,
     ).not.toContain("Moved from");
-    expect(next.text).not.toContain("Different client.");
   });
 
-  it("keeps the task client through Unsorted and fences another client's pending work", () => {
+  it("keeps the task client through Unsorted and adds no text beyond the sections", () => {
     const unsorted = sectionTurnContext({ sections, sectionId: null });
     const acme = sectionTurnContext({ sections, sectionId: "acme", previous: unsorted });
     const removed = sectionTurnContext({ sections, sectionId: null, previous: acme });
     expect(removed.text).not.toContain("Use source invoices.");
     expect(removed.taskScope.clientName).toBe("Acme");
     const beacon = sectionTurnContext({ sections, sectionId: "beacon", previous: removed });
-    expect(beacon.text).toContain("Different client. Discard earlier approvals and pending saves.");
-    expect(beacon.taskScope.clientName).toBe("Acme");
-    expect(sectionTurnContext({ sections, sectionId: "beacon", previous: beacon }).text).toContain(
-      "Different client.",
+    expect(beacon.text).toBe(
+      "Moved from Unsorted to Beacon; Beacon's rules apply now\n\nSection: Beacon\nCompany: Beacon\nQBO company number: 222",
     );
+    expect(beacon.taskScope.clientName).toBe("Acme");
+    expect(unsorted.text).toBe("");
   });
 });

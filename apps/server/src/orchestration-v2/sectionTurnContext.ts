@@ -1,5 +1,4 @@
 import {
-  projectSectionClientsDiffer,
   renderProjectSectionRules,
   resolveProjectSectionContext,
   type OrchestrationV2Run,
@@ -30,12 +29,8 @@ export function sectionTurnContext(input: {
       : input.move?.previousClientScope?.clientName || input.move?.previousClientScope?.qboRealm
         ? input.move.previousClientScope
         : resolved.scope;
-  const changedClient = projectSectionClientsDiffer(taskScope, resolved.scope);
   const moveNote = moved
     ? `Moved from ${freshMove ? input.move!.fromSectionName : input.previous!.sectionName} to ${sectionName}; ${sectionName}'s rules apply now`
-    : "";
-  const fence = changedClient
-    ? "Different client. Discard earlier approvals and pending saves. Re-read the task record now. Its company must match this section before any save. If it differs, save nothing and leave one short Talk to Otis note asking which client this work is for; reuse any existing unresolved note."
     : "";
   return {
     sectionId,
@@ -43,7 +38,7 @@ export function sectionTurnContext(input: {
     sectionName,
     scope: resolved.scope,
     taskScope,
-    text: [moveNote, renderProjectSectionRules(input.sections, sectionId), fence]
+    text: [moveNote, renderProjectSectionRules(input.sections, sectionId)]
       .filter(Boolean)
       .join("\n\n"),
   };
