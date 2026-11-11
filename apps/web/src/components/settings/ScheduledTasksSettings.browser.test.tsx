@@ -255,9 +255,9 @@ describe("ScheduledTasksSettings", () => {
       />,
     );
     const dialog = page.getByRole("dialog");
-    await expect.element(dialog.getByLabelText("Prompt")).toHaveValue(
-      "Review the checkout before tomorrow",
-    );
+    await expect
+      .element(dialog.getByLabelText("Prompt"))
+      .toHaveValue("Review the checkout before tomorrow");
     await expect.element(dialog.getByLabelText("Project")).toHaveTextContent("Other project");
     await userEvent.fill(dialog.getByRole("textbox", { name: "Name" }), "Morning review");
     await dialog.getByRole("button", { name: "Create task" }).click();

@@ -29,8 +29,8 @@ vi.mock("../state/use-orchestration-command", { spy: true });
 vi.mock("../state/server", async (original) => {
   const actual = await original<typeof import("../state/server")>();
   const { Atom } = await import("effect/reactivity");
-  vi.spyOn(actual.serverEnvironment.upsertScheduledTask, "permissionAtom").mockImplementation(
-    () => Atom.make(true),
+  vi.spyOn(actual.serverEnvironment.upsertScheduledTask, "permissionAtom").mockImplementation(() =>
+    Atom.make(true),
   );
   return actual;
 });
@@ -88,13 +88,17 @@ describe("sidebar project sections", () => {
       new Map([
         [
           environmentId,
-          { environment: { capabilities: { projectSections: sections } } } as EnvironmentServerConfig,
+          {
+            environment: { capabilities: { projectSections: sections } },
+          } as EnvironmentServerConfig,
         ],
       ]),
     );
     await using screen = await render(
       <SidebarProvider>
-        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+        <aside className="flex h-screen w-72 flex-col">
+          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+        </aside>
       </SidebarProvider>,
     );
     using navigate = vi.spyOn(screen.router!, "navigate").mockResolvedValue(undefined);

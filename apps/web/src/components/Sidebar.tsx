@@ -1445,7 +1445,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         canMakeSchedule(project.environmentId),
     );
   const openScheduledTasks = useStableCallback(
-    (group?: SidebarProjectSnapshot, create = false, projectRef?: ScopedProjectRef) => {
+    (group?: SidebarProjectSnapshot, create: boolean = false, projectRef?: ScopedProjectRef) => {
       if (isMobile) setOpenMobile(false);
       void router.navigate({
         to: "/settings/scheduled-tasks",
@@ -1461,8 +1461,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   member.id === projectRef.projectId,
               )?.physicalProjectKey
             : undefined,
-          taskId: undefined,
-          create: create || undefined,
+          ...(create ? { create: true as const } : {}),
         },
       });
     },
@@ -1471,8 +1470,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     const group = projectGroups.find((candidate) =>
       candidate.memberProjectRefs.some(
         (member) =>
-          member.environmentId === project.environmentId &&
-          member.projectId === project.projectId,
+          member.environmentId === project.environmentId && member.projectId === project.projectId,
       ),
     );
     if (group) openScheduledTasks(group, create, project);
