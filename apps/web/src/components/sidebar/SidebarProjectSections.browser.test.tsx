@@ -13,6 +13,10 @@ function Harness({
   record,
   open = () => {},
   initialSections = [],
+  schedules,
+  makeSchedule,
+  canMakeSchedule = true,
+  canUpdate = true,
 }: {
   readonly record: (
     sections: readonly ProjectSection[],
@@ -20,6 +24,10 @@ function Harness({
   ) => void;
   readonly open?: (project: ScopedProjectRef, section: ProjectSection) => void;
   readonly initialSections?: readonly ProjectSection[];
+  readonly schedules?: (project: ScopedProjectRef) => void;
+  readonly makeSchedule?: (project: ScopedProjectRef) => void;
+  readonly canMakeSchedule?: boolean;
+  readonly canUpdate?: boolean;
 }) {
   const [project, setProject] = useState<EnvironmentProject>({
     id: ProjectId.make("project-test"),
@@ -50,9 +58,12 @@ function Harness({
         <SidebarProjectSections
           projects={[project]}
           threads={[thread]}
-          canUpdate={() => true}
+          canUpdate={() => canUpdate}
           onUpdate={update}
           onOpenSection={open}
+          onScheduledTasks={schedules}
+          onMakeSchedule={makeSchedule}
+          canMakeSchedule={() => canMakeSchedule}
           canNest={() => true}
           renderThread={(thread) => <li key={thread.id}>{thread.title}</li>}
         />
@@ -62,6 +73,34 @@ function Harness({
 }
 
 describe("project section management", () => {
+  it("keeps viewing schedules available when making schedules is not permitted", async () => {
+    await using screen = await render(
+      <Harness
+        record={vi.fn()}
+        schedules={vi.fn()}
+        makeSchedule={vi.fn()}
+        canMakeSchedule={false}
+        canUpdate={false}
+        initialSections={[{ id: "client", name: "Client", collapsed: false }]}
+      />,
+    );
+    for (const menu of ["Manage Workroom project", "Manage Client section"]) {
+      await userEvent.click(screen.getByRole("button", { name: menu }));
+      await expect
+        .element(page.getByRole("menuitem", { name: "Scheduled tasks", exact: true }))
+        .toBeEnabled();
+      await expect
+        .element(page.getByRole("menuitem", { name: "Make schedule", exact: true }))
+        .toBeDisabled();
+      if (menu === "Manage Client section") {
+        await expect
+          .element(page.getByRole("menuitem", { name: "Rename section", exact: true }))
+          .toBeDisabled();
+      }
+      await userEvent.keyboard("{Escape}");
+    }
+  });
+
   it("creates from an empty layout, renames, reorders, collapses and deletes without losing chats", async () => {
     const record = vi.fn();
     await using screen = await render(<Harness record={record} />);

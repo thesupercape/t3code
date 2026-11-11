@@ -66,6 +66,7 @@ import {
 import type { OlderSettledScope } from "@t3tools/client-runtime/state/threads";
 
 import {
+  Clock3Icon,
   CheckIcon,
   ChevronDownIcon,
   ServerIcon,
@@ -161,7 +162,8 @@ import {
   useSectionThreadShells,
 } from "../state/entities";
 import { environmentPresentations } from "../state/presentation";
-import { primaryServerKeybindingsAtom } from "../state/server";
+import { primaryServerKeybindingsAtom, serverEnvironment } from "../state/server";
+import { environmentAtomList, environmentIdsKey } from "../state/environmentAtomList";
 import { environmentProjects, projectEnvironment } from "../state/projects";
 import { threadEnvironment } from "../state/threads";
 import { useOlderSettledShelf, useOlderSettledShelfGrowth } from "../state/olderSettledShelf";
@@ -301,6 +303,11 @@ import {
   type ProjectSection,
 } from "./sidebar/projectSections.logic";
 import { reportProjectFailure } from "../hooks/useProjectGroupUpdate";
+
+const sidebarSchedulePermissionsAtom = environmentAtomList(
+  "web-sidebar-schedule-permissions",
+  serverEnvironment.upsertScheduledTask.permissionAtom,
+);
 
 function sameSidebarProviderEntries(
   left: ReadonlyMap<string, SidebarProviderEntry>,
@@ -1425,6 +1432,51 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       });
     },
   );
+  const scheduleEnvironmentIds = [...new Set(projects.map((project) => project.environmentId))];
+  const schedulePermissions = useAtomValue(
+    sidebarSchedulePermissionsAtom(environmentIdsKey(scheduleEnvironmentIds)),
+  );
+  const canMakeSchedule = (environmentId: EnvironmentId) =>
+    schedulePermissions[scheduleEnvironmentIds.indexOf(environmentId)] === true;
+  const canMakeProjectSchedule = (group: SidebarProjectSnapshot) =>
+    group.memberProjects.some(
+      (project) =>
+        (selectedEnvironmentId === null || project.environmentId === selectedEnvironmentId) &&
+        canMakeSchedule(project.environmentId),
+    );
+  const openScheduledTasks = useStableCallback(
+    (group?: SidebarProjectSnapshot, create = false, projectRef?: ScopedProjectRef) => {
+      if (isMobile) setOpenMobile(false);
+      void router.navigate({
+        to: "/settings/scheduled-tasks",
+        search: {
+          project: group?.projectKey,
+          machine: group
+            ? (projectRef?.environmentId ?? selectedEnvironmentId ?? undefined)
+            : undefined,
+          checkout: projectRef
+            ? group?.memberProjects.find(
+                (member) =>
+                  member.environmentId === projectRef.environmentId &&
+                  member.id === projectRef.projectId,
+              )?.physicalProjectKey
+            : undefined,
+          taskId: undefined,
+          create: create || undefined,
+        },
+      });
+    },
+  );
+  const openProjectSectionSchedules = (project: ScopedProjectRef, create = false) => {
+    const group = projectGroups.find((candidate) =>
+      candidate.memberProjectRefs.some(
+        (member) =>
+          member.environmentId === project.environmentId &&
+          member.projectId === project.projectId,
+      ),
+    );
+    if (group) openScheduledTasks(group, create, project);
+  };
   const {
     canPinProjectGroup: canPinProject,
     setProjectGroupPinned,
@@ -1455,6 +1507,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           api.contextMenu.show(
             [
               { id: "new-thread", label: "New thread" },
+              { id: "scheduled-tasks", label: "Scheduled tasks" },
+              {
+                id: "make-schedule",
+                label: "Make schedule",
+                disabled: !canMakeProjectSchedule(group),
+              },
               { id: "copy-path", label: "Copy path" },
               ...(canPinProject(group)
                 ? [
@@ -1472,6 +1530,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         switch (clicked.value) {
           case "new-thread":
             startThreadInProjectFolder(group);
+            return;
+          case "scheduled-tasks":
+            openScheduledTasks(group);
+            return;
+          case "make-schedule":
+            if (canMakeProjectSchedule(group)) openScheduledTasks(group, true);
             return;
           case "copy-path":
             copyPathToClipboard(group.workspaceRoot, { path: group.workspaceRoot });
@@ -3538,6 +3602,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               activeSearchResultIndex={activeSearchResultIndex}
               onClearSearch={clearThreadSearch}
             />
+            <SidebarMenuButton onClick={() => openScheduledTasks()}>
+              <Clock3Icon aria-hidden />
+              <span>Scheduled tasks</span>
+            </SidebarMenuButton>
           </SidebarGroup>
         }
       >
@@ -3851,6 +3919,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             }}
                             canUpdate={canUpdateSections}
                             onUpdate={updateProjectSections}
+                            canMakeSchedule={(project) => canMakeSchedule(project.environmentId)}
+                            onScheduledTasks={(project) => openProjectSectionSchedules(project)}
+                            onMakeSchedule={(project) => openProjectSectionSchedules(project, true)}
                             canNest={(project) =>
                               serverConfigs.get(project.environmentId)?.environment.capabilities
                                 .projectSectionRules === true

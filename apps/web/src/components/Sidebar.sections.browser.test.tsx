@@ -16,6 +16,7 @@ import { act, render } from "../../test/render";
 import { __setClientSettingsForTests, getClientSettings } from "../hooks/useSettings";
 import { useProjects, useQuietThreadShells, useServerConfigs } from "../state/entities";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
+import { useUiStateStore } from "../uiStateStore";
 import { makeThreadFixture } from "../test-fixtures";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import Sidebar from "./Sidebar";
@@ -25,6 +26,14 @@ import "../index.css";
 
 vi.mock("../state/entities", { spy: true });
 vi.mock("../state/use-orchestration-command", { spy: true });
+vi.mock("../state/server", async (original) => {
+  const actual = await original<typeof import("../state/server")>();
+  const { Atom } = await import("effect/reactivity");
+  vi.spyOn(actual.serverEnvironment.upsertScheduledTask, "permissionAtom").mockImplementation(
+    () => Atom.make(true),
+  );
+  return actual;
+});
 vi.mock("../state/session", async (original) => ({
   ...(await original<typeof import("../state/session")>()),
   readEnvironmentScope: () => true,
@@ -38,6 +47,92 @@ vi.mock("./sidebar/SidebarChrome", () => ({
 }));
 
 describe("sidebar project sections", () => {
+  it.each(["folder", "project", "section"] as const)("opens %s schedules", async (menu) => {
+    const sections = menu !== "folder";
+    using stack = new DisposableStack();
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    const previousEnvironmentScope = useUiStateStore.getState().sidebarEnvironmentScopeId;
+    stack.defer(() =>
+      useUiStateStore.setState({ sidebarEnvironmentScopeId: previousEnvironmentScope }),
+    );
+    useUiStateStore.setState({ sidebarEnvironmentScopeId: "all" });
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      boringSidebarEnabled: true,
+      legacySidebarEnabled: false,
+    });
+    const environmentId = EnvironmentId.make("schedule-environment");
+    const project: EnvironmentProject = {
+      id: ProjectId.make("schedule-project"),
+      environmentId,
+      title: "Schedule project",
+      workspaceRoot: "/schedule-project",
+      repositoryIdentity: null,
+      defaultModelSelection: null,
+      scripts: [],
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+      sections: [{ id: "client", name: "Client", collapsed: false }],
+    };
+    vi.mocked(useProjects).mockReturnValue([project]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([
+      makeThreadFixture({
+        environmentId,
+        projectId: project.id,
+        id: ThreadId.make("scheduled-project-chat"),
+        sectionId: "client",
+      }),
+    ]);
+    vi.mocked(useServerConfigs).mockReturnValue(
+      new Map([
+        [
+          environmentId,
+          { environment: { capabilities: { projectSections: sections } } } as EnvironmentServerConfig,
+        ],
+      ]),
+    );
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+    using navigate = vi.spyOn(screen.router!, "navigate").mockResolvedValue(undefined);
+    const openMenu = async () => {
+      if (sections) {
+        await userEvent.click(
+          screen.getByRole("button", {
+            name: menu === "project" ? "Manage Schedule project project" : "Manage Client section",
+          }),
+        );
+      } else {
+        await userEvent.click(
+          screen.getByTestId("sidebar-project-folder").getByRole("button").first(),
+          { button: "right" },
+        );
+      }
+    };
+    for (const [label, create] of [
+      ["Scheduled tasks", undefined],
+      ["Make schedule", true],
+    ] as const) {
+      await openMenu();
+      await userEvent.click(page.getByRole("menuitem", { name: label, exact: true }));
+      await vi.waitFor(() =>
+        expect(navigate).toHaveBeenLastCalledWith({
+          to: "/settings/scheduled-tasks",
+          search: {
+            project: "schedule-environment:/schedule-project",
+            machine: sections ? environmentId : undefined,
+            checkout: sections ? "schedule-environment:/schedule-project" : undefined,
+            taskId: undefined,
+            create,
+          },
+        }),
+      );
+    }
+  });
+
   it("shows source peers and one collapsed cross-project work group without changing saved identities", async () => {
     const environmentId = EnvironmentId.make("source-environment");
     const projectId = ProjectId.make("source-project");

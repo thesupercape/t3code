@@ -213,7 +213,7 @@ import {
   ComposerRestingImagePreviews,
 } from "./ComposerAttachmentStrip";
 import { ComposerPrimaryActions } from "./ComposerPrimaryActions";
-import { ComposerFooterPrimaryActions } from "./ComposerFooterControls";
+import { ComposerFooterPrimaryActions, ComposerScheduleAction } from "./ComposerFooterControls";
 import { ComposerPendingUserInputPanel } from "./ComposerPendingUserInputPanel";
 import { ComposerPlanFollowUpBanner } from "./ComposerPlanFollowUpBanner";
 import { resolveComposerMenuActiveItemId } from "./composerMenuHighlight";
@@ -3738,6 +3738,16 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                       />
                     ) : null}
                   </div>
+                  {routeKind === "draft" ? (
+                    <ComposerScheduleAction
+                      environmentId={environmentId}
+                      projectId={activeProjectId}
+                      prompt={prompt}
+                      disabled={
+                        isSendBusy || environmentUnavailable !== null || projectSelectionRequired
+                      }
+                    />
+                  ) : null}
                   <ComposerFooterPrimaryActions
                     compact={isComposerPrimaryActionsCompact}
                     canOperateThread={canOperateThread}

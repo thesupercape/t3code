@@ -81,7 +81,7 @@ import { resolvePastedPath } from "@t3tools/shared/path";
 import { useManagedPolicy } from "~/state/managedPolicy";
 import { ManagedNotice } from "../ManagedPolicy";
 import { readEnvironmentScope } from "~/state/session";
-import { useSettingsScope } from "./SettingsScopeContext";
+import { SettingsScopeProvider, useSettingsScope } from "./SettingsScopeContext";
 import { EnvironmentRow, useEnvironmentTransportLabel } from "./EnvironmentRow";
 import { SettingsGroup } from "./SettingsGroup";
 import { settingsScopeEnvironmentLabel, settingsScopeEnvironmentLabels } from "./settingsScopeAxis";
@@ -299,27 +299,45 @@ function splitModelKey(value: string): ModelSelection | null {
 }
 
 const ONCE_FORMATTER = new Intl.DateTimeFormat(undefined, {
-  dateStyle: "medium",
-  timeStyle: "short",
+  year: "numeric",
+  month: "short",
+  day: "numeric",
+  hour: "numeric",
+  minute: "2-digit",
+  hour12: true,
+  timeZoneName: "short",
 });
+
+function timeOfDayLabel(timeOfDay: string): string {
+  if (!/^([01]?\d|2[0-3]):[0-5]\d$/.test(timeOfDay)) return "Choose a time";
+  const [hour, minute] = timeOfDay.split(":");
+  const hourNumber = Number(hour);
+  return `${hourNumber % 12 || 12}:${minute} ${hourNumber < 12 ? "AM" : "PM"}`;
+}
 
 export function scheduleLabel(schedule: ScheduledTaskSchedule): string {
   if (schedule.type === "webhook") return "On webhook";
   if (schedule.type === "once") return `Once, ${ONCE_FORMATTER.format(new Date(schedule.runAt))}`;
   if (schedule.type === "interval") {
     const minutes = schedule.everyMs / 60_000;
+    if (Number.isInteger(minutes / 60)) {
+      const hours = minutes / 60;
+      return hours === 1 ? "Every hour" : `Every ${hours} hours`;
+    }
     return Number.isInteger(minutes)
-      ? `Every ${minutes} min`
-      : `Every ${Math.round(schedule.everyMs / 1000)} sec`;
+      ? minutes === 1
+        ? "Every minute"
+        : `Every ${minutes} minutes`
+      : `Every ${Math.round(schedule.everyMs / 1000)} seconds`;
   }
   const weekdays = schedule.weekdays ?? [];
   const days =
-    weekdays.length === 0
-      ? "Daily"
+    weekdays.length === 0 || weekdays.length === 7
+      ? "Every day"
       : weekdays.length === 5 && weekdays.every((day) => day >= 1 && day <= 5)
         ? "Weekdays"
         : weekdays.map((day) => WEEKDAY_LABELS[day]).join(", ");
-  return `${days} at ${schedule.timeOfDay}`;
+  return `${days} at ${timeOfDayLabel(schedule.timeOfDay)} · task computer's time`;
 }
 
 /** formatRelativeTime handles only the past; upcoming runs need future labels. */
@@ -367,9 +385,17 @@ function statusVariant(status: ScheduledTask["lastRunStatus"]) {
   return "outline";
 }
 
+const LAST_RUN_LABELS = {
+  never: "Not run yet",
+  succeeded: "Completed",
+  failed: "Failed",
+  running: "Running",
+} as const;
+
 export function ScheduledTasksSettings(target: {
   readonly environmentId?: EnvironmentId;
   readonly taskId?: ScheduledTaskId | undefined;
+  readonly create?: boolean | undefined;
 }) {
   const { scope, environments, connectedEnvironments, environment } = useSettingsScope();
   const [editor, setEditor] = useState<{
@@ -412,10 +438,10 @@ export function ScheduledTasksSettings(target: {
   const navigate = useNavigate({ from: "/settings/scheduled-tasks" });
   const closeEditor = () => {
     setEditor(null);
-    if (target.taskId === undefined) return;
+    if (target.taskId === undefined && !target.create) return;
     void navigate({
       to: "/settings/scheduled-tasks",
-      search: ({ taskId: _closed, ...rest }) => rest,
+      search: ({ taskId: _closed, create: _create, ...rest }) => rest,
       replace: true,
     });
   };
@@ -431,6 +457,18 @@ export function ScheduledTasksSettings(target: {
     permittedEnvironments.find(
       (entry) => entry.environmentId === defaultEnvironment?.environmentId,
     ) ?? permittedEnvironments[0];
+  const linkedCreationEnvironment =
+    target.environmentId === undefined
+      ? creationEnvironment
+      : permittedEnvironments.find((entry) => entry.environmentId === target.environmentId);
+  const [openedCreateLink, setOpenedCreateLink] = useState(false);
+  if (!target.create && openedCreateLink) setOpenedCreateLink(false);
+  if (target.create && !target.taskId && linkedCreationEnvironment && !openedCreateLink) {
+    setOpenedCreateLink(true);
+    if (editor === null) {
+      setEditor({ environmentId: linkedCreationEnvironment.environmentId, task: null });
+    }
+  }
   return (
     <SettingsPageContainer>
       <SettingsSection
@@ -771,23 +809,26 @@ function ScheduledTaskRow({
       status={
         <div className="flex flex-wrap items-center gap-2">
           <span>
-            {scheduleLabel(task.schedule)} ·{" "}
+            {scheduleLabel(task.schedule)} · Next run:{" "}
             {task.blockedByPolicy !== undefined ? (
               task.blockedByPolicy
             ) : !task.enabled ? (
               "Paused"
             ) : isWebhook ? (
-              "Listening"
+              "Waiting for webhook"
             ) : task.nextRunAt ? (
-              <>
-                Next run <ScheduledRelativeLabel value={task.nextRunAt} />
-              </>
+              <ScheduledRelativeLabel value={task.nextRunAt} />
             ) : (
               "Not scheduled"
             )}
           </span>
-          {task.lastRunStatus !== "never" ? (
-            <Badge variant={statusVariant(task.lastRunStatus)}>{task.lastRunStatus}</Badge>
+          <Badge variant={statusVariant(task.lastRunStatus)}>
+            Last run: {LAST_RUN_LABELS[task.lastRunStatus]}
+          </Badge>
+          {task.lastRunAt ? (
+            <span>
+              Last run <ScheduledRelativeLabel value={task.lastRunAt} />
+            </span>
           ) : null}
           {task.threadId !== null && scheduledTaskThreadMode(task) !== "new_thread" ? (
             <ScheduledTaskThreadLink environmentId={environmentId} threadId={task.threadId} />
@@ -1137,12 +1178,40 @@ function WebhookDeliveryMode({ environmentId }: { readonly environmentId: Enviro
   );
 }
 
+export function ScheduledTaskCreateDialog({
+  environmentId,
+  projectId,
+  prompt,
+  onClose,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly projectId: ProjectId;
+  readonly prompt?: string | undefined;
+  readonly onClose: () => void;
+}) {
+  return (
+    <SettingsScopeProvider search={{ machine: environmentId }} onChange={() => undefined}>
+      <ScheduledTaskEditorDialog
+        initialEnvironmentId={environmentId}
+        initialProjectId={projectId}
+        initialPrompt={prompt}
+        task={null}
+        onClose={onClose}
+      />
+    </SettingsScopeProvider>
+  );
+}
+
 function ScheduledTaskEditorDialog({
   initialEnvironmentId,
+  initialProjectId,
+  initialPrompt,
   task,
   onClose,
 }: {
   readonly initialEnvironmentId: EnvironmentId;
+  readonly initialProjectId?: ProjectId | undefined;
+  readonly initialPrompt?: string | undefined;
   readonly task: ScheduledTask | null;
   readonly onClose: () => void;
 }) {
@@ -1158,6 +1227,8 @@ function ScheduledTaskEditorDialog({
       <DialogPopup className="max-w-xl">
         <ScheduledTaskEditorForm
           initialEnvironmentId={initialEnvironmentId}
+          initialProjectId={initialProjectId}
+          initialPrompt={initialPrompt}
           task={task}
           saving={saving}
           onSavingChange={setSaving}
@@ -1238,12 +1309,16 @@ function ScheduledTaskDestination({
 
 function ScheduledTaskEditorForm({
   initialEnvironmentId,
+  initialProjectId,
+  initialPrompt,
   task,
   saving,
   onSavingChange: setSaving,
   onClose,
 }: {
   readonly initialEnvironmentId: EnvironmentId;
+  readonly initialProjectId?: ProjectId | undefined;
+  readonly initialPrompt?: string | undefined;
   readonly task: ScheduledTask | null;
   readonly saving: boolean;
   readonly onSavingChange: (saving: boolean) => void;
@@ -1284,7 +1359,8 @@ function ScheduledTaskEditorForm({
       ? taskToDraft(task)
       : {
           ...EMPTY_DRAFT,
-          projectId: defaultScheduledTaskProjectId(scopedProjects, scope),
+          projectId: initialProjectId ?? defaultScheduledTaskProjectId(scopedProjects, scope),
+          prompt: initialPrompt ?? "",
         },
   );
   // Pinned first. The chosen project stays listed after it is archived.
@@ -1942,7 +2018,10 @@ function ScheduledTaskEditorForm({
                       setDraft((current) => ({ ...current, timeOfDay: event.target.value }))
                     }
                   />
-                  <span className="text-xs text-muted-foreground">on</span>
+                  <span className="text-xs text-muted-foreground">
+                    {timeOfDayLabel(draft.timeOfDay)} · time on{" "}
+                    {environment?.label ?? "the task computer"}
+                  </span>
                 </div>
                 <ToggleGroup
                   multiple

@@ -5,16 +5,23 @@ import {
   EnvironmentId,
   ProjectId,
   ProviderInstanceId,
+  ProviderDriverKind,
   ScheduledTaskId,
   ThreadId,
   type ScheduledTask,
+  type ServerProvider,
 } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { act, render } from "../../../test/render";
-import { ScheduledTasksSettings } from "./ScheduledTasksSettings";
+import {
+  ScheduledTaskCreateDialog,
+  ScheduledTasksSettings,
+  scheduleLabel,
+} from "./ScheduledTasksSettings";
+import { serverEnvironment } from "../../state/server";
 
 const environmentId = EnvironmentId.make("laptop");
 const projectId = ProjectId.make("project");
@@ -48,13 +55,37 @@ const threadFamilyRead = {
 };
 
 const state = vi.hoisted(() => ({ connected: true, tasksLoaded: true, secondary: false }));
+const commands = vi.hoisted(() => ({
+  upsert: vi.fn(async () => ({ _tag: "Success" as const, value: {} })),
+  setEnabled: vi.fn(async () => ({ _tag: "Success" as const, value: {} })),
+}));
 const secondaryId = EnvironmentId.make("secondary");
+const otherProjectId = ProjectId.make("other-project");
 const permissions = new Map<string, Atom.Writable<boolean>>();
+const providers = Atom.make<ReadonlyArray<ServerProvider>>([
+  {
+    instanceId: ProviderInstanceId.make("codex"),
+    driver: ProviderDriverKind.make("codex"),
+    installed: true,
+    enabled: true,
+    version: null,
+    status: "ready",
+    auth: { status: "authenticated" },
+    checkedAt: "2026-11-11T00:00:00.000Z",
+    models: [
+      { slug: "gpt-5.4", name: "GPT-5.4", isCustom: false, capabilities: null, isDefault: true },
+    ],
+    skills: [],
+    slashCommands: [],
+  },
+]);
 
 function setup() {
   state.connected = true;
   state.tasksLoaded = true;
   state.secondary = false;
+  commands.upsert.mockClear();
+  commands.setEnabled.mockClear();
   permissions.clear();
   permissions.set(environmentId, Atom.make(true));
   permissions.set(secondaryId, Atom.make(true));
@@ -108,6 +139,7 @@ vi.mock(import("../../state/server"), async (original) => {
         ...actual.serverEnvironment.upsertScheduledTask,
         permissionAtom: (id: string | null) => permissions.get(id ?? "")!,
       },
+      providersValueAtom: () => providers,
     },
   };
 });
@@ -131,6 +163,19 @@ vi.mock(import("../../state/query"), async (original) => ({
     refresh: vi.fn(),
   })) as never,
 }));
+vi.mock(import("../../state/use-atom-command"), () => ({
+  useAtomCommand: ((command: unknown) =>
+    command === serverEnvironment.upsertScheduledTask
+      ? commands.upsert
+      : commands.setEnabled) as never,
+}));
+vi.mock(import("../../state/session"), async (original) => ({
+  ...(await original()),
+  readEnvironmentScope: (() => true) as never,
+}));
+vi.mock(import("./useSettingsProjectGroups"), () => ({
+  useSettingsProjectGroups: () => [],
+}));
 vi.mock(import("../../state/environments"), async (original) => ({
   ...(await original()),
   useEnvironment: ((id: EnvironmentId) =>
@@ -138,7 +183,10 @@ vi.mock(import("../../state/environments"), async (original) => ({
 }));
 vi.mock(import("../../state/entities"), async (original) => ({
   ...(await original()),
-  useProjects: (() => [{ id: projectId, environmentId, title: "Project" }]) as never,
+  useProjects: (() => [
+    { id: projectId, environmentId, title: "Project" },
+    { id: otherProjectId, environmentId, title: "Other project" },
+  ]) as never,
 }));
 vi.mock(import("../../hooks/useSettings"), async (original) => ({
   ...(await original()),
@@ -163,7 +211,11 @@ describe("ScheduledTasksSettings", () => {
     await expect.element(create).toBeDisabled();
     await act(() => registry.set(permissions.get(secondaryId)!, true));
     await expect.element(create).toBeEnabled();
-    await create.click();
+    await screen.rerender(
+      <RegistryContext.Provider value={registry}>
+        <ScheduledTasksSettings create />
+      </RegistryContext.Provider>,
+    );
     await expect.element(page.getByLabelText("Runs on")).toHaveTextContent("Secondary");
   });
 
@@ -173,6 +225,73 @@ describe("ScheduledTasksSettings", () => {
     await using screen = await render(<ScheduledTasksSettings />);
     await screen.getByRole("button", { name: "New task" }).click();
     await expect.element(page.getByLabelText("Runs on")).toHaveTextContent("Laptop");
+  });
+
+  it("only opens a create link after its selected environment is permitted", async () => {
+    setup();
+    state.secondary = true;
+    const registry = AtomRegistry.make();
+    using _registry = { [Symbol.dispose]: () => registry.dispose() };
+    registry.set(permissions.get(environmentId)!, false);
+    await using _screen = await render(
+      <RegistryContext.Provider value={registry}>
+        <ScheduledTasksSettings environmentId={environmentId} create />
+      </RegistryContext.Provider>,
+    );
+    await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+    await act(() => registry.set(permissions.get(environmentId)!, true));
+    await expect.element(page.getByLabelText("Runs on")).toHaveTextContent("Laptop");
+  });
+
+  it("prefills the actual project and prompt, then saves through the existing task command", async () => {
+    setup();
+    const onClose = vi.fn();
+    await using screen = await render(
+      <ScheduledTaskCreateDialog
+        environmentId={environmentId}
+        projectId={otherProjectId}
+        prompt="Review the checkout before tomorrow"
+        onClose={onClose}
+      />,
+    );
+    const dialog = page.getByRole("dialog");
+    await expect.element(dialog.getByLabelText("Prompt")).toHaveValue(
+      "Review the checkout before tomorrow",
+    );
+    await expect.element(dialog.getByLabelText("Project")).toHaveTextContent("Other project");
+    await userEvent.fill(dialog.getByRole("textbox", { name: "Name" }), "Morning review");
+    await dialog.getByRole("button", { name: "Create task" }).click();
+    expect(commands.upsert).toHaveBeenCalledWith({
+      environmentId,
+      input: expect.objectContaining({
+        title: "Morning review",
+        projectId: otherProjectId,
+        prompt: "Review the checkout before tomorrow",
+        schedule: { type: "fixed_time", timeOfDay: "09:00", weekdays: [1, 2, 3, 4, 5] },
+      }),
+    });
+    expect(onClose).toHaveBeenCalledOnce();
+    expect(screen.router?.state.location.search).not.toHaveProperty("prompt");
+  });
+
+  it("shows a twelve-hour fixed schedule without mistaking the browser zone for the environment", () => {
+    expect(
+      scheduleLabel({ type: "fixed_time", timeOfDay: "13:05", weekdays: [1, 2, 3, 4, 5] }),
+    ).toBe("Weekdays at 1:05 PM · task computer's time");
+    expect(scheduleLabel({ type: "fixed_time", timeOfDay: "00:00" })).toBe(
+      "Every day at 12:00 AM · task computer's time",
+    );
+  });
+
+  it("pauses an existing task through the enabled command", async () => {
+    setup();
+    await using screen = await render(<ScheduledTasksSettings />);
+    await expect.element(screen.getByText("Last run: Not run yet")).toBeVisible();
+    await screen.getByRole("switch", { name: "Enable Review issues" }).click();
+    expect(commands.setEnabled).toHaveBeenCalledWith({
+      environmentId,
+      input: { id: task.id, enabled: false },
+    });
   });
 
   it("disables creation without a connected target", async () => {

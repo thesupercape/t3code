@@ -45,6 +45,7 @@ export function matchesScheduledTaskScope(
 
 export function validateScheduledTasksSearch(raw: Record<string, unknown>) {
   return {
+    ...(raw.create === true ? { create: true as const } : {}),
     ...(typeof raw.environmentId === "string" && raw.environmentId.trim()
       ? { environmentId: EnvironmentId.make(raw.environmentId) }
       : {}),

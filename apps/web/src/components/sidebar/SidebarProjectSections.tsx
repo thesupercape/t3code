@@ -5,7 +5,7 @@ import type {
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/models";
 import type { ScopedProjectRef } from "@t3tools/contracts";
-import { ChevronDownIcon, InfoIcon, MoreHorizontalIcon, PlusIcon } from "lucide-react";
+import { ChevronDownIcon, Clock3Icon, InfoIcon, MoreHorizontalIcon, PlusIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { cn, randomUUID } from "~/lib/utils";
 import { Button } from "../ui/button";
@@ -19,7 +19,7 @@ import {
   DialogTitle,
 } from "../ui/dialog";
 import { Input } from "../ui/input";
-import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
+import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
 import {
   groupThreadsIntoSections,
   projectSectionDropId,
@@ -45,6 +45,9 @@ export interface SidebarProjectSectionsProps {
   readonly onOpenSection: (project: ScopedProjectRef, section: ProjectSection) => void;
   readonly canNest?: (project: ScopedProjectRef) => boolean;
   readonly onNewThread?: (project: ScopedProjectRef, sectionId: string | null) => void;
+  readonly onScheduledTasks?: ((project: ScopedProjectRef) => void) | undefined;
+  readonly onMakeSchedule?: ((project: ScopedProjectRef) => void) | undefined;
+  readonly canMakeSchedule?: (project: ScopedProjectRef) => boolean;
   readonly isSettled?: (thread: EnvironmentThreadShell) => boolean;
 }
 
@@ -62,6 +65,9 @@ function SectionGroup(props: {
   readonly onOpen: () => void;
   readonly onCreateChild: (() => void) | undefined;
   readonly onNewThread: (() => void) | undefined;
+  readonly onScheduledTasks: (() => void) | undefined;
+  readonly onMakeSchedule: (() => void) | undefined;
+  readonly canMakeSchedule: boolean;
   readonly first: boolean;
   readonly last: boolean;
 }) {
@@ -116,24 +122,48 @@ function SectionGroup(props: {
                     size="icon-xs"
                     variant="ghost-muted"
                     aria-label={`Manage ${name} section`}
-                    disabled={!props.canUpdate}
                   />
                 }
               >
                 <MoreHorizontalIcon aria-hidden />
               </MenuTrigger>
               <MenuPopup align="end">
-                <MenuItem onClick={props.onRename}>Rename section</MenuItem>
-                {props.onCreateChild ? (
-                  <MenuItem onClick={props.onCreateChild}>Create child section</MenuItem>
+                {props.onScheduledTasks ? (
+                  <MenuItem onClick={props.onScheduledTasks}>
+                    <Clock3Icon aria-hidden /> Scheduled tasks
+                  </MenuItem>
                 ) : null}
-                <MenuItem disabled={props.first} onClick={() => props.onReorder(-1)}>
+                {props.onMakeSchedule ? (
+                  <MenuItem disabled={!props.canMakeSchedule} onClick={props.onMakeSchedule}>
+                    <PlusIcon aria-hidden /> Make schedule
+                  </MenuItem>
+                ) : null}
+                {props.onScheduledTasks || props.onMakeSchedule ? <MenuSeparator /> : null}
+                <MenuItem disabled={!props.canUpdate} onClick={props.onRename}>
+                  Rename section
+                </MenuItem>
+                {props.onCreateChild ? (
+                  <MenuItem disabled={!props.canUpdate} onClick={props.onCreateChild}>
+                    Create child section
+                  </MenuItem>
+                ) : null}
+                <MenuItem
+                  disabled={!props.canUpdate || props.first}
+                  onClick={() => props.onReorder(-1)}
+                >
                   Move section up
                 </MenuItem>
-                <MenuItem disabled={props.last} onClick={() => props.onReorder(1)}>
+                <MenuItem
+                  disabled={!props.canUpdate || props.last}
+                  onClick={() => props.onReorder(1)}
+                >
                   Move section down
                 </MenuItem>
-                <MenuItem variant="destructive" onClick={props.onDelete}>
+                <MenuItem
+                  disabled={!props.canUpdate}
+                  variant="destructive"
+                  onClick={props.onDelete}
+                >
                   Delete section
                 </MenuItem>
               </MenuPopup>
@@ -303,6 +333,13 @@ export function SidebarProjectSections(props: SidebarProjectSectionsProps) {
               project={projectRef}
               section={section}
               canUpdate={canUpdate}
+              canMakeSchedule={props.canMakeSchedule?.(projectRef) ?? false}
+              onScheduledTasks={
+                props.onScheduledTasks ? () => props.onScheduledTasks?.(projectRef) : undefined
+              }
+              onMakeSchedule={
+                props.onMakeSchedule ? () => props.onMakeSchedule?.(projectRef) : undefined
+              }
               count={
                 active.length +
                 children.reduce(
@@ -391,6 +428,36 @@ export function SidebarProjectSections(props: SidebarProjectSectionsProps) {
               <span className="min-w-0 flex-1 truncate text-sm font-medium text-sidebar-foreground">
                 {project.title}
               </span>
+              {props.onScheduledTasks || props.onMakeSchedule ? (
+                <Menu>
+                  <MenuTrigger
+                    render={
+                      <Button
+                        size="icon-xs"
+                        variant="ghost-muted"
+                        aria-label={`Manage ${project.title} project`}
+                      />
+                    }
+                  >
+                    <MoreHorizontalIcon aria-hidden />
+                  </MenuTrigger>
+                  <MenuPopup align="end">
+                    {props.onScheduledTasks ? (
+                      <MenuItem onClick={() => props.onScheduledTasks?.(projectRef)}>
+                        <Clock3Icon aria-hidden /> Scheduled tasks
+                      </MenuItem>
+                    ) : null}
+                    {props.onMakeSchedule ? (
+                      <MenuItem
+                        disabled={!props.canMakeSchedule?.(projectRef)}
+                        onClick={() => props.onMakeSchedule?.(projectRef)}
+                      >
+                        <PlusIcon aria-hidden /> Make schedule
+                      </MenuItem>
+                    ) : null}
+                  </MenuPopup>
+                </Menu>
+              ) : null}
               <Button
                 size="icon-xs"
                 variant="ghost-muted"
