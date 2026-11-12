@@ -641,9 +641,22 @@ it.effect("rejects non-boolean snapshot image options before selecting a browser
           Effect.provideService(McpSchema.McpServerClient, client),
         );
       expect(result.isError).toBe(true);
-      expect(result.content).toEqual([{ type: "text", text: "Preview snapshot failed: AiError." }]);
+      expect(result.content).toEqual([
+        {
+          type: "text",
+          text: expect.stringContaining("Preview snapshot failed: Invalid parameters"),
+        },
+      ]);
+      expect(result.content).toEqual([
+        { type: "text", text: expect.stringContaining("includeImage") },
+      ]);
       expect(result.structuredContent).toEqual({
-        error: { _tag: "AiError", operation: "snapshot", failureCount: 1 },
+        error: {
+          _tag: "AiError",
+          operation: "snapshot",
+          failureCount: 1,
+          message: expect.stringContaining("includeImage"),
+        },
       });
     }
   }).pipe(Effect.provide(layerTest)),
@@ -672,7 +685,7 @@ it.effect("saves the snapshot PNG on request and reports its path", () =>
       const snapshot = yield* callSnapshot({ save: true, includeImage: true });
 
       expect(snapshot.isError).toBe(false);
-      expect(inputs).toEqual([{}]);
+      expect(inputs).toEqual([{ fullScreenshot: true }]);
       expect(snapshot.content.map((content) => content.type)).toContain("image");
       const structured = snapshot.structuredContent as { readonly screenshotPath?: string };
       const screenshotPath = structured.screenshotPath;
