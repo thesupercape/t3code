@@ -381,6 +381,39 @@ function rateForTotals(
  */
 export function priceUsage(
   table: RateTable,
+  record: import("./usageTranscripts.ts").UsageRecord,
+  overrides?: RateTable,
+): ReturnType<typeof priceUsageRecord>;
+export function priceUsage(
+  table: RateTable,
+  model: string,
+  totals: UsageTokenTotals,
+  reportedCostUsd: number | null,
+  serviceTier?: string,
+  overrides?: RateTable,
+): PricedUsage;
+export function priceUsage(
+  table: RateTable,
+  model: string | import("./usageTranscripts.ts").UsageRecord,
+  totals?: UsageTokenTotals | RateTable,
+  reportedCostUsd?: number | null,
+  serviceTier?: string,
+  overrides?: RateTable,
+): PricedUsage | ReturnType<typeof priceUsageRecord> {
+  if (typeof model !== "string")
+    return priceUsageRecord(table, model, totals as RateTable | undefined);
+  return priceUsageTotals(
+    table,
+    model,
+    totals as UsageTokenTotals,
+    reportedCostUsd ?? null,
+    serviceTier,
+    overrides,
+  );
+}
+
+function priceUsageTotals(
+  table: RateTable,
   model: string,
   totals: UsageTokenTotals,
   reportedCostUsd: number | null,

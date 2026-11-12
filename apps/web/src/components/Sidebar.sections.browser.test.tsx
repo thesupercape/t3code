@@ -60,7 +60,6 @@ describe("sidebar project sections", () => {
     __setClientSettingsForTests({
       ...DEFAULT_CLIENT_SETTINGS,
       boringSidebarEnabled: true,
-      legacySidebarEnabled: false,
     });
     const environmentId = EnvironmentId.make("schedule-environment");
     const project: EnvironmentProject = {
@@ -242,7 +241,6 @@ describe("sidebar project sections", () => {
     __setClientSettingsForTests({
       ...DEFAULT_CLIENT_SETTINGS,
       boringSidebarEnabled: false,
-      legacySidebarEnabled: false,
     });
     const environmentId = EnvironmentId.make("environment-test");
     const projectId = ProjectId.make("project-test");
@@ -370,7 +368,6 @@ describe("sidebar project sections", () => {
     __setClientSettingsForTests({
       ...DEFAULT_CLIENT_SETTINGS,
       boringSidebarEnabled: false,
-      legacySidebarEnabled: false,
     });
     const environmentId = EnvironmentId.make("environment-test");
     const projectId = ProjectId.make("project-test");

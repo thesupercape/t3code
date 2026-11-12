@@ -204,6 +204,7 @@ export const executeAgentRequest = Effect.fn("executeAgentRequest")(function* (
           const shell = yield* boundedHttp(
             client.orchestration.shellSnapshot({ headers, query: {} }),
           );
+          if ("resumable" in shell) return yield* fail("A full shell snapshot was required.");
           const capabilities = target.descriptor.capabilities;
           const commands = AGENT_COMMAND_TYPES.filter((type) => {
             if (type === "thread.pin" || type === "thread.unpin")
@@ -264,6 +265,7 @@ export const executeAgentRequest = Effect.fn("executeAgentRequest")(function* (
         const shell = yield* boundedHttp(
           client.orchestration.shellSnapshot({ headers, query: {} }),
         );
+        if ("resumable" in shell) return yield* fail("A full shell snapshot was required.");
         const threadId =
           request.kind === "snapshot"
             ? request.threadId
@@ -388,6 +390,7 @@ export const executeAgentRequest = Effect.fn("executeAgentRequest")(function* (
             const nextShell = yield* boundedHttp(
               client.orchestration.shellSnapshot({ headers, query: {} }),
             );
+            if ("resumable" in nextShell) return yield* fail("A full shell snapshot was required.");
             const nextDetail =
               "threadId" in command ? yield* loadThread(command.threadId) : undefined;
             return compactAgentSnapshot(target, nextShell, nextDetail);

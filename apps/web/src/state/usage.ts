@@ -1,4 +1,3 @@
-import { needsCursorKeychainAccess } from "@t3tools/client-runtime/state/usage";
 import { resolveUsageAccess } from "@t3tools/client-runtime/state/usage-access";
 import { environmentSession } from "./session";
 /**
@@ -77,13 +76,13 @@ const usageByWindowAtom = Atom.family((windowKey: string) =>
       });
       if (!access.canReadDiagnostics) {
         statuses.push({
+          needsCursorKeychainAccess: false,
           environmentId,
           label: presentation.entry.target.label,
           connection: presentation.connection,
           isConnected,
           ...access,
           summary: null,
-          needsCursorKeychainAccess: false,
         });
         continue;
       }
@@ -98,6 +97,7 @@ const usageByWindowAtom = Atom.family((windowKey: string) =>
       );
       const summary = AsyncResult.getOrElse(result, () => null);
       statuses.push({
+        needsCursorKeychainAccess: false,
         environmentId,
         label: presentation.entry.target.label,
         connection: presentation.connection,
@@ -106,10 +106,6 @@ const usageByWindowAtom = Atom.family((windowKey: string) =>
         isConnected,
         error: result._tag === "Failure" ? "This environment could not report usage." : null,
         summary,
-        needsCursorKeychainAccess: needsCursorKeychainAccess(
-          summary,
-          get(serverEnvironment.providersValueAtom(environmentId)),
-        ),
       });
     }
     return statuses;

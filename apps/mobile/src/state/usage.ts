@@ -1,4 +1,3 @@
-import { needsCursorKeychainAccess } from "@t3tools/client-runtime/state/usage";
 import { resolveUsageAccess } from "@t3tools/client-runtime/state/usage-access";
 import { environmentSession } from "./session";
 // Merge summaries from connected environments; raw transcripts stay on their source machine.
@@ -12,8 +11,8 @@ import {
   type UsageSummary,
   type UsageSummaryInput,
 } from "@t3tools/contracts";
-import { usageSummaryInput } from "@t3tools/client-runtime/state/usage";
 import * as Option from "effect/Option";
+import { usageSummaryInput } from "@t3tools/client-runtime/state/usage";
 import { mergeUsage, type EnvironmentUsage, type MergedUsage } from "@t3tools/shared/usageMerge";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { useCallback, useEffect, useMemo, useRef } from "react";
@@ -48,12 +47,12 @@ const usageByWindowAtom = Atom.family((windowKey: string) =>
       });
       if (!access.canReadDiagnostics) {
         statuses.push({
+          needsCursorKeychainAccess: false,
           environmentId,
           label: presentation.entry.target.label,
           isConnected: presentation.connection.phase === "connected",
           ...access,
           summary: null,
-          needsCursorKeychainAccess: false,
         });
         continue;
       }
@@ -68,6 +67,7 @@ const usageByWindowAtom = Atom.family((windowKey: string) =>
       );
       const summary = AsyncResult.getOrElse(result, () => null);
       statuses.push({
+        needsCursorKeychainAccess: false,
         environmentId,
         label: presentation.entry.target.label,
         isPending: result.waiting,
@@ -75,10 +75,6 @@ const usageByWindowAtom = Atom.family((windowKey: string) =>
         canReadDiagnostics: true,
         error: result._tag === "Failure" ? "This environment could not report usage." : null,
         summary,
-        needsCursorKeychainAccess: needsCursorKeychainAccess(
-          summary,
-          get(serverEnvironment.providersValueAtom(environmentId)),
-        ),
       });
     }
     return statuses;

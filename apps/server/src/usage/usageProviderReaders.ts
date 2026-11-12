@@ -123,7 +123,9 @@ export const makeProviderUsageReader = Effect.gen(function* () {
           sources = yield* reader.scan({ ...input, instances });
         } else {
           const directories = yield* Effect.forEach(
-            (yield* Effect.forEach(instances, reader.directories)).flat(),
+            (yield* Effect.forEach(instances, (instance) =>
+              reader.directories(instance, { awaitRefresh: input.awaitRefresh }),
+            )).flat(),
             (directory) =>
               fileSystem.realPath(directory.dir).pipe(
                 Effect.orElseSucceed(

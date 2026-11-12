@@ -53,6 +53,9 @@ vi.mock("../../voice/browserSpeech", () => ({
 vi.mock("../../voice/callPersistence", () => ({ callPersistence: () => ({}) }));
 vi.mock("../../state/session", () => ({ useEnvironmentScope: () => true }));
 vi.mock("../../state/entities", () => ({ useThreadProjection: () => null }));
+vi.mock("../ui/sidebar", () => ({
+  useSidebar: () => ({ isMobile: false, setOpenMobile: vi.fn(), toggleSidebar: vi.fn() }),
+}));
 vi.mock("./CallModelSelectors", () => ({
   CallModelSelectors: () => <div>Voice model and background agent</div>,
 }));

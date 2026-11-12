@@ -150,7 +150,7 @@ const serviceLayers = (input: {
     Layer.provideMerge(Layer.mock(AntigravityUsage.AntigravityUsage)({})),
     Layer.provideMerge(Layer.mock(CursorUsageAccounts.CursorUsageAccounts)({})),
     Layer.provideMerge(
-      Layer.succeed(MuseUsageHome.MuseUsageHome, { resolve: () => Effect.undefined }),
+      Layer.succeed(MuseUsageHome.MuseUsageHome, { resolve: () => Effect.succeedNone }),
     ),
     Layer.provideMerge(ServerSettings.layerTest(input.settings)),
     Layer.provideMerge(

@@ -2203,7 +2203,6 @@ export const make = Effect.gen(function* () {
         malformedRecords: scan.malformedRecords,
         distinctSessions: sessions.size,
         message: scan.message ?? null,
-        ...(scan.action === undefined ? {} : { action: scan.action }),
         ...(scan.refreshing === undefined ? {} : { refreshing: scan.refreshing }),
       });
     }
