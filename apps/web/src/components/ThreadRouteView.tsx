@@ -8,6 +8,7 @@ import { Navigate, useNavigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 
 import ChatView from "./ChatView";
+import { ArchivedChatView } from "./ArchivedChatView";
 import { BackgroundThreadContext } from "./chat/backgroundThread";
 import { SidebarInset } from "./ui/sidebar";
 import { useComposerDraftStore } from "../composerDraftStore";
@@ -210,6 +211,17 @@ export function ThreadRouteView({
     }
   } else if (hiddenByTagFilter) {
     redirect = <Navigate to="/" replace />;
+  } else if (
+    renderState === "ready" &&
+    (serverThreadShell?.archivedAt != null || unlistedThread?.archivedAt != null)
+  ) {
+    view = (
+      <ArchivedChatView
+        key={scopedThreadKey(target.threadRef)}
+        threadRef={target.threadRef}
+        title={serverThreadShell?.title ?? unlistedThread?.title ?? "Archived chat"}
+      />
+    );
   } else if (offShellBlocked) {
     // Before the shell bootstraps, a listed visible thread can still look off-shell.
     if (bootstrapComplete && unlistedThread !== null) redirect = <Navigate to="/" replace />;

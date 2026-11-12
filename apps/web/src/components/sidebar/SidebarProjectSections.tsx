@@ -14,6 +14,7 @@ import {
   PlusIcon,
 } from "lucide-react";
 import { useState, type ReactNode } from "react";
+import { useSectionLinkStore } from "../../sectionLinkStore";
 import { cn, randomUUID } from "~/lib/utils";
 import { Button } from "../ui/button";
 import {
@@ -44,6 +45,13 @@ import {
 } from "./projectSections.logic";
 
 export interface SidebarProjectSectionsProps {
+  readonly linkedSection?:
+    | (ScopedProjectRef & {
+        readonly sectionId: string;
+        readonly parentSectionId?: string | undefined;
+      })
+    | null
+    | undefined;
   readonly projects: readonly EnvironmentProject[];
   readonly threads: readonly EnvironmentThreadShell[];
   readonly workThreads?: readonly EnvironmentThreadShell[];
@@ -91,11 +99,16 @@ function SectionGroup(props: {
   readonly canMakeSchedule: boolean;
   readonly first: boolean;
   readonly last: boolean;
+  readonly reveal?: object | null | undefined;
 }) {
   const name = props.section?.name ?? "Unsorted";
   const collapsed = props.collapsed;
   const id = projectSectionDropId(props.project, props.section?.id ?? null);
   const { setNodeRef, isOver } = useDroppable({ id, disabled: !props.canUpdate });
+  const sectionRef = (node: HTMLLIElement | null) => {
+    setNodeRef(node);
+    if (node && props.reveal) node.scrollIntoView({ block: "center" });
+  };
   const {
     setNodeRef: setDragNodeRef,
     transform,
@@ -108,7 +121,7 @@ function SectionGroup(props: {
   });
   return (
     <li
-      ref={setNodeRef}
+      ref={sectionRef}
       style={
         transform
           ? {
@@ -384,6 +397,11 @@ export function SidebarProjectSections(props: SidebarProjectSectionsProps) {
           const settled = group.threads.filter(isSettled);
           const active = group.threads.filter((thread) => !isSettled(thread));
           const showSettled = expandedSettled.has(parent);
+          const linked =
+            props.linkedSection?.environmentId === project.environmentId &&
+            props.linkedSection.projectId === project.id &&
+            (props.linkedSection.sectionId === group.id ||
+              props.linkedSection.parentSectionId === group.id);
           return (
             <SectionGroup
               key={group.id ?? "unsorted"}
@@ -409,7 +427,10 @@ export function SidebarProjectSections(props: SidebarProjectSectionsProps) {
                   0,
                 )
               }
-              collapsed={group.collapsed}
+              reveal={
+                linked && props.linkedSection?.sectionId === group.id ? props.linkedSection : null
+              }
+              collapsed={linked ? false : group.collapsed}
               first={siblingIndex === 0}
               last={siblingIndex === siblings.length - 1}
               onOpen={() => {
@@ -428,17 +449,21 @@ export function SidebarProjectSections(props: SidebarProjectSectionsProps) {
                   : undefined
               }
               onToggle={() => {
-                void props.onUpdate(
-                  projectRef,
-                  section
-                    ? sections.map((candidate) =>
-                        candidate.id === section.id
-                          ? { ...candidate, collapsed: !candidate.collapsed }
-                          : candidate,
-                      )
-                    : sections,
-                  section ? undefined : !group.collapsed,
-                );
+                void props
+                  .onUpdate(
+                    projectRef,
+                    section
+                      ? sections.map((candidate) =>
+                          candidate.id === section.id
+                            ? { ...candidate, collapsed: linked ? true : !candidate.collapsed }
+                            : candidate,
+                        )
+                      : sections,
+                    section ? undefined : !group.collapsed,
+                  )
+                  .then((saved) => {
+                    if (saved && linked) useSectionLinkStore.setState({ target: null });
+                  });
               }}
               onRename={() => startEdit(project, section)}
               onDelete={() => startEdit(project, section, true)}

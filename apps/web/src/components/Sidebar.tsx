@@ -294,6 +294,7 @@ import {
 } from "./sidebar/SidebarListMarkers";
 import { SidebarProjectSections } from "./sidebar/SidebarProjectSections";
 import { SectionPanel } from "./sections/SectionPanel";
+import { useSectionLinkStore } from "../sectionLinkStore";
 import { Sheet, SheetPopup, SheetHeader, SheetTitle } from "./ui/sheet";
 import { useRightPanelStore } from "../rightPanelStore";
 import {
@@ -1012,7 +1013,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   } = useSidebarLookups();
   const delegatedUnderParent = useDelegatedUnderParent();
   const router = useRouter();
-  const { isMobile, setOpenMobile } = useSidebar();
+  const { isMobile, setOpenMobile, setOpen } = useSidebar();
+  const linkedSection = useSectionLinkStore((state) => state.target);
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const confirmThreadDelete = useClientSettings((s) => s.confirmThreadDelete);
   const confirmThreadArchive = useClientSettings((s) => s.confirmThreadArchive);
@@ -1174,7 +1176,21 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   // Hold dropped rows until server placement is confirmed; block another pickup from replacing the hold.
   const [optimisticDrop, setOptimisticDrop] = useState<SidebarOptimisticDrop | null>(null);
   const threadSearchInputRef = useRef<HTMLInputElement>(null);
-  const [threadSearchQuery, setThreadSearchQuery] = useState("");
+  const [storedThreadSearchQuery, setThreadSearchQuery] = useState("");
+  const threadSearchQuery = linkedSection ? "" : storedThreadSearchQuery;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reveals the sidebar in response to an OS section-link request
+  useEffect(() => {
+    if (!linkedSection) return;
+    setOpen(true);
+    setOpenMobile(true);
+    return router.subscribe("onResolved", () => {
+      if (
+        router.state.location.pathname !== `/section/${encodeURIComponent(linkedSection.sectionId)}`
+      ) {
+        useSectionLinkStore.setState({ target: null });
+      }
+    });
+  }, [linkedSection, router, setOpen, setOpenMobile]);
   const [nativeSourceOnly, setNativeSourceOnly] = useState(false);
   const [otisWorkExpanded, setOtisWorkExpanded] = useState(false);
   const [sectionPanel, setSectionPanel] = useState<{
@@ -3738,6 +3754,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               searchInputRef={threadSearchInputRef}
               searchQuery={threadSearchQuery}
               onSearchQueryChange={(value) => {
+                if (linkedSection) useSectionLinkStore.setState({ target: null });
                 setThreadSearchQuery(value);
                 setSearchHighlightKey(null);
               }}
@@ -4081,6 +4098,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         items.push(
                           <SidebarProjectSections
                             key="project-sections"
+                            linkedSection={linkedSection}
                             projects={sectionProjects}
                             threads={searchableThreads.filter(
                               (thread) => !workKeys.has(threadShellKey(thread)),

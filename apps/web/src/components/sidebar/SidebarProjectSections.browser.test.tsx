@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { render } from "../../../test/render";
 import { makeThreadFixture } from "../../test-fixtures";
-import { SidebarProjectSections } from "./SidebarProjectSections";
+import { SidebarProjectSections, type SidebarProjectSectionsProps } from "./SidebarProjectSections";
 import type { ProjectSection } from "./projectSections.logic";
 
 function Harness({
@@ -17,6 +17,7 @@ function Harness({
   makeSchedule,
   canMakeSchedule = true,
   canUpdate = true,
+  linkedSection,
 }: {
   readonly record: (
     sections: readonly ProjectSection[],
@@ -28,6 +29,7 @@ function Harness({
   readonly makeSchedule?: (project: ScopedProjectRef) => void;
   readonly canMakeSchedule?: boolean;
   readonly canUpdate?: boolean;
+  readonly linkedSection?: SidebarProjectSectionsProps["linkedSection"];
 }) {
   const [project, setProject] = useState<EnvironmentProject>({
     id: ProjectId.make("project-test"),
@@ -56,6 +58,7 @@ function Harness({
     <DndContext>
       <ul>
         <SidebarProjectSections
+          linkedSection={linkedSection}
           projects={[project]}
           threads={[thread]}
           canUpdate={() => canUpdate}
@@ -73,6 +76,49 @@ function Harness({
 }
 
 describe("project section management", () => {
+  it("expands a linked nested section and its parent without a project save", async () => {
+    const record = vi.fn();
+    await using screen = await render(
+      <div style={{ height: 180, overflowY: "auto" }}>
+        <Harness
+          record={record}
+          initialSections={[
+            ...Array.from({ length: 20 }, (_, index) => ({
+              id: `before-${index}`,
+              name: `A ${index}`,
+              collapsed: true,
+            })),
+            { id: "parent", name: "Parent", collapsed: true },
+            { id: "child", name: "Child", parentSectionId: "parent", collapsed: true },
+          ]}
+          linkedSection={{
+            environmentId: EnvironmentId.make("environment-test"),
+            projectId: ProjectId.make("project-test"),
+            sectionId: "child",
+            parentSectionId: "parent",
+          }}
+        />
+      </div>,
+    );
+    await expect
+      .element(screen.getByRole("button", { name: "Collapse Parent section" }))
+      .toBeVisible();
+    await expect
+      .element(screen.getByRole("button", { name: "Collapse Child section" }))
+      .toBeVisible();
+    expect(record).not.toHaveBeenCalled();
+    const scrollport = screen.container.firstElementChild!;
+    expect(scrollport.scrollTop).toBeGreaterThan(0);
+    const bounds = screen
+      .getByRole("button", { name: "Child section", exact: true })
+      .element()
+      .getBoundingClientRect();
+    const viewport = scrollport.getBoundingClientRect();
+    expect(bounds.top).toBeGreaterThanOrEqual(viewport.top);
+    expect(bounds.bottom).toBeLessThanOrEqual(viewport.bottom);
+    await userEvent.click(screen.getByRole("button", { name: "Collapse Child section" }));
+    await vi.waitFor(() => expect(record).toHaveBeenCalled());
+  });
   it("keeps viewing schedules available when making schedules is not permitted", async () => {
     await using screen = await render(
       <Harness

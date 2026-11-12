@@ -3,15 +3,19 @@ import { assert, describe, it } from "@effect/vitest";
 import * as NodeEvents from "node:events";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 
 import * as DesktopWindow from "../window/DesktopWindow.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import { WEB_LINK_OPEN_CHANNEL } from "../ipc/channels.ts";
 import * as DesktopWebLinks from "./DesktopWebLinks.ts";
 
-const makeWindow = () => {
+const makeWindow = (mainInitiallyClosed = false) => {
   const sent: Array<string> = [];
   const revealed: Array<unknown> = [];
+  const currentSpace: boolean[] = [];
+  const activations: string[] = [];
+  let available = !mainInitiallyClosed;
   const webContents = Object.assign(new NodeEvents.EventEmitter(), {
     isDestroyed: () => false,
     send: (channel: string, url: string) => {
@@ -24,23 +28,49 @@ const makeWindow = () => {
   const layer = DesktopWebLinks.layer.pipe(
     Layer.provide(
       Layer.succeed(DesktopWindow.DesktopWindow, {
-        activate: Effect.sync(() => void revealed.push(window)),
+        activate: Effect.sync(() => {
+          available = true;
+          activations.push("activate");
+          revealed.push(window);
+        }),
       } as unknown as DesktopWindow.DesktopWindow["Service"]),
     ),
     Layer.provide(
       Layer.succeed(
         ElectronWindow.ElectronWindow,
         ElectronWindow.ElectronWindow.of({
-          currentMainOrFirst: Effect.succeedSome(window),
-          reveal: (target: Electron.BrowserWindow) => Effect.sync(() => void revealed.push(target)),
+          currentMainOrFirst: Effect.sync(() => (available ? Option.some(window) : Option.none())),
+          reveal: (target: Electron.BrowserWindow, onCurrentSpace = false) =>
+            Effect.sync(() => {
+              revealed.push(target);
+              currentSpace.push(onCurrentSpace);
+            }),
         } as unknown as ElectronWindow.ElectronWindow["Service"]),
       ),
     ),
   );
-  return { sent, revealed, layer, reload };
+  return { sent, revealed, currentSpace, activations, layer, reload };
 };
 
 describe("DesktopWebLinks", () => {
+  it.effect.each([false, true])(
+    "opens a chat on the current Space with the main window closed: %s",
+    (closed) => {
+      const { sent, activations, currentSpace, layer } = makeWindow(closed);
+      return Effect.gen(function* () {
+        const links = yield* DesktopWebLinks.DesktopWebLinks;
+        if (!closed) yield* links.setRendererReady(true);
+        yield* links.receive("t3code://thread/chat-1");
+        assert.equal(activations.length, closed ? 1 : 0);
+        if (closed) {
+          assert.deepEqual(sent, []);
+          yield* links.setRendererReady(true);
+        }
+        assert.deepEqual(sent, ["t3code://thread/chat-1"]);
+        assert.deepEqual(currentSpace, [true]);
+      }).pipe(Effect.provide(layer));
+    },
+  );
   it.effect("holds links until the renderer listens, then delivers them in order", () => {
     const { sent, revealed, layer } = makeWindow();
     return Effect.gen(function* () {

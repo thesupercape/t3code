@@ -7,6 +7,8 @@ import {
   guessThreadLinkRef,
   hostedThreadLink,
   parseThreadLinkHref,
+  parseDesktopChatLink,
+  desktopThreadLink,
   relabelThreadLinks,
   threadLinkCandidates,
   threadLinkRefs,
@@ -59,6 +61,44 @@ describe("thread link destinations", () => {
 });
 
 describe("thread links", () => {
+  it("parses only bounded desktop chat and section destinations", () => {
+    expect(desktopThreadLink(ThreadId.make("mcp:one/part"))).toBe(
+      "t3code://thread/mcp%3Aone%2Fpart",
+    );
+    expect(parseDesktopChatLink(desktopThreadLink(ThreadId.make("mcp:qa(1)")))).toEqual({
+      kind: "thread",
+      threadId: "mcp:qa(1)",
+    });
+    for (const kind of ["thread", "chat"]) {
+      expect(parseDesktopChatLink(`t3code://${kind}/mcp%3Aone%2Fpart`)).toEqual({
+        kind: "thread",
+        threadId: "mcp:one/part",
+      });
+      expect(parseThreadLinkHref(`t3code://${kind}/one`)).toEqual(v1("one"));
+    }
+    expect(parseDesktopChatLink("t3code://section/client-a")).toEqual({
+      kind: "section",
+      sectionId: "client-a",
+    });
+    for (const href of [
+      "t3code://thread/",
+      "t3code://thread/../x",
+      "t3code://thread/%2e%2e",
+      "t3code://thread/a/b",
+      "t3code://thread/a?command=rm",
+      "t3code://section/a#x",
+      "t3code://chat/a%0Aopen",
+      "t3code://thread/a%ZZ",
+      "t3code://user@thread/a",
+      "t3code://thread:123/a",
+      "t3code://thread/a%3Bopen",
+      "t3code://thread/" + "a".repeat(256),
+      "https://thread/a",
+      "t3code://sign-in/a",
+    ]) {
+      expect(parseDesktopChatLink(href), href).toBeNull();
+    }
+  });
   it("takes the ids verbatim, percent escapes included", () => {
     expect(parseThreadLinkHref("t3-thread://v1/mcp:1234")).toEqual(v1("mcp:1234"));
     expect(parseThreadLinkHref("t3-thread://v1/thread:delegated-task:mcp%3A1")).toEqual(
@@ -76,6 +116,14 @@ describe("thread links", () => {
     expect(parseThreadLinkHref("t3-thread://v2/env-1")).toBeNull();
     expect(parseThreadLinkHref("t3-thread://v2/env-1/")).toBeNull();
     expect(parseThreadLinkHref("t3-thread://v2//chat-1")).toBeNull();
+    for (const href of [
+      "t3-thread://v2/env/a?command=run",
+      "t3-thread://v2/env/a%0Aopen",
+      "t3-thread://v2/env/a;open",
+      "t3-thread://v2/../a",
+    ]) {
+      expect(parseThreadLinkHref(href), href).toBeNull();
+    }
   });
 
   it("resolves a percent-encoded id when the id as written names no thread", () => {

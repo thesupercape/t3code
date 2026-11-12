@@ -57,8 +57,15 @@ malicious.
 
 ## Share a thread
 
-**Copy thread** copies a link such as `https://app.t3.codes/threads/<environment>/<thread>`. Paste
-it anywhere, such as Slack, a GitHub comment, or your notes. On a phone with T3 Code installed, it
-opens the thread in the app. Elsewhere, opening it asks where to open it, like a prompt link, then
-opens the thread. Only someone connected to the machine that runs the thread can see it. In T3 Code,
-a thread link in a message opens the thread in the app.
+Right-click a chat in the sidebar and choose **Copy > Link to chat**. This copies
+`t3code://thread/<threadId>`. Open it from Notes, Messages, or email on a Mac to bring
+T3 Code forward and open that chat, launching the app if needed. `t3code://chat/<threadId>`
+also works. The chat must exist on exactly one connected environment. Archived chats
+open read-only with **Restore**; missing chats show a short message.
+
+Agent links such as `t3-thread://v2/<environmentId>/<threadId>` open inside T3 Code.
+Existing hosted links still work. Pasting a copied chat into a composer preserves its
+environment as a reference chip.
+
+`t3code://section/<sectionId>` opens the sidebar at that section and expands it and its
+parent. It does not change the section's saved collapse setting.

@@ -30,7 +30,7 @@ import {
   isWindowsDrivePathHref,
   normalizeMarkdownLinkDestination,
 } from "./markdownLinks.ts";
-import { THREAD_LINK_PROTOCOL } from "./threadLinks.ts";
+import { THREAD_LINK_PROTOCOL, parseThreadLinkHref } from "./threadLinks.ts";
 
 export { remarkEnableOrderedListNumbers } from "./markdownOrderedListNumbers.ts";
 
@@ -234,6 +234,7 @@ const CHAT_MARKDOWN_SANITIZE_SCHEMA = {
       "t3-citation",
       "t3-context",
       THREAD_LINK_PROTOCOL,
+      "t3code",
       // Scheme only: the renderer's URL transform checks the rest of the link shape.
       ...LOCAL_FILE_LINK_SCHEMES,
     ],
@@ -245,6 +246,7 @@ const CHAT_MARKDOWN_SANITIZE_SCHEMA = {
 
 export const CHAT_MARKDOWN_REMARK_PLUGINS: PluggableList = [
   remarkGfm,
+  remarkLinkChatUrls,
   remarkEndAutolinksAtCjkPunctuation,
   remarkKeepAutolinkSuffixes,
   remarkLinkAbsoluteFilePaths,
@@ -260,6 +262,7 @@ export const CHAT_MARKDOWN_REMARK_PLUGINS: PluggableList = [
 
 export const CHAT_MARKDOWN_REMARK_PLUGINS_WITH_BREAKS: PluggableList = [
   remarkGfm,
+  remarkLinkChatUrls,
   remarkEndAutolinksAtCjkPunctuation,
   remarkKeepAutolinkSuffixes,
   remarkLinkAbsoluteFilePaths,
@@ -705,6 +708,42 @@ function remarkPreserveCodeMeta() {
       node.children?.forEach(visit);
     };
 
+    visit(tree);
+  };
+}
+
+function remarkLinkChatUrls(): Transformer<Root> {
+  return (tree) => {
+    const visit = (node: Root | RootContent) => {
+      if (
+        node.type === "link" ||
+        node.type === "linkReference" ||
+        node.type === "code" ||
+        node.type === "inlineCode"
+      )
+        return;
+      if (node.type === "paragraph" || node.type === "heading" || node.type === "tableCell") {
+        node.children = node.children.flatMap((child): PhrasingContent[] => {
+          if (child.type !== "text") return [child];
+          const pattern = /(?:t3-thread:\/\/v[12]\/|t3code:\/\/(?:thread|chat)\/)[^\s<>"`]+/g;
+          const parts: PhrasingContent[] = [];
+          let offset = 0;
+          for (const match of child.value.matchAll(pattern)) {
+            const href = match[0].replace(/[.,;!?)\]}]+$/, "");
+            if (parseThreadLinkHref(href) === null) continue;
+            if (match.index > offset)
+              parts.push({ type: "text", value: child.value.slice(offset, match.index) });
+            parts.push({ type: "link", url: href, children: [{ type: "text", value: href }] });
+            offset = match.index + href.length;
+          }
+          if (offset === 0) return [child];
+          if (offset < child.value.length)
+            parts.push({ type: "text", value: child.value.slice(offset) });
+          return parts;
+        });
+      }
+      if ("children" in node) node.children.forEach(visit);
+    };
     visit(tree);
   };
 }

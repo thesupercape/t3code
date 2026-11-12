@@ -5,15 +5,50 @@ import * as Schema from "effect/Schema";
 import { DEFAULT_HOSTED_APP_URL } from "./connectAuth.ts";
 
 export const THREAD_LINK_PROTOCOL = "t3-thread";
+const LINK_ID = /^[A-Za-z0-9][A-Za-z0-9_:./%()-]{0,254}$/;
+const validLinkId = (id: string) => {
+  if (!LINK_ID.test(id) || /%(?![\da-f]{2})/i.test(id)) return false;
+  try {
+    const decoded = decodeURIComponent(id);
+    return (
+      LINK_ID.test(decoded) && !decoded.split("/").some((part) => part === "." || part === "..")
+    );
+  } catch {
+    return false;
+  }
+};
+
+export type DesktopChatLink =
+  | { readonly kind: "thread"; readonly threadId: ThreadId }
+  | { readonly kind: "section"; readonly sectionId: string };
+
+export function desktopThreadLink(threadId: ThreadId): string {
+  return `t3code://thread/${hostedSegment(threadId)}`;
+}
+
+export function parseDesktopChatLink(href: string): DesktopChatLink | null {
+  const match = /^t3code:\/\/(thread|chat|section)\/([^/?#]+)$/.exec(href);
+  if (!match) return null;
+  try {
+    const id = decodeURIComponent(match[2]!);
+    if (!validLinkId(id)) return null;
+    return match[1] === "section"
+      ? { kind: "section", sectionId: id }
+      : { kind: "thread", threadId: ThreadId.make(id) };
+  } catch {
+    return null;
+  }
+}
 const V1_PREFIX = `${THREAD_LINK_PROTOCOL}://v1/`;
 const V2_PREFIX = `${THREAD_LINK_PROTOCOL}://v2/`;
 const HOSTED_PREFIX = `${DEFAULT_HOSTED_APP_URL}/threads/`;
 const HOSTED_SEGMENT = "[A-Za-z0-9_%-]+";
 const HOSTED_LINK = `${HOSTED_PREFIX.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")}${HOSTED_SEGMENT}/${HOSTED_SEGMENT}`;
+const DESKTOP_LINK = String.raw`t3code:\/\/(?:thread|chat)\/[A-Za-z0-9_%:.-]+`;
 // Code comes first in the alternation so a link written inside a code span or fence is skipped.
 // A labeled link's destination may be angle-bracketed, as CommonMark allows: [label](<href>).
 const THREAD_LINK_OUTSIDE_CODE = new RegExp(
-  String.raw`(?<fence>(\`{3,}|~{3,})[\s\S]*?(?:\2|$))|(?<span>(\`+)[^\n]*?\4)|\[(?<label>[^\]\n]*)\]\((?:<(?<angleHref>t3-thread:\/\/v[12]\/[^\s<>]+|${HOSTED_LINK})>|(?<href>t3-thread:\/\/v[12]\/[^\s>)]+|${HOSTED_LINK}))\)|<(?<autolink>t3-thread:\/\/v[12]\/[^\s<>]+|${HOSTED_LINK})>|(?<bare>${HOSTED_LINK})(?![\w%/?#-])`,
+  String.raw`(?<fence>(\`{3,}|~{3,})[\s\S]*?(?:\2|$))|(?<span>(\`+)[^\n]*?\4)|\[(?<label>[^\]\n]*)\]\((?:<(?<angleHref>t3-thread:\/\/v[12]\/[^\s<>]+|${HOSTED_LINK}|${DESKTOP_LINK})>|(?<href>t3-thread:\/\/v[12]\/[^\s>)]+|${HOSTED_LINK}|${DESKTOP_LINK}))\)|<(?<autolink>t3-thread:\/\/v[12]\/[^\s<>]+|${HOSTED_LINK}|${DESKTOP_LINK})>|(?<bare>${HOSTED_LINK}|${DESKTOP_LINK})(?![\w%/?#-])`,
   "g",
 );
 
@@ -58,15 +93,23 @@ function parseHostedThreadLink(href: string): ThreadLink | null {
  * except in a hosted link, which escapes them itself.
  */
 export function parseThreadLinkHref(href: string): ThreadLink | null {
+  const desktop = parseDesktopChatLink(href);
+  if (desktop?.kind === "thread") return { environmentId: null, threadId: desktop.threadId };
   if (href.startsWith(HOSTED_PREFIX)) return parseHostedThreadLink(href);
   if (href.startsWith(V1_PREFIX)) {
-    const threadId = Option.getOrNull(decodeThreadId(href.slice(V1_PREFIX.length)));
+    const id = href.slice(V1_PREFIX.length);
+    const threadId = validLinkId(id) ? Option.getOrNull(decodeThreadId(id)) : null;
     return threadId === null ? null : { environmentId: null, threadId };
   }
   if (!href.startsWith(V2_PREFIX)) return null;
   const path = href.slice(V2_PREFIX.length);
   const slash = path.indexOf("/");
   if (slash < 0) return null;
+  if (
+    !/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,254}$/.test(path.slice(0, slash)) ||
+    !validLinkId(path.slice(slash + 1))
+  )
+    return null;
   const environmentId = Option.getOrNull(decodeEnvironmentId(path.slice(0, slash)));
   const threadId = Option.getOrNull(decodeThreadId(path.slice(slash + 1)));
   return environmentId === null || threadId === null ? null : { environmentId, threadId };
@@ -75,7 +118,9 @@ export function parseThreadLinkHref(href: string): ThreadLink | null {
 function percentDecodedThreadLinkId(threadId: ThreadId): ThreadId | null {
   try {
     const decoded = decodeURIComponent(threadId);
-    return decoded === threadId ? null : Option.getOrNull(decodeThreadId(decoded));
+    return decoded === threadId || !validLinkId(decoded)
+      ? null
+      : Option.getOrNull(decodeThreadId(decoded));
   } catch {
     return null;
   }
@@ -143,7 +188,11 @@ export function formatHostedThreadLink(
 }
 
 export function hasThreadLinks(markdown: string): boolean {
-  return markdown.includes(`${THREAD_LINK_PROTOCOL}://v`) || markdown.includes(HOSTED_PREFIX);
+  return (
+    markdown.includes(`${THREAD_LINK_PROTOCOL}://v`) ||
+    markdown.includes(HOSTED_PREFIX) ||
+    markdown.includes("t3code://")
+  );
 }
 
 /** Every thread the markdown's links can name, so their titles are keyed reads. */
