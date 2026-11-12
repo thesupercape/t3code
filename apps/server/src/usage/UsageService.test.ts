@@ -19,6 +19,7 @@ import {
   UsageSummary as UsageSummarySchema,
   UsageReport as UsageReportSchema,
   ProviderDriverKind,
+  ProviderInstanceId,
   type UsageReportInput,
   type UsageSummary,
   type UsageSummaryInput,
@@ -268,6 +269,54 @@ describe("UsageService", () => {
       const report = yield* service.readReport({ ...WINDOW, mode: "overview", refresh: false });
       assert.strictEqual(report.mode, "overview");
       assert.strictEqual(isUsageReport(report), true);
+    }).pipe(Effect.scoped),
+  );
+
+  it.live("counts default-home Claude logs even when Claude chats are disabled", () =>
+    Effect.gen(function* () {
+      const { home, settings } = yield* setup;
+      const directory = NodePath.join(home, ".claude", "projects", "external-project");
+      yield* Effect.promise(() => NodeFSP.mkdir(directory, { recursive: true }));
+      yield* Effect.promise(() =>
+        NodeFSP.writeFile(
+          NodePath.join(directory, "external-session.jsonl"),
+          claudeLine(1, 5) + claudeLine(1, 5) + claudeLine(2, 99, "<synthetic>"),
+        ),
+      );
+      const layers = serviceLayers({
+        prefix: "usage-default-claude-home",
+        home,
+        settings: {
+          ...settings,
+          providerInstances: {
+            ...settings.providerInstances,
+            [ProviderInstanceId.make("claudeAgent")]: {
+              driver: ProviderDriverKind.make("claudeAgent"),
+              enabled: false,
+              config: {},
+            },
+          },
+          usagePriceOverrides: {
+            "claude-fable-5": { inputCostPerMillionTokens: 2, outputCostPerMillionTokens: 8 },
+          },
+        },
+      });
+      yield* Effect.gen(function* () {
+        const service = yield* UsageService.make;
+        for (const refresh of [true, false]) {
+          const summary = yield* service.readSummary({ ...WINDOW, providers: ["claude"], refresh });
+          assert.strictEqual(summary.buckets.length, 1);
+          assert.strictEqual(summary.buckets[0]?.provider, "claude");
+          assert.strictEqual(summary.buckets[0]?.records, 1);
+          assert.strictEqual(summary.buckets[0]?.totals.uncachedInputTokens, 10);
+          assert.strictEqual(totalOutputTokens(summary), 5);
+          assert.closeTo(summary.buckets[0]?.costUsd ?? -1, 0.00006, 1e-12);
+          assert.strictEqual(
+            summary.sources[0]?.fingerprint.resolvedHomePath,
+            yield* Effect.promise(() => NodeFSP.realpath(NodePath.dirname(directory))),
+          );
+        }
+      }).pipe(Effect.provide(layers));
     }).pipe(Effect.scoped),
   );
 

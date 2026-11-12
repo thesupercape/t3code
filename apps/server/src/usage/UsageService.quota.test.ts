@@ -9,6 +9,8 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as TestClock from "effect/testing/TestClock";
+import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { HttpClient } from "effect/http";
@@ -18,6 +20,26 @@ import { make } from "./UsageService.ts";
 import { UsageDay } from "@t3tools/contracts";
 import { readQuotaHistory } from "./usageQuotaHistory.ts";
 import { quotaCostLedgerKey, writeQuotaCostLedger } from "./usageQuotaCostLedger.ts";
+import * as ClaudeQuotaSampler from "./ClaudeQuotaSampler.ts";
+import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
+import { CLAUDE_QUOTA_HISTORY_FILE } from "./claudeQuotaHistory.ts";
+
+vi.mock("../provider/ClaudeProvider.ts", () => ({
+  readClaudeSubscriptionWindows: () =>
+    Effect.succeed({
+      _tag: "Windows",
+      windows: [
+        {
+          id: "seven_day",
+          kind: "weekly",
+          label: "Weekly",
+          windowDurationMins: 10_080,
+          usedPercent: 25,
+          resetsAt: "2026-08-07T00:00:00Z",
+        },
+      ],
+    }),
+}));
 
 const testLayer = Layer.mergeAll(
   Layer.mock(AntigravityUsage.AntigravityUsage)({}),
@@ -43,6 +65,76 @@ vi.mock("./usageQuotaHistory.ts", async (importOriginal) => ({
 }));
 
 describe("history-only usage requests", () => {
+  it.effect(
+    "serves automatically sampled Claude quota without scanning transcripts or fetching prices",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse("2026-08-01T00:00:00Z"));
+        const fs = yield* FileSystem.FileSystem;
+        const saved = yield* Deferred.make<void>();
+        const updatedAt = DateTime.makeUnsafe("2026-08-01T00:00:00Z");
+        yield* ClaudeQuotaSampler.make.pipe(
+          Effect.provideService(FileSystem.FileSystem, {
+            ...fs,
+            rename: (from, to) =>
+              fs
+                .rename(from, to)
+                .pipe(
+                  Effect.tap(() =>
+                    to.endsWith(CLAUDE_QUOTA_HISTORY_FILE)
+                      ? Deferred.succeed(saved, undefined)
+                      : Effect.void,
+                  ),
+                ),
+          }),
+          Effect.provide(
+            Layer.mock(BackgroundPolicy.BackgroundPolicy)({
+              snapshot: Effect.succeed({
+                hostPower: {
+                  source: "unknown",
+                  idle: "unknown",
+                  idleSeconds: null,
+                  locked: "unknown",
+                  suspended: false,
+                  onBattery: "unknown",
+                  lowPowerMode: "unknown",
+                  thermalState: "unknown",
+                  stale: true,
+                  updatedAt,
+                },
+                leases: [],
+                activeForegroundLeaseCount: 0,
+                activeScopeKeys: [],
+                shouldRunOpportunisticWork: false,
+                updatedAt,
+              }),
+            }),
+          ),
+        );
+        yield* TestClock.adjust("45 seconds");
+        yield* Deferred.await(saved);
+        const service = yield* make.pipe(
+          Effect.provideService(
+            HttpClient.HttpClient,
+            HttpClient.make(() => Effect.die("Quota history must stay local")),
+          ),
+        );
+        const summary = yield* service.readSummary({
+          sinceDay: UsageDay.make("2026-08-01"),
+          untilDay: UsageDay.make("2026-08-01"),
+          timeZone: "UTC",
+          quotaHistoryOnly: true,
+        });
+        expect(summary.providerQuotaHistories).toMatchObject([
+          {
+            provider: "claude",
+            windowId: "seven_day",
+            status: "ready",
+            samples: [{ remainingPercent: 75, resetsAt: "2026-08-07T00:00:00.000Z" }],
+          },
+        ]);
+      }).pipe(Effect.provide(testLayer), Effect.scoped),
+  );
   it.effect("serves a closed period from the saved ledger without a transcript scan", () =>
     Effect.gen(function* () {
       yield* TestClock.setTime(Date.parse("2026-07-08T00:00:00Z"));
