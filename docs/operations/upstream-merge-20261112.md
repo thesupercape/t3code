@@ -114,5 +114,46 @@ Integration fixes beyond the original conflict markers:
 - Keep twelve-hour fixed-time labels and the task-computer fallback while accepting upstream's explicit server-zone label. Supply the new environment capability in the Sidebar test fixture.
 - Adapt provider/MCP test layers and the bundled-dev fixture to their combined dependencies. Keep voice-controller tests isolated from the newly imported sidebar/server context.
 - Adapt new upstream browser tests to Christine's plain-error copy, explicit project selection, and asynchronous native wheel delivery; do not change production error-copy behavior or image controls.
+- Keep the fork's last-known model catalog warning after a failed provider check, while asserting that upstream's fresh authentication and check timestamp replace stale cached values.
+- Repair incoming fixtures: import `writeFileSync` in the launcher child, avoid case-colliding plugin directories while still testing case-insensitive namespaces, and expect the fork's full-resolution saved screenshots and parameter-validation guidance.
+- Resolve the parent of a runtime entry before comparing it with the versions directory. This fixes upstream's new symlinked-home prune case on macOS, where `/var` resolves through `/private/var`, without treating a user-created launcher symlink as the runtime's own entry. Existing prune tests pass: 23 passed, one existing Linux-only case skipped on macOS. No real runtime pruning was performed.
 
-Final check results and baseline receipts are being collected; this merge is not an installation approval.
+### Check receipts
+
+| Check                                                                                        | Result                                                                                                             |
+| -------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `vp install --frozen-lockfile`                                                               | Exit 0 after lockfile regeneration; final frozen install completed in 2.3 seconds.                                 |
+| `vp run typecheck`                                                                           | Exit 0; all 41 packages successful.                                                                                |
+| `vp check`                                                                                   | Exit 0; all 7,537 files formatted, zero errors and 11 lint warnings across 7,151 files.                            |
+| `vp lint`                                                                                    | Exit 0; zero errors and 11 warnings.                                                                               |
+| `vp test run packages/contracts`                                                             | Exit 0; 36 files, 201 tests passed.                                                                                |
+| Focused Sidebar / ScheduledTasksSettings / ComposerScheduleAction and UI compatibility tests | Exit 0; 25 files, 262 tests passed.                                                                                |
+| Provider ingestion/execution and Codex/Claude adapter tests                                  | 686 passed, one baseline allowlist failure; Codex's 163 tests pass, including all four merge-deadlock regressions. |
+| macOS launch/stage/deploy shell tests and Electron launcher tests                            | Exit 0; four files, 75 tests passed.                                                                               |
+| `VITE_OTIS_ENABLED=false VITE_OTIS_CALL_ENABLED=false vp run build:desktop`                  | Exit 0; five build tasks successful.                                                                               |
+| Full server/web/contracts test run                                                           | Still collecting final totals.                                                                                     |
+| Required installer dry run                                                                   | Pending clean closeout commit.                                                                                     |
+
+Receipts are retained in this worktree's ignored `.upstream-*.log` files; baseline receipts use `.baseline-*.log`. No personal browser was used. Integrated app/component browser tests ran in task-owned headless Chromium. The `test-t3-app` installed Browser-panel workflow was not used because controlling the running app is outside the user's authorization. No native desktop/mobile or installed-state acceptance is claimed.
+
+### Confirmed installed-commit failures
+
+The following failures were reproduced by running the corresponding tests in the isolated archive of `43f612643fb4c5921d0c116533345511f2913415`; they were not rewritten as unrelated fixes:
+
+| Test area                                     | Baseline evidence                                                                                                                                                                                               |
+| --------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `runtimeLayer.test.ts`                        | Five title-update assertions fail: the fork requires explicit rename intent.                                                                                                                                    |
+| `ClaudeAdapterV2.test.ts`                     | Read-only allowlist omits `t3_run_recovery`; same assertion fails on the installed commit.                                                                                                                      |
+| `SteeringCompletion.integration.test.ts`      | Starting-turn `/goal` case records no started goal; the same case fails on the installed commit.                                                                                                                |
+| `ThreadStop.test.ts`                          | Repeated Stop emits one event where the test expects none.                                                                                                                                                      |
+| `Drivers/ClaudeSkills.test.ts`                | Local versus managed plugin precedence assertion fails on both versions.                                                                                                                                        |
+| `OpenCode2OrchestratorV2.integration.test.ts` | The plan-mode case references missing `opencode2_switch/opencode_transcript.ndjson` on both versions.                                                                                                           |
+| `reactCompilerCoverage.test.ts`               | Two existing Otis components fail compiler coverage; the baseline has the same failures.                                                                                                                        |
+| `MessagesTimeline.browser.test.tsx`           | Feedback reads `items[0]` from a mock result without `items`; baseline reproduces this rendering failure. Incoming cases exercising the same component also encounter it.                                       |
+| `SectionPanel.browser.test.tsx`               | The saved-rules readback omits `No payments` on both versions.                                                                                                                                                  |
+| `usage.retry.browser.test.tsx`                | Baseline reproduces retry/manual-refresh failures and missing `usageModelFilterAtom` mock errors.                                                                                                               |
+| Render-metrics scenarios                      | Baseline: 14 failures across two files, including unset `T3CODE_RENDER_REPORT_DIR`, warm-up/diff-panel timeouts, and the same feedback mock. The incoming additional scenario shares this unconfigured harness. |
+
+The full initial baseline command exhausted the Node heap. Subsequent file-scoped baseline runs above provide the specific failure comparisons; the heap failure is not presented as a successful baseline suite.
+
+This is a source integration and verification record, not an installation approval. Full-suite baseline failures remain visible rather than being quarantined, skipped, or hidden.
