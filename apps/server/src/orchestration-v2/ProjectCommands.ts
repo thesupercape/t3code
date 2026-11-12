@@ -7,6 +7,7 @@ import {
   ProjectId,
   type ProjectScript,
   type ProjectSection,
+  type ProjectSectionSortOrder,
   type ProjectSectionHistory,
   ProjectSections,
   validateProjectSections,
@@ -33,6 +34,7 @@ export interface ProjectMetaUpdateCommand {
   readonly sections?: ReadonlyArray<ProjectSection>;
   readonly expectedSections?: ReadonlyArray<ProjectSection>;
   readonly unsortedSectionCollapsed?: boolean;
+  readonly sectionSortOrder?: ProjectSectionSortOrder;
   readonly ensureSection?: ProjectSection;
   readonly type: "project.meta.update";
   readonly commandId: CommandId;
@@ -317,6 +319,9 @@ export function planProjectCommand(input: {
         payload: {
           projectId: command.projectId,
           ...(sections === undefined ? {} : { sections }),
+          ...(command.sectionSortOrder === undefined
+            ? {}
+            : { sectionSortOrder: command.sectionSortOrder }),
           ...(sectionHistory.length === 0 ? {} : { sectionHistory }),
           ...(command.unsortedSectionCollapsed === undefined
             ? {}

@@ -246,6 +246,7 @@ it.effect(
           id: "ita",
           name: "HT ITA IT Ally",
           collapsed: true,
+          sidebarOrder: 0,
           scope: { clientName: "IT Ally", qboRealm: "9130349943358106" },
           rules: "Review invoices first.",
         },
@@ -257,9 +258,34 @@ it.effect(
         projectId,
         sections,
         unsortedSectionCollapsed: true,
+        sectionSortOrder: "manual",
       });
       assert.deepEqual(Option.getOrThrow(yield* service.getShell(projectId)).sections, sections);
       assert.isTrue(Option.getOrThrow(yield* service.getShell(projectId)).unsortedSectionCollapsed);
+      assert.equal(
+        Option.getOrThrow(yield* service.getShell(projectId)).sectionSortOrder,
+        "manual",
+      );
+      yield* service.update({
+        commandId: CommandId.make("sections:reset-order"),
+        projectId,
+        expectedSections: sections,
+        sections: sections.map(({ sidebarOrder: _order, ...section }) => section),
+        sectionSortOrder: "recent",
+      });
+      assert.equal(
+        Option.getOrThrow(yield* service.getShell(projectId)).sectionSortOrder,
+        "recent",
+      );
+      assert.isUndefined(
+        Option.getOrThrow(yield* service.getShell(projectId)).sections?.[0]?.sidebarOrder,
+      );
+      yield* service.update({
+        commandId: CommandId.make("sections:restore-order"),
+        projectId,
+        sections,
+        expectedSections: Option.getOrThrow(yield* service.getById(projectId)).sections ?? [],
+      });
       const match = yield* service.ensureSection({
         commandId: CommandId.make("sections:auto-match"),
         projectId,

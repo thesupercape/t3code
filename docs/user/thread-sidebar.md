@@ -78,6 +78,15 @@ only its filing, not its pinned, working, snoozed, or settled state. Unfiled cha
 Use a section's menu to rename, reorder, or delete it. Deleting a section moves its chats to
 Unsorted and never deletes conversations. Its child sections become top-level sections.
 Use the arrow to collapse a section, including Unsorted.
+Sidebar search also finds section names. A section match shows all its chats; a chat match
+stays under its section. Clear the search to return to your usual layout.
+
+Sections default to **Recent first**: sections with message or run activity in the last seven
+days come first, newest first, followed by inactive sections alphabetically. Activity in a
+child section also counts for its parent. Drag a section by its handle to place it among its
+siblings. The positions through that section stay pinned above automatic ordering.
+The project's menu offers **Recent first (default)**, **Alphabetical**, and **My order**.
+Pinned positions remain until you choose **Reset section order**, which restores Recent first.
 Names, order, collapse choices, and chat assignments are saved on the environment's server,
 so the desktop app and browsers connected to that environment share the layout.
 

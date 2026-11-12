@@ -77,6 +77,7 @@ export interface UpdateProjectInput extends CommandMetadata {
   readonly sections?: ReadonlyArray<ProjectSection>;
   readonly expectedSections?: ReadonlyArray<ProjectSection>;
   readonly unsortedSectionCollapsed?: boolean;
+  readonly sectionSortOrder?: import("@t3tools/contracts").ProjectSectionSortOrder;
 }
 
 export interface DeleteProjectInput extends CommandMetadata {
@@ -462,6 +463,7 @@ export const updateProject = Effect.fn("EnvironmentCommands.updateProject")(func
     ...(input.pinned === undefined ? {} : { pinned: input.pinned }),
     ...(input.archived === undefined ? {} : { archived: input.archived }),
     ...(input.sections === undefined ? {} : { sections: input.sections }),
+    ...(input.sectionSortOrder === undefined ? {} : { sectionSortOrder: input.sectionSortOrder }),
     ...(input.expectedSections === undefined ? {} : { expectedSections: input.expectedSections }),
     ...(input.unsortedSectionCollapsed === undefined
       ? {}

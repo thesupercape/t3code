@@ -8,10 +8,12 @@ import {
   ProjectScript,
   ProjectSections,
   ProjectSectionHistory,
+  ProjectSectionSortOrder,
   ReceivedProjectIcon,
 } from "./project.ts";
 
 export const OrchestrationProjectShell = Schema.Struct({
+  sectionSortOrder: Schema.optional(ProjectSectionSortOrder),
   id: ProjectId,
   title: TrimmedNonEmptyString,
   workspaceRoot: TrimmedNonEmptyString,

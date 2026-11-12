@@ -61,10 +61,14 @@ export const ProjectSectionScope = Schema.Struct({
 });
 export type ProjectSectionScope = typeof ProjectSectionScope.Type;
 
+export const ProjectSectionSortOrder = Schema.Literals(["recent", "alphabetical", "manual"]);
+export type ProjectSectionSortOrder = typeof ProjectSectionSortOrder.Type;
+
 export const ProjectSection = Schema.Struct({
   id: TrimmedNonEmptyString.check(Schema.isMaxLength(128)),
   name: TrimmedNonEmptyString.check(Schema.isMaxLength(128)),
   collapsed: Schema.Boolean,
+  sidebarOrder: Schema.optional(NonNegativeInt),
   /** Persistent section positions. Runtime activity never changes this sequence. */
   threadOrder: Schema.optional(Schema.Array(ThreadId).check(Schema.isMaxLength(10000))),
   parentSectionId: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(128))),
@@ -300,6 +304,7 @@ export const ReceivedProjectIcon = ForwardCompatibleUnion(projectIconMembers, "k
 );
 
 export const Project = Schema.Struct({
+  sectionSortOrder: Schema.optional(ProjectSectionSortOrder),
   id: ProjectId,
   title: TrimmedNonEmptyString,
   workspaceRoot: TrimmedNonEmptyString,
@@ -342,6 +347,7 @@ export const ProjectCreatePayload = Schema.Struct({
 export type ProjectCreatePayload = typeof ProjectCreatePayload.Type;
 
 export const ProjectUpdatePayload = Schema.Struct({
+  sectionSortOrder: Schema.optional(ProjectSectionSortOrder),
   sections: Schema.optional(ProjectSections),
   expectedSections: Schema.optional(ProjectSections),
   unsortedSectionCollapsed: Schema.optional(Schema.Boolean),

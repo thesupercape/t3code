@@ -1,11 +1,18 @@
-import { useDroppable } from "@dnd-kit/core";
+import { useDraggable, useDroppable } from "@dnd-kit/core";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import type {
   EnvironmentProject,
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/models";
-import type { ScopedProjectRef } from "@t3tools/contracts";
-import { ChevronDownIcon, Clock3Icon, InfoIcon, MoreHorizontalIcon, PlusIcon } from "lucide-react";
+import type { ScopedProjectRef, ProjectSectionSortOrder } from "@t3tools/contracts";
+import {
+  ChevronDownIcon,
+  Clock3Icon,
+  GripVerticalIcon,
+  InfoIcon,
+  MoreHorizontalIcon,
+  PlusIcon,
+} from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { cn, randomUUID } from "~/lib/utils";
 import { Button } from "../ui/button";
@@ -19,11 +26,20 @@ import {
   DialogTitle,
 } from "../ui/dialog";
 import { Input } from "../ui/input";
-import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
+import {
+  Menu,
+  MenuItem,
+  MenuPopup,
+  MenuSeparator,
+  MenuTrigger,
+  MenuRadioGroup,
+  MenuRadioItem,
+} from "../ui/menu";
 import {
   groupThreadsIntoSections,
+  sortProjectSections,
+  pinProjectSection,
   projectSectionDropId,
-  reorderProjectSection,
   type ProjectSection,
 } from "./projectSections.logic";
 
@@ -40,6 +56,7 @@ export interface SidebarProjectSectionsProps {
     project: ScopedProjectRef,
     sections: readonly ProjectSection[],
     unsortedSectionCollapsed?: boolean,
+    sectionSortOrder?: ProjectSectionSortOrder,
   ) => Promise<boolean>;
   readonly renderThread: (thread: EnvironmentThreadShell, parent: string) => ReactNode;
   readonly onOpenSection: (project: ScopedProjectRef, section: ProjectSection) => void;
@@ -79,13 +96,44 @@ function SectionGroup(props: {
   const collapsed = props.collapsed;
   const id = projectSectionDropId(props.project, props.section?.id ?? null);
   const { setNodeRef, isOver } = useDroppable({ id, disabled: !props.canUpdate });
+  const {
+    setNodeRef: setDragNodeRef,
+    transform,
+    attributes,
+    listeners,
+  } = useDraggable({
+    id,
+    disabled: !props.canUpdate || props.section === null,
+    data: { sectionDrag: { project: props.project, sectionId: props.section?.id } },
+  });
   return (
     <li
       ref={setNodeRef}
+      style={
+        transform
+          ? {
+              transform: `translate3d(0, ${transform.y}px, 0)`,
+              position: "relative",
+              zIndex: 1,
+            }
+          : undefined
+      }
       data-project-section={props.section?.id ?? "unsorted"}
       className={cn("rounded-md pb-1", isOver && "bg-primary/10 ring-1 ring-primary/40")}
     >
-      <div className="flex min-h-8 items-center gap-1 px-1">
+      <div ref={setDragNodeRef} className="flex min-h-8 items-center gap-1 px-1">
+        {props.section ? (
+          <Button
+            size="icon-xs"
+            variant="ghost-muted"
+            aria-label={`Drag ${name} section`}
+            disabled={!props.canUpdate}
+            {...attributes}
+            {...listeners}
+          >
+            <GripVerticalIcon aria-hidden />
+          </Button>
+        ) : null}
         <Button
           size="icon-xs"
           variant="ghost-muted"
@@ -297,13 +345,18 @@ export function SidebarProjectSections(props: SidebarProjectSectionsProps) {
       ) : null}
       {props.projects.map((project) => {
         const projectRef = scopeProjectRef(project.environmentId, project.id);
-        const sections = project.sections ?? [];
+        const projectThreads = props.threads.filter(
+          (thread) =>
+            thread.environmentId === project.environmentId && thread.projectId === project.id,
+        );
+        const sections = sortProjectSections(
+          project.sections ?? [],
+          projectThreads,
+          project.sectionSortOrder,
+        );
         const groups = groupThreadsIntoSections(
           sections,
-          props.threads.filter(
-            (thread) =>
-              thread.environmentId === project.environmentId && thread.projectId === project.id,
-          ),
+          projectThreads,
           project.unsortedSectionCollapsed ?? false,
           props.nativeSourceOnly ?? false,
         );
@@ -393,7 +446,9 @@ export function SidebarProjectSections(props: SidebarProjectSectionsProps) {
                 if (section)
                   void props.onUpdate(
                     projectRef,
-                    reorderProjectSection(sections, section.id, direction),
+                    pinProjectSection(sections, section.id, siblings[siblingIndex + direction]!.id),
+                    undefined,
+                    "manual",
                   );
               }}
             >
@@ -436,36 +491,71 @@ export function SidebarProjectSections(props: SidebarProjectSectionsProps) {
               <span className="min-w-0 flex-1 truncate text-sm font-medium text-sidebar-foreground">
                 {project.title}
               </span>
-              {props.onScheduledTasks || props.onMakeSchedule ? (
-                <Menu>
-                  <MenuTrigger
-                    render={
-                      <Button
-                        size="icon-xs"
-                        variant="ghost-muted"
-                        aria-label={`Manage ${project.title} project`}
-                      />
-                    }
-                  >
-                    <MoreHorizontalIcon aria-hidden />
-                  </MenuTrigger>
-                  <MenuPopup align="end">
-                    {props.onScheduledTasks ? (
-                      <MenuItem onClick={() => props.onScheduledTasks?.(projectRef)}>
-                        <Clock3Icon aria-hidden /> Scheduled tasks
-                      </MenuItem>
-                    ) : null}
-                    {props.onMakeSchedule ? (
-                      <MenuItem
-                        disabled={!props.canMakeSchedule?.(projectRef)}
-                        onClick={() => props.onMakeSchedule?.(projectRef)}
+              <Menu>
+                <MenuTrigger
+                  render={
+                    <Button
+                      size="icon-xs"
+                      variant="ghost-muted"
+                      aria-label={`Manage ${project.title} project`}
+                    />
+                  }
+                >
+                  <MoreHorizontalIcon aria-hidden />
+                </MenuTrigger>
+                <MenuPopup align="end">
+                  <MenuRadioGroup value={project.sectionSortOrder ?? "recent"}>
+                    {(
+                      [
+                        ["recent", "Recent first (default)"],
+                        ["alphabetical", "Alphabetical"],
+                        ["manual", "My order"],
+                      ] as const
+                    ).map(([mode, label]) => (
+                      <MenuRadioItem
+                        key={mode}
+                        value={mode}
+                        closeOnClick
+                        disabled={!canUpdate}
+                        onClick={() => {
+                          void props.onUpdate(projectRef, project.sections ?? [], undefined, mode);
+                        }}
                       >
-                        <PlusIcon aria-hidden /> Make schedule
-                      </MenuItem>
-                    ) : null}
-                  </MenuPopup>
-                </Menu>
-              ) : null}
+                        {label}
+                      </MenuRadioItem>
+                    ))}
+                  </MenuRadioGroup>
+                  <MenuItem
+                    disabled={!canUpdate}
+                    onClick={() => {
+                      void props.onUpdate(
+                        projectRef,
+                        (project.sections ?? []).map(
+                          ({ sidebarOrder: _order, ...section }) => section,
+                        ),
+                        undefined,
+                        "recent",
+                      );
+                    }}
+                  >
+                    Reset section order
+                  </MenuItem>
+                  {props.onScheduledTasks || props.onMakeSchedule ? <MenuSeparator /> : null}
+                  {props.onScheduledTasks ? (
+                    <MenuItem onClick={() => props.onScheduledTasks?.(projectRef)}>
+                      <Clock3Icon aria-hidden /> Scheduled tasks
+                    </MenuItem>
+                  ) : null}
+                  {props.onMakeSchedule ? (
+                    <MenuItem
+                      disabled={!props.canMakeSchedule?.(projectRef)}
+                      onClick={() => props.onMakeSchedule?.(projectRef)}
+                    >
+                      <PlusIcon aria-hidden /> Make schedule
+                    </MenuItem>
+                  ) : null}
+                </MenuPopup>
+              </Menu>
               <Button
                 size="icon-xs"
                 variant="ghost-muted"

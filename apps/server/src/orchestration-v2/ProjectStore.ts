@@ -8,6 +8,7 @@ import {
   ProjectScript,
   ProjectSections,
   ProjectSectionHistory,
+  ProjectSectionSortOrder,
   ThreadEnvMode,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
@@ -44,6 +45,7 @@ export const ProjectRow = Schema.Struct({
   sections: Schema.optional(ProjectSections),
   sectionHistory: Schema.optional(ProjectSectionHistory),
   unsortedSectionCollapsed: Schema.optional(Schema.Boolean),
+  sectionSortOrder: Schema.optional(ProjectSectionSortOrder),
   pinnedAt: Schema.NullOr(IsoDateTime),
   archivedAt: Schema.NullOr(IsoDateTime),
   createdAt: IsoDateTime,
@@ -78,6 +80,7 @@ function toShell(row: ProjectRow): OrchestrationProjectShell {
     sections: row.sections ?? [],
     sectionHistory: row.sectionHistory ?? [],
     unsortedSectionCollapsed: row.unsortedSectionCollapsed ?? false,
+    sectionSortOrder: row.sectionSortOrder ?? "recent",
     pinnedAt: row.pinnedAt,
     archivedAt: row.archivedAt,
     createdAt: row.createdAt,
@@ -138,6 +141,7 @@ export const make = Effect.gen(function* () {
         sections_json AS "sections",
         section_history_json AS "sectionHistory",
         unsorted_section_collapsed AS "unsortedSectionCollapsed",
+        section_sort_order AS "sectionSortOrder",
         pinned_at AS "pinnedAt",
         archived_at AS "archivedAt",
         created_at AS "createdAt",
@@ -162,6 +166,7 @@ export const make = Effect.gen(function* () {
       sections: row.sections ?? [],
       sectionHistory: row.sectionHistory ?? [],
       unsortedSectionCollapsed: row.unsortedSectionCollapsed ?? false,
+      sectionSortOrder: row.sectionSortOrder ?? "recent",
     }).pipe(
       Effect.flatMap(
         (encoded) => sql`
@@ -178,6 +183,7 @@ export const make = Effect.gen(function* () {
             sections_json,
             section_history_json,
             unsorted_section_collapsed,
+            section_sort_order,
             pinned_at,
             archived_at,
             created_at,
@@ -197,6 +203,7 @@ export const make = Effect.gen(function* () {
             ${encoded.sections},
             ${encoded.sectionHistory},
             ${encoded.unsortedSectionCollapsed},
+            ${encoded.sectionSortOrder},
             ${encoded.pinnedAt},
             ${encoded.archivedAt},
             ${encoded.createdAt},
@@ -216,6 +223,7 @@ export const make = Effect.gen(function* () {
             sections_json = excluded.sections_json,
             section_history_json = excluded.section_history_json,
             unsorted_section_collapsed = excluded.unsorted_section_collapsed,
+            section_sort_order = excluded.section_sort_order,
             pinned_at = excluded.pinned_at,
             archived_at = excluded.archived_at,
             created_at = excluded.created_at,
@@ -302,6 +310,9 @@ export const make = Effect.gen(function* () {
         ...(payload.projectIcon === undefined ? {} : { projectIcon: payload.projectIcon }),
         ...(payload.scripts === undefined ? {} : { scripts: payload.scripts }),
         ...(payload.sections === undefined ? {} : { sections: payload.sections }),
+        ...(payload.sectionSortOrder === undefined
+          ? {}
+          : { sectionSortOrder: payload.sectionSortOrder }),
         ...(payload.sectionHistory === undefined
           ? {}
           : { sectionHistory: [...(row.sectionHistory ?? []), ...payload.sectionHistory] }),

@@ -5,6 +5,7 @@ import {
   ProviderInstanceId,
   ThreadId,
   type ServerConfig,
+  type ProjectUpdatePayload,
 } from "@t3tools/contracts";
 import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/models";
@@ -47,6 +48,149 @@ vi.mock("./sidebar/SidebarChrome", () => ({
 }));
 
 describe("sidebar project sections", () => {
+  it("searches section names and chat titles, restores collapsed sections, and saves dragged order until reset", async () => {
+    using stack = new DisposableStack();
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    const previousScope = useUiStateStore.getState().sidebarEnvironmentScopeId;
+    stack.defer(() => useUiStateStore.setState({ sidebarEnvironmentScopeId: previousScope }));
+    useUiStateStore.setState({ sidebarEnvironmentScopeId: "all" });
+    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, boringSidebarEnabled: false });
+    const environmentId = EnvironmentId.make("environment-test");
+    const projectId = ProjectId.make("project-test");
+    let project: EnvironmentProject = {
+      id: projectId,
+      environmentId,
+      title: "Workroom",
+      workspaceRoot: "/workroom",
+      repositoryIdentity: null,
+      defaultModelSelection: null,
+      scripts: [],
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+      sections: [
+        { id: "zulu", name: "Zulu", collapsed: true },
+        { id: "alpha", name: "Alpha", collapsed: false },
+      ],
+    };
+    const threads = [
+      makeThreadFixture({
+        environmentId,
+        projectId,
+        id: ThreadId.make("payroll"),
+        title: "Payroll review",
+        sectionId: "zulu",
+      }),
+      makeThreadFixture({
+        environmentId,
+        projectId,
+        id: ThreadId.make("receipts"),
+        title: "Receipt filing",
+        sectionId: "zulu",
+      }),
+      makeThreadFixture({
+        environmentId,
+        projectId,
+        id: ThreadId.make("other"),
+        title: "Different work",
+        sectionId: "alpha",
+      }),
+    ];
+    vi.mocked(useProjects).mockImplementation(() => [project]);
+    vi.mocked(useQuietThreadShells).mockReturnValue(threads);
+    vi.mocked(useServerConfigs).mockReturnValue(
+      new Map([
+        [
+          environmentId,
+          {
+            environment: { capabilities: { projectSections: true } },
+          } as EnvironmentServerConfig,
+        ],
+      ]),
+    );
+    const update = vi.fn(
+      async (value: { environmentId: EnvironmentId; input?: ProjectUpdatePayload }) => {
+        project = { ...project, ...JSON.parse(JSON.stringify(value.input)) };
+        return AsyncResult.success(undefined);
+      },
+    );
+    vi.mocked(useOrchestrationCommand).mockReturnValue(update);
+    const ui = () => (
+      <SidebarProvider>
+        <aside className="flex h-screen w-72 flex-col">
+          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+        </aside>
+      </SidebarProvider>
+    );
+    await page.viewport(1024, 900);
+    await using screen = await render(ui());
+    const search = screen.getByRole("combobox", { name: "Search threads" });
+    await userEvent.fill(search, "zulu");
+    await expect.element(screen.getByRole("option", { name: /Payroll review/ })).toBeVisible();
+    await expect.element(screen.getByRole("option", { name: /Receipt filing/ })).toBeVisible();
+    expect(screen.container.querySelector('[data-project-section="zulu"]')?.textContent).toContain(
+      "Payroll review",
+    );
+    await userEvent.fill(search, "payroll");
+    await expect.element(screen.getByRole("option", { name: /Payroll review/ })).toBeVisible();
+    await expect
+      .element(screen.getByRole("option", { name: /Receipt filing/ }))
+      .not.toBeInTheDocument();
+    expect(screen.container.querySelector('[data-project-section="zulu"]')).not.toBeNull();
+    await userEvent.fill(search, "");
+    await expect.element(screen.getByRole("button", { name: "Expand Zulu section" })).toBeVisible();
+    expect(update).not.toHaveBeenCalled();
+    const order = () =>
+      [...screen.container.querySelectorAll("[data-project-section]")].map((node) =>
+        node.getAttribute("data-project-section"),
+      );
+    expect(order()).toEqual(["alpha", "zulu", "unsorted"]);
+    const source = screen.getByRole("button", { name: "Drag Zulu section" }).element();
+    const target = screen.getByRole("button", { name: "Alpha section", exact: true }).element();
+    const a = source.getBoundingClientRect(),
+      b = target.getBoundingClientRect();
+    const pointer = (type: string, x: number, y: number) =>
+      new PointerEvent(type, {
+        bubbles: true,
+        cancelable: true,
+        pointerId: 8,
+        pointerType: "mouse",
+        isPrimary: true,
+        button: 0,
+        buttons: type === "pointerup" ? 0 : 1,
+        clientX: x,
+        clientY: y,
+      });
+    await act(() => source.dispatchEvent(pointer("pointerdown", a.left + 5, a.top + 5)));
+    await act(() => document.dispatchEvent(pointer("pointermove", a.left + 5, a.top + 20)));
+    await act(() => document.dispatchEvent(pointer("pointermove", b.left + 10, b.top + 10)));
+    await act(() => document.dispatchEvent(pointer("pointerup", b.left + 10, b.top + 10)));
+    await vi.waitFor(() =>
+      expect(update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          input: expect.objectContaining({
+            sectionSortOrder: "manual",
+            sections: expect.arrayContaining([
+              expect.objectContaining({ id: "zulu", sidebarOrder: 0 }),
+            ]),
+          }),
+        }),
+      ),
+    );
+    await screen.rerender(ui());
+    expect(order()).toEqual(["zulu", "alpha", "unsorted"]);
+    await userEvent.click(screen.getByRole("button", { name: "Manage Workroom project" }));
+    await userEvent.click(page.getByRole("menuitemradio", { name: "Alphabetical", exact: true }));
+    await screen.rerender(ui());
+    expect(project.sectionSortOrder).toBe("alphabetical");
+    expect(order()).toEqual(["zulu", "alpha", "unsorted"]);
+    await userEvent.click(screen.getByRole("button", { name: "Manage Workroom project" }));
+    await userEvent.click(page.getByRole("menuitem", { name: "Reset section order" }));
+    await screen.rerender(ui());
+    expect(project.sectionSortOrder).toBe("recent");
+    expect(project.sections?.every((section) => section.sidebarOrder === undefined)).toBe(true);
+    expect(order()).toEqual(["alpha", "zulu", "unsorted"]);
+  });
   it.each(["folder", "project", "section"] as const)("opens %s schedules", async (menu) => {
     const sections = menu !== "folder";
     using stack = new DisposableStack();

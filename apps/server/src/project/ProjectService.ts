@@ -213,6 +213,7 @@ export const make = Effect.gen(function* () {
     sections: row.sections ?? [],
     sectionHistory: row.sectionHistory ?? [],
     unsortedSectionCollapsed: row.unsortedSectionCollapsed ?? false,
+    sectionSortOrder: row.sectionSortOrder ?? "recent",
     pinnedAt: row.pinnedAt,
     archivedAt: row.archivedAt,
     createdAt: row.createdAt,
@@ -443,6 +444,9 @@ export const make = Effect.gen(function* () {
         ...(input.scripts === undefined ? {} : { scripts: input.scripts }),
         ...(input.pinned === undefined ? {} : { pinned: input.pinned }),
         ...(input.sections === undefined ? {} : { sections: input.sections }),
+        ...(input.sectionSortOrder === undefined
+          ? {}
+          : { sectionSortOrder: input.sectionSortOrder }),
         ...(input.expectedSections === undefined
           ? {}
           : { expectedSections: input.expectedSections }),

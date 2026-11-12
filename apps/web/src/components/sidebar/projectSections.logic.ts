@@ -4,10 +4,111 @@ import type {
   ProjectId,
   ScopedProjectRef,
   ProjectSection,
+  ProjectSectionSortOrder,
 } from "@t3tools/contracts";
 import type { ThreadActionMenuId } from "../threadActionMenu.logic";
 
 export type { ProjectSection } from "@t3tools/contracts";
+
+type SectionActivity = {
+  readonly sectionId?: string | null;
+  readonly latestUserMessageAt?: string | null;
+  readonly latestRun?: {
+    readonly requestedAt?: string | null;
+    readonly startedAt?: string | null;
+    readonly completedAt?: string | null;
+  } | null;
+};
+
+export function sortProjectSections(
+  sections: readonly ProjectSection[],
+  threads: readonly SectionActivity[],
+  mode: ProjectSectionSortOrder = "recent",
+  now = Date.now(),
+): readonly ProjectSection[] {
+  const activity = new Map<string, number>();
+  const parents = new Map(sections.map((s) => [s.id, s.parentSectionId]));
+  const cutoff = now - 7 * 24 * 60 * 60 * 1000;
+  for (const thread of threads) {
+    const latest = Math.max(
+      0,
+      ...[
+        thread.latestUserMessageAt,
+        thread.latestRun?.requestedAt,
+        thread.latestRun?.startedAt,
+        thread.latestRun?.completedAt,
+      ].map((value) => (value ? Date.parse(value) || 0 : 0)),
+    );
+    if (!thread.sectionId || latest < cutoff) continue;
+    activity.set(thread.sectionId, Math.max(activity.get(thread.sectionId) ?? 0, latest));
+    const parent = parents.get(thread.sectionId);
+    if (parent) activity.set(parent, Math.max(activity.get(parent) ?? 0, latest));
+  }
+  const sorted = [...sections].sort((a, b) => {
+    if (a.sidebarOrder !== undefined || b.sidebarOrder !== undefined) {
+      const pinned = (a.sidebarOrder ?? Infinity) - (b.sidebarOrder ?? Infinity);
+      if (pinned) return pinned;
+    }
+    return (
+      (mode !== "alphabetical" ? (activity.get(b.id) ?? 0) - (activity.get(a.id) ?? 0) : 0) ||
+      a.name.localeCompare(b.name, undefined, { sensitivity: "base", numeric: true }) ||
+      a.id.localeCompare(b.id)
+    );
+  });
+  return orderedProjectSections(sorted);
+}
+
+export function pinProjectSection(
+  displayed: readonly ProjectSection[],
+  activeId: string,
+  overId: string,
+): readonly ProjectSection[] {
+  const active = displayed.find((s) => s.id === activeId);
+  const over = displayed.find((s) => s.id === overId);
+  if (!active || !over || activeId === overId || active.parentSectionId !== over.parentSectionId)
+    return displayed;
+  const siblings = displayed.filter((s) => s.parentSectionId === active.parentSectionId);
+  const from = siblings.indexOf(active);
+  const to = siblings.indexOf(over);
+  siblings.splice(from, 1);
+  siblings.splice(to, 0, active);
+  // Freeze the prefix so the dropped section keeps its exact position above automatic rows.
+  const lastPinned = siblings.findLastIndex((s) => s.sidebarOrder !== undefined);
+  const pinned = new Map(siblings.slice(0, Math.max(to, lastPinned) + 1).map((s, i) => [s.id, i]));
+  const order = siblings.map((s) => ({ ...s, sidebarOrder: pinned.get(s.id) ?? s.sidebarOrder }));
+  let index = 0;
+  return displayed.map((s) => (s.parentSectionId === active.parentSectionId ? order[index++]! : s));
+}
+
+export function filterSectionGroups<
+  T extends {
+    readonly id: string | null;
+    readonly name: string;
+    readonly collapsed: boolean;
+    readonly parentSectionId?: string | undefined;
+    readonly threads: readonly { readonly id?: string }[];
+  },
+>(groups: readonly T[], query: string, matchingThreadIds: ReadonlySet<string>): readonly T[] {
+  const folded = query.trim().toLocaleLowerCase();
+  if (!folded) return groups;
+  const matched = new Set(
+    groups.filter((g) => g.name.toLocaleLowerCase().includes(folded)).map((g) => g.id),
+  );
+  const filtered = groups.map((g) => ({
+    ...g,
+    collapsed: false,
+    threads:
+      matched.has(g.id) || (g.parentSectionId && matched.has(g.parentSectionId))
+        ? g.threads
+        : g.threads.filter((t) => matchingThreadIds.has(t.id ?? "")),
+  }));
+  const visible = new Set(
+    filtered.filter((g) => matched.has(g.id) || g.threads.length > 0).map((g) => g.id),
+  );
+  for (const g of filtered)
+    if (visible.has(g.id) && g.parentSectionId) visible.add(g.parentSectionId);
+  return filtered.filter((g) => visible.has(g.id)) as readonly T[];
+}
 
 export function withSidebarDisplayTitle<T extends { readonly title: string }>(
   thread: T,

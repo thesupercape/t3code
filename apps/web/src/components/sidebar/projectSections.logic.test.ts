@@ -8,6 +8,9 @@ import {
   reorderProjectSection,
   resolveProjectSectionDrop,
   withSidebarDisplayTitle,
+  sortProjectSections,
+  pinProjectSection,
+  filterSectionGroups,
 } from "./projectSections.logic";
 
 const sections = [
@@ -16,6 +19,98 @@ const sections = [
 ];
 
 describe("project sections", () => {
+  it("orders recent sections before inactive alphabetical sections and preserves dragged positions", () => {
+    const now = Date.parse("2026-11-12T12:00:00Z");
+    const items = [
+      { id: "z", name: "Zulu", collapsed: false },
+      { id: "b", name: "Bravo", collapsed: false },
+      { id: "a", name: "Alpha", collapsed: false },
+      { id: "c", name: "Charlie", collapsed: false },
+    ];
+    const threads = [
+      { sectionId: "z", latestUserMessageAt: "2026-11-11T12:00:00Z" },
+      { sectionId: "c", latestRun: { completedAt: "2026-11-12T10:00:00Z" } },
+      { sectionId: "b", latestUserMessageAt: "2026-11-04T12:00:00Z" },
+    ];
+    const sorted = sortProjectSections(items, threads, "recent", now);
+    expect(sorted.map((s) => s.id)).toEqual(["c", "z", "a", "b"]);
+    const pinned = pinProjectSection(sorted, "b", "z");
+    expect(
+      sortProjectSections(JSON.parse(JSON.stringify(pinned)), threads, "recent", now).map(
+        (s) => s.id,
+      ),
+    ).toEqual(["c", "b", "z", "a"]);
+    const repinned = pinProjectSection(pinned, "b", "c");
+    expect(sortProjectSections(repinned, threads, "recent", now).map((s) => s.id)).toEqual([
+      "b",
+      "c",
+      "z",
+      "a",
+    ]);
+    expect(
+      sortProjectSections(
+        pinned,
+        [...threads, { sectionId: "a", latestUserMessageAt: "2026-11-12T11:59:00Z" }],
+        "manual",
+        now,
+      ).map((s) => s.id),
+    ).toEqual(["c", "b", "a", "z"]);
+    const nested = [
+      ...items,
+      { id: "child", name: "Child", collapsed: false, parentSectionId: "z" },
+    ];
+    expect(
+      sortProjectSections(
+        nested,
+        [{ sectionId: "child", latestRun: { startedAt: "2026-11-05T12:00:00Z" } }],
+        "recent",
+        now,
+      ).map((s) => s.id),
+    ).toEqual(["z", "child", "a", "b", "c"]);
+    expect(pinProjectSection(nested, "child", "a")).toBe(nested);
+    const reset = pinned.map(({ sidebarOrder: _order, ...section }) => section);
+    expect(sortProjectSections(reset, threads, "recent", now).map((s) => s.id)).toEqual([
+      "c",
+      "z",
+      "a",
+      "b",
+    ]);
+    expect(sortProjectSections(items, threads, "alphabetical", now).map((s) => s.id)).toEqual([
+      "a",
+      "b",
+      "c",
+      "z",
+    ]);
+    expect(sortProjectSections(items, threads, "manual", now).map((s) => s.id)).toEqual([
+      "c",
+      "z",
+      "a",
+      "b",
+    ]);
+  });
+
+  it("finds section names with all their chats and keeps chat matches inside their ancestors", () => {
+    const groups = groupThreadsIntoSections(
+      [
+        { id: "parent", name: "Clients", collapsed: true },
+        { id: "child", name: "Payables", collapsed: true, parentSectionId: "parent" },
+        { id: "other", name: "Other", collapsed: false },
+      ],
+      [
+        { id: "invoice", sectionId: "child", title: "November invoice" },
+        { id: "receipt", sectionId: "child", title: "Receipt" },
+        { id: "elsewhere", sectionId: "other", title: "Other work" },
+      ],
+    );
+    const sectionMatch = filterSectionGroups(groups, "payables", new Set<string>());
+    expect(sectionMatch.map((g) => g.id)).toEqual(["parent", "child"]);
+    expect(sectionMatch[1]!.threads.map((t) => t.id)).toEqual(["invoice", "receipt"]);
+    expect(sectionMatch.every((g) => !g.collapsed)).toBe(true);
+    expect(
+      filterSectionGroups(groups, "invoice", new Set(["invoice"]))[1]!.threads.map((t) => t.id),
+    ).toEqual(["invoice"]);
+    expect(filterSectionGroups(groups, "", new Set())).toBe(groups);
+  });
   it("keeps exact source titles when a live row subscription replaces its quiet shell", () => {
     const live = {
       title: "11/7 Accepted handoff",

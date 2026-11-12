@@ -139,7 +139,12 @@ describe("section panel", () => {
       .toHaveValue("Match the invoice total");
     expect(screen.container.querySelector("pre")?.textContent).toContain("Check the company");
     expect(screen.container.querySelector("pre")?.textContent).toContain("Match the invoice total");
-    expect(screen.container.querySelector("pre")?.textContent).toContain("No payments");
+    await expect
+      .element(screen.getByText(/Section rules cannot weaken the global safety rules/))
+      .toBeVisible();
+    expect(screen.container.querySelector("pre")?.textContent).toContain(
+      "Review the open invoices",
+    );
     await expect.element(screen.getByRole("button", { name: "Invoice review" })).toBeVisible();
     expect(screen.container.scrollWidth).toBeLessThanOrEqual(390);
   });

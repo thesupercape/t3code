@@ -299,6 +299,10 @@ import { useRightPanelStore } from "../rightPanelStore";
 import {
   buildMoveToSectionMenuItem,
   groupThreadsIntoSections,
+  sortProjectSections,
+  pinProjectSection,
+  projectSectionDropId,
+  filterSectionGroups,
   isOtisWorkThread,
   isSectionHelperThread,
   resolveProjectSectionDrop,
@@ -1054,6 +1058,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     project: ScopedProjectRef,
     sections: readonly ProjectSection[],
     unsortedSectionCollapsed?: boolean,
+    sectionSortOrder?: import("@t3tools/contracts").ProjectSectionSortOrder,
   ) => {
     const current = projects.find(
       (candidate) =>
@@ -1065,6 +1070,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         projectId: project.projectId,
         sections,
         expectedSections: current?.sections ?? [],
+        ...(sectionSortOrder === undefined ? {} : { sectionSortOrder }),
         ...(unsortedSectionCollapsed === undefined ? {} : { unsortedSectionCollapsed }),
       },
     });
@@ -1665,7 +1671,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           : []),
         ...sectionProjects.flatMap((project) =>
           groupThreadsIntoSections(
-            project.sections ?? [],
+            sortProjectSections(
+              project.sections ?? [],
+              searchableThreads.filter(
+                (thread) =>
+                  thread.environmentId === project.environmentId && thread.projectId === project.id,
+              ),
+              project.sectionSortOrder,
+            ),
             searchableThreads.filter(
               (thread) =>
                 thread.environmentId === project.environmentId &&
@@ -1727,7 +1740,33 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   if (messageOrder !== shownMessageOrder) setShownMessageOrder(messageOrder);
   const { titleMatches: threadTitleResults, contentMatches: threadContentResults } =
     searchSidebarThreads(searchableThreads, threadSearchQuery, new Set(messageOrder.keys));
-  const threadSearchResults = [...threadTitleResults, ...threadContentResults];
+  const titleAndContentResults = [...threadTitleResults, ...threadContentResults];
+  const sectionSearchGroups =
+    sectionLayoutEnabled && isSearchingThreads
+      ? sectionProjects.flatMap((project) => {
+          const threads = searchableThreads.filter(
+            (t) => t.environmentId === project.environmentId && t.projectId === project.id,
+          );
+          const matchedIds = new Set(
+            titleAndContentResults
+              .filter(
+                (t) => t.environmentId === project.environmentId && t.projectId === project.id,
+              )
+              .map((t) => t.id),
+          );
+          return filterSectionGroups(
+            groupThreadsIntoSections(
+              sortProjectSections(project.sections ?? [], threads, project.sectionSortOrder),
+              threads,
+            ),
+            threadSearchQuery,
+            matchedIds,
+          ).map((group) => ({ project, group }));
+        })
+      : [];
+  const threadSearchResults = sectionLayoutEnabled
+    ? sectionSearchGroups.flatMap(({ group }) => group.threads)
+    : titleAndContentResults;
   // Only rows listed for their messages show one, and open find on it.
   const threadSearchMatchByKey = new Map(
     threadContentResults.flatMap((thread) => {
@@ -2093,6 +2132,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     if (scroll && scroll.viewport.scrollTop !== scroll.top) scroll.viewport.scrollTop = scroll.top;
   };
   const moveThreadContextDrag = (point: { x: number; y: number }) => {
+    if (contextDragKeyRef.current?.startsWith("project-section:")) return false;
     const contextDrag = pointerOutsideThreadList(point);
     setDragState((current) =>
       current === null || current.contextDrag === contextDrag
@@ -2111,6 +2151,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     return true;
   };
   const dropThreadContextDrag = (point: { x: number; y: number }) => {
+    if (contextDragKeyRef.current?.startsWith("project-section:")) return false;
     if (!pointerOutsideThreadList(point)) return false;
     restoreDragScroll();
     dropThreadContext(point, contextDragThreads());
@@ -2392,6 +2433,29 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const dndCollisionDetection = (() => {
     if (sectionLayoutEnabled) {
       return (args: Parameters<typeof pointerWithin>[0]) => {
+        const sectionDrag = args.active.data.current?.sectionDrag as
+          | { project: ScopedProjectRef; sectionId: string }
+          | undefined;
+        if (sectionDrag) {
+          const sections =
+            projectByKey.get(
+              `${sectionDrag.project.environmentId}:${sectionDrag.project.projectId}`,
+            )?.sections ?? [];
+          const active = sections.find((s) => s.id === sectionDrag.sectionId);
+          return pointerWithin({
+            ...args,
+            droppableContainers: args.droppableContainers.filter((container) => {
+              const target = resolveProjectSectionDrop(String(container.id), sectionDrag.project);
+              return (
+                target?.sectionId !== sectionDrag.sectionId &&
+                sections.some(
+                  (s) =>
+                    s.id === target?.sectionId && s.parentSectionId === active?.parentSectionId,
+                )
+              );
+            }),
+          });
+        }
         const source = threadByKey.get(String(args.active.id));
         if (!source) return [];
         const collisions = pointerWithin({
@@ -2446,6 +2510,31 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     );
   })();
   const handleThreadDragEnd = (event: DragEndEvent) => {
+    const sectionDrag = event.active.data.current?.sectionDrag as
+      | { project: ScopedProjectRef; sectionId: string }
+      | undefined;
+    if (sectionLayoutEnabled && sectionDrag) {
+      const project = projectByKey.get(
+        `${sectionDrag.project.environmentId}:${sectionDrag.project.projectId}`,
+      );
+      const target = event.over
+        ? resolveProjectSectionDrop(String(event.over.id), sectionDrag.project)
+        : null;
+      if (project && target?.sectionId && canUpdateSections(sectionDrag.project)) {
+        const threads = searchableThreads.filter(
+          (t) => t.environmentId === project.environmentId && t.projectId === project.id,
+        );
+        const sections = sortProjectSections(
+          project.sections ?? [],
+          threads,
+          project.sectionSortOrder,
+        );
+        const next = pinProjectSection(sections, sectionDrag.sectionId, target.sectionId);
+        if (next !== sections)
+          void updateProjectSections(sectionDrag.project, next, undefined, "manual");
+      }
+      return;
+    }
     if (projectFolders !== null) return;
     const activeKey = String(event.active.id);
     if (sectionLayoutEnabled) {
@@ -3372,6 +3461,44 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       ? shortcutLabelForCommand(keybindings, "chat.newLocal")
       : undefined);
   const newThreadInProjectShortcutLabel = shortcutLabelForCommand(keybindings, "chat.newLocal");
+  const searchResultIndex = new Map(
+    threadSearchResults.map((thread, index) => [threadShellKey(thread), index]),
+  );
+  const renderSearchResult = (thread: EnvironmentThreadShell, index: number) => {
+    const threadKey = scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
+    return (
+      <SidebarSearchResultRow
+        isSettled={settledThreadKeys.has(threadKey)}
+        key={threadKey}
+        thread={thread}
+        project={projectByKey.get(`${thread.environmentId}:${thread.projectId}`) ?? null}
+        projectDisplayName={
+          projectDisplayNameByKey.get(`${thread.environmentId}:${thread.projectId}`) ?? null
+        }
+        environmentLabel={environmentLabelById.get(thread.environmentId) ?? null}
+        environmentMachine={environmentMachineById.get(thread.environmentId) ?? "server"}
+        providerEntryByInstanceId={
+          providerEntriesByEnvironment.get(thread.environmentId) ?? EMPTY_PROVIDER_ENTRIES
+        }
+        isHighlighted={activeSearchResultIndex === index}
+        isRouteActive={routeRowThreadKey === threadKey}
+        resultId={threadSearchResultId(index)}
+        searchMatch={
+          threadSearchMatchByKey.get(
+            threadSearchMatchKey({
+              environmentId: thread.environmentId,
+              threadId: thread.id,
+            }),
+          ) ?? null
+        }
+        searchQuery={threadSearchQuery}
+        searchMatchQuery={threadSearch.query}
+        onHighlight={() => setActiveSearchResultIndex(index)}
+        onSelect={() => selectThreadSearchResult(thread)}
+        onFileDropThreads={handleThreadFileDrop}
+      />
+    );
+  };
   return (
     <SidebarFolderDrop>
       <SidebarChromeHeader isElectron={isElectron} />
@@ -3629,7 +3756,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       >
         <SidebarGroup className="flex-1" role="presentation">
           {isSearchingThreads ? (
-            threadSearchResults.length > 0 ? (
+            threadSearchResults.length > 0 || sectionSearchGroups.length > 0 ? (
               <TooltipProvider
                 key="sidebar-thread-search-tooltips-150"
                 delay={150}
@@ -3650,50 +3777,34 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     aria-label="Thread search results"
                     className="flex flex-col gap-px"
                   >
-                    {threadSearchResults.map((thread, index) => {
-                      const threadKey = scopedThreadKey(
-                        scopeThreadRef(thread.environmentId, thread.id),
-                      );
-                      return (
-                        <SidebarSearchResultRow
-                          isSettled={settledThreadKeys.has(threadKey)}
-                          key={threadKey}
-                          thread={thread}
-                          project={
-                            projectByKey.get(`${thread.environmentId}:${thread.projectId}`) ?? null
-                          }
-                          projectDisplayName={
-                            projectDisplayNameByKey.get(
-                              `${thread.environmentId}:${thread.projectId}`,
-                            ) ?? null
-                          }
-                          environmentLabel={environmentLabelById.get(thread.environmentId) ?? null}
-                          environmentMachine={
-                            environmentMachineById.get(thread.environmentId) ?? "server"
-                          }
-                          providerEntryByInstanceId={
-                            providerEntriesByEnvironment.get(thread.environmentId) ??
-                            EMPTY_PROVIDER_ENTRIES
-                          }
-                          isHighlighted={activeSearchResultIndex === index}
-                          isRouteActive={routeRowThreadKey === threadKey}
-                          resultId={threadSearchResultId(index)}
-                          searchMatch={
-                            threadSearchMatchByKey.get(
-                              threadSearchMatchKey({
-                                environmentId: thread.environmentId,
-                                threadId: thread.id,
-                              }),
-                            ) ?? null
-                          }
-                          searchQuery={threadSearchQuery}
-                          searchMatchQuery={threadSearch.query}
-                          onHighlight={() => setActiveSearchResultIndex(index)}
-                          onSelect={() => selectThreadSearchResult(thread)}
-                          onFileDropThreads={handleThreadFileDrop}
-                        />
-                      );
-                    })}
+                    {sectionLayoutEnabled
+                      ? sectionSearchGroups.map(({ project, group }) => (
+                          <li
+                            key={projectSectionDropId(
+                              scopeProjectRef(project.environmentId, project.id),
+                              group.id,
+                            )}
+                            data-project-section={group.id ?? "unsorted"}
+                            className="pt-2"
+                          >
+                            <div
+                              className={
+                                "px-2 py-1 text-xs font-medium text-sidebar-muted-foreground"
+                              }
+                            >
+                              {project.title} / {group.name}
+                            </div>
+                            <ul role={"presentation"}>
+                              {group.threads.map((thread) =>
+                                renderSearchResult(
+                                  thread,
+                                  searchResultIndex.get(threadShellKey(thread))!,
+                                ),
+                              )}
+                            </ul>
+                          </li>
+                        ))
+                      : threadSearchResults.map(renderSearchResult)}
                   </ul>
                 </DndContext>
               </TooltipProvider>

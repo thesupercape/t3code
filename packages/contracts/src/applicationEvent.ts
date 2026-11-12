@@ -18,6 +18,7 @@ import {
   ProjectScript,
   ProjectSections,
   ProjectSectionHistory,
+  ProjectSectionSortOrder,
   StoredProjectIcon,
 } from "./project.ts";
 
@@ -54,6 +55,7 @@ export const ApplicationProjectCreatedPayload = Schema.Struct({
 export type ApplicationProjectCreatedPayload = typeof ApplicationProjectCreatedPayload.Type;
 
 export const ApplicationProjectMetaUpdatedPayload = Schema.Struct({
+  sectionSortOrder: Schema.optional(ProjectSectionSortOrder),
   sections: Schema.optional(ProjectSections),
   sectionHistory: Schema.optional(ProjectSectionHistory),
   unsortedSectionCollapsed: Schema.optional(Schema.Boolean),
