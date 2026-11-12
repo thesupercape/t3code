@@ -386,7 +386,7 @@ it.effect("exports full history with size, scope, and missing-thread checks", ()
     expect(yield* Effect.promise(() => archivedShell.json())).toMatchObject({
       id: thread.id,
       archivedAt: DateTime.formatIso(now),
-      itemCount: 200,
+      itemCount: 199,
     });
     expect((yield* readShell(ThreadId.make("missing"))).status).toBe(404);
     allowed = false;

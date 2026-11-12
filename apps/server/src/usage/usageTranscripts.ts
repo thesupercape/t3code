@@ -23,6 +23,7 @@ export interface UsageRecord {
   /** Exact provider-native run/session ID, absent when the source has none. */
   readonly nativeSessionId?: string;
   readonly totals: UsageTokenTotals;
+  readonly cacheCreation1hTokens?: number;
   readonly reportedCostUsd: number | null;
   readonly serviceTier?: string;
   readonly serviceTierSource?: "transcript" | "t3Request" | "userReported";
@@ -132,6 +133,11 @@ export function parseClaudeLine(line: string): UsageRecord | null {
   const cost = record["costUSD"];
   const sessionId = typeof record["sessionId"] === "string" ? record["sessionId"] : "";
   const nativeSessionId = knownNativeSessionId(sessionId);
+  const cacheCreation = usageRecord["cache_creation"];
+  const cacheCreation1hTokens =
+    typeof cacheCreation === "object" && cacheCreation !== null
+      ? int((cacheCreation as Record<string, unknown>)["ephemeral_1h_input_tokens"])
+      : 0;
 
   return {
     provider: "claude",
@@ -140,6 +146,7 @@ export function parseClaudeLine(line: string): UsageRecord | null {
     model,
     sessionId,
     ...(nativeSessionId === undefined ? {} : { nativeSessionId }),
+    ...(cacheCreation1hTokens > 0 ? { cacheCreation1hTokens } : {}),
     totals: {
       uncachedInputTokens: int(usageRecord["input_tokens"]),
       cachedInputTokens: int(usageRecord["cache_read_input_tokens"]),

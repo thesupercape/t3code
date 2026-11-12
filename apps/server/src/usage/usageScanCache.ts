@@ -20,7 +20,7 @@ import {
 
 // Older rows cannot distinguish native session IDs from synthetic IDs and must be reparsed.
 export const USAGE_SCAN_CACHE_VERSION = 9 as const;
-export const USAGE_PARSER_REVISION = "codexRecoveryAndClaudeAdvisorsV11";
+export const USAGE_PARSER_REVISION = "codexRecoveryAndClaudeAdvisorsAndCacheTtlV12";
 const decodeCodexProviderState = Schema.decodeUnknownOption(CodexUsage.CodexScanState);
 
 export interface CachedFile {
@@ -116,6 +116,7 @@ type SerializedRecord = readonly [
   rateModelIndex?: number | null,
   unresolvedServiceTierTurnId?: string | null,
   serviceTierSource?: UsageRecord["serviceTierSource"] | null,
+  cacheCreation1hTokens?: number | null,
 ];
 
 type SerializedRepeatedInput = readonly [
@@ -316,6 +317,7 @@ export function encodeScanCache(
         record.rateModel === undefined ? null : intern(models, modelIndex, record.rateModel),
         record.unresolvedServiceTierTurnId ?? null,
         record.serviceTierSource ?? null,
+        record.cacheCreation1hTokens ?? null,
       ]),
     };
   }
@@ -611,6 +613,7 @@ function decodeSerializedFile(
         ? { rateModel: models[row[14]] }
         : {}),
       ...(typeof row[15] === "string" ? { unresolvedServiceTierTurnId: row[15] } : {}),
+      ...(typeof row[17] === "number" && row[17] > 0 ? { cacheCreation1hTokens: row[17] } : {}),
       dedupeKey: typeof dedupeKey === "string" ? dedupeKey : null,
     });
   }

@@ -17,6 +17,7 @@ export interface ModelRate {
   readonly outputCostPerToken: number;
   readonly cacheReadCostPerToken: number | null;
   readonly cacheCreationCostPerToken: number | null;
+  readonly cacheCreation1hCostPerToken?: number;
   readonly above200kTokens?: ModelRate;
   readonly above272kTokens?: ModelRate;
   readonly priority?: ModelRate;
@@ -68,6 +69,19 @@ function finiteNumber(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
 }
 
+function oneHourCacheRate(entry: LiteLlmEntry, suffix = "", standard?: ModelRate) {
+  const explicit = finiteNumber(entry[`cache_creation_input_token_cost_above_1hr${suffix}`]);
+  const input = finiteNumber(entry[`input_cost_per_token${suffix}`]);
+  const inherited =
+    standard?.cacheCreation1hCostPerToken !== undefined &&
+    standard.inputCostPerToken > 0 &&
+    input !== null
+      ? (standard.cacheCreation1hCostPerToken / standard.inputCostPerToken) * input
+      : undefined;
+  const rate = explicit ?? inherited;
+  return rate === undefined ? {} : { cacheCreation1hCostPerToken: rate };
+}
+
 // LiteLLM prefixes for the model makers' own APIs; their price beats a cloud's or reseller's for a bare name.
 const FIRST_PARTY_PROVIDERS = new Set([
   "anthropic",
@@ -102,9 +116,11 @@ export function parseRateTable(document: unknown): RateTable {
         finiteNumber(entry.cache_read_input_token_cost) ??
         finiteNumber(entry.input_cost_per_token_cache_hit),
       cacheCreationCostPerToken: finiteNumber(entry.cache_creation_input_token_cost),
+      ...oneHourCacheRate(entry),
       ...(above200Input !== null && above200Output !== null
         ? {
             above200kTokens: {
+              ...oneHourCacheRate(entry, "_above_200k_tokens"),
               inputCostPerToken: above200Input,
               outputCostPerToken: above200Output,
               cacheReadCostPerToken: finiteNumber(
@@ -119,6 +135,7 @@ export function parseRateTable(document: unknown): RateTable {
       ...(aboveInput !== null && aboveOutput !== null
         ? {
             above272kTokens: {
+              ...oneHourCacheRate(entry, "_above_272k_tokens"),
               inputCostPerToken: aboveInput,
               outputCostPerToken: aboveOutput,
               cacheReadCostPerToken: finiteNumber(
@@ -144,6 +161,7 @@ export function parseRateTable(document: unknown): RateTable {
         const standardLong = limit === 272 ? rate.above272kTokens : rate.above200kTokens;
         if (longInput !== null && longOutput !== null) {
           contexts[`above${limit}kTokens`] = {
+            ...oneHourCacheRate(entry, suffix, standardLong),
             inputCostPerToken: longInput,
             outputCostPerToken: longOutput,
             cacheReadCostPerToken: finiteNumber(entry[`cache_read_input_token_cost${suffix}`]),
@@ -159,6 +177,9 @@ export function parseRateTable(document: unknown): RateTable {
           // OpenAI Fast mode pricing, verified 2026-08-30: 2x at both context lengths.
           // https://developers.openai.com/api/docs/pricing
           contexts[`above${limit}kTokens`] = {
+            ...(standardLong.cacheCreation1hCostPerToken === undefined
+              ? {}
+              : { cacheCreation1hCostPerToken: standardLong.cacheCreation1hCostPerToken * 2 }),
             inputCostPerToken: standardLong.inputCostPerToken * 2,
             outputCostPerToken: standardLong.outputCostPerToken * 2,
             cacheReadCostPerToken:
@@ -173,6 +194,7 @@ export function parseRateTable(document: unknown): RateTable {
         }
       }
       tiers[tier] = {
+        ...oneHourCacheRate(entry, `_${tier}`, rate),
         inputCostPerToken: tierInput,
         outputCostPerToken: tierOutput,
         cacheReadCostPerToken:
@@ -193,6 +215,9 @@ export function parseRateTable(document: unknown): RateTable {
         ? finiteNumber((entry.provider_specific_entry as Record<string, unknown>).fast)
         : null;
     const scaled = (multiple: number): ModelRate => ({
+      ...(rate.cacheCreation1hCostPerToken === undefined
+        ? {}
+        : { cacheCreation1hCostPerToken: rate.cacheCreation1hCostPerToken * multiple }),
       inputCostPerToken: rate.inputCostPerToken * multiple,
       outputCostPerToken: rate.outputCostPerToken * multiple,
       cacheReadCostPerToken:
@@ -209,6 +234,7 @@ export function parseRateTable(document: unknown): RateTable {
       ...(ultraInput !== null && ultraOutput !== null
         ? {
             ultrafast: {
+              ...oneHourCacheRate(entry, "_ultrafast", rate),
               inputCostPerToken: ultraInput,
               outputCostPerToken: ultraOutput,
               cacheReadCostPerToken:
@@ -250,7 +276,9 @@ function mergeAliasRate(a: ModelRate, b: ModelRate): ModelRate | null {
     a.inputCostPerToken !== b.inputCostPerToken ||
     a.outputCostPerToken !== b.outputCostPerToken ||
     a.cacheReadCostPerToken !== b.cacheReadCostPerToken ||
-    a.cacheCreationCostPerToken !== b.cacheCreationCostPerToken
+    a.cacheCreationCostPerToken !== b.cacheCreationCostPerToken ||
+    (a.cacheCreation1hCostPerToken ?? a.cacheCreationCostPerToken) !==
+      (b.cacheCreation1hCostPerToken ?? b.cacheCreationCostPerToken)
   ) {
     return null;
   }
@@ -480,11 +508,22 @@ export function priceUsageRecord(
           : speedTier === "ultrafast" && base?.ultrafast === undefined
             ? undefined
             : speedTier));
-  const priced =
+  const basePriced =
     override === undefined
       ? priceUsage(table, model, record.totals, record.reportedCostUsd, tier)
       : priceUsage(new Map([[normalizeModelName(model), override]]), model, record.totals, null);
   const rate = base === null ? null : rateForTotals(base, record.totals, tier);
+  const oneHour = Math.min(record.cacheCreation1hTokens ?? 0, record.totals.cacheCreationTokens);
+  const oneHourPremium = (r: ModelRate) =>
+    oneHour *
+    ((r.cacheCreation1hCostPerToken ?? r.cacheCreationCostPerToken ?? 0) -
+      (r.cacheCreationCostPerToken ?? 0));
+  const priced = {
+    ...basePriced,
+    costUsd:
+      basePriced.costUsd +
+      (basePriced.costSource === "modelPriced" && rate !== null ? oneHourPremium(rate) : 0),
+  };
   const cacheSavingsUsd =
     rate === null || rate.cacheReadCostPerToken === null
       ? 0
@@ -495,7 +534,8 @@ export function priceUsageRecord(
     input: record.totals.uncachedInputTokens * r.inputCostPerToken,
     cacheRead: record.totals.cachedInputTokens * (r.cacheReadCostPerToken ?? r.inputCostPerToken),
     cacheWrite:
-      record.totals.cacheCreationTokens * (r.cacheCreationCostPerToken ?? r.inputCostPerToken),
+      record.totals.cacheCreationTokens * (r.cacheCreationCostPerToken ?? r.inputCostPerToken) +
+      oneHourPremium(r),
     output: record.totals.outputTokens * r.outputCostPerToken,
   });
   const sum = (c: UsageCategoryCost) => c.input + c.cacheRead + c.cacheWrite + c.output;

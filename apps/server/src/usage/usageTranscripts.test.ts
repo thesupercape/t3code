@@ -2,7 +2,7 @@ import { describe, expect, it } from "@effect/vitest";
 
 import { initialCodexScanState, parseClaudeLine, parseCodexLine } from "./usageTranscripts.ts";
 
-function claudeLine(model: string): string {
+function claudeLine(model: string, oneHourTokens?: number): string {
   return JSON.stringify({
     type: "assistant",
     timestamp: "2026-10-19T18:00:00.000Z",
@@ -10,7 +10,16 @@ function claudeLine(model: string): string {
     message: {
       id: "msg_1",
       model,
-      usage: { input_tokens: 2, output_tokens: 3 },
+      usage: {
+        input_tokens: 2,
+        output_tokens: 3,
+        ...(oneHourTokens === undefined
+          ? {}
+          : {
+              cache_creation_input_tokens: oneHourTokens,
+              cache_creation: { ephemeral_1h_input_tokens: oneHourTokens },
+            }),
+      },
     },
   });
 }
@@ -19,6 +28,7 @@ describe("parseClaudeLine", () => {
   it("skips Claude Code's local placeholder model", () => {
     expect(parseClaudeLine(claudeLine("<synthetic>"))).toBeNull();
     expect(parseClaudeLine(claudeLine("claude-fable-5"))?.model).toBe("claude-fable-5");
+    expect(parseClaudeLine(claudeLine("claude-fable-5", 600))?.cacheCreation1hTokens).toBe(600);
   });
 });
 

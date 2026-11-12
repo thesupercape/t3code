@@ -1695,7 +1695,11 @@ export const layer: Layer.Layer<
               if (yield* agentTurnsSettled) yield* endPreviewActivity;
               return yield* shouldStopProviderEventIngestion;
             }),
-            Ref.get(rootTerminalSeen).pipe(Effect.map((seen) => !seen)),
+            // Recovery writes take the thread lock before any SQL transaction, never inside a batch.
+            (event) =>
+              event.type !== "idle_flush" && ProviderEventIngestor.requiresThreadCommandLock(event)
+                ? Effect.succeed(false)
+                : Ref.get(rootTerminalSeen).pipe(Effect.map((seen) => !seen)),
           )
           .pipe(
             Effect.ensuring(closeIdleFlush),

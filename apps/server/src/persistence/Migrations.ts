@@ -87,11 +87,11 @@ import Migration0080 from "./Migrations/080_ScheduledTaskThreadMode.ts";
 import Migration0081 from "./Migrations/081_ProjectSections.ts";
 import Migration0082 from "./Migrations/082_ProjectSectionHistory.ts";
 import Migration0083 from "./Migrations/083_MessageFeedback.ts";
-import Upstream0081 from "./Migrations/081_ProjectionMessageSearchText.ts";
-import Upstream0082 from "./Migrations/082_TurnItemConversationIndex.ts";
-import Upstream0083 from "./Migrations/083_CommandReadIndexes.ts";
-import Upstream0084 from "./Migrations/084_LastExecutedRunIndex.ts";
-import Upstream0085 from "./Migrations/085_TurnItemCounts.ts";
+import Migration0084 from "./Migrations/084_ProjectionMessageSearchText.ts";
+import Migration0085 from "./Migrations/085_TurnItemConversationIndex.ts";
+import Migration0086 from "./Migrations/086_CommandReadIndexes.ts";
+import Migration0087 from "./Migrations/087_LastExecutedRunIndex.ts";
+import Migration0088 from "./Migrations/088_TurnItemCounts.ts";
 
 const migrationEntries = [
   [1, "OrchestrationEvents", Migration0001],
@@ -178,11 +178,11 @@ const migrationEntries = [
   [81, "ProjectSections", Migration0081],
   [82, "ProjectSectionHistory", Migration0082],
   [83, "MessageFeedback", Migration0083],
-  [84, "ProjectionMessageSearchText", Upstream0081],
-  [85, "TurnItemConversationIndex", Upstream0082],
-  [86, "CommandReadIndexes", Upstream0083],
-  [87, "LastExecutedRunIndex", Upstream0084],
-  [88, "TurnItemCounts", Upstream0085],
+  [84, "ProjectionMessageSearchText", Migration0084],
+  [85, "TurnItemConversationIndex", Migration0085],
+  [86, "CommandReadIndexes", Migration0086],
+  [87, "LastExecutedRunIndex", Migration0087],
+  [88, "TurnItemCounts", Migration0088],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);

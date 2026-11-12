@@ -237,6 +237,15 @@ function compactUndefined<T extends Record<string, unknown>>(record: T): T {
 
 const decodeDomainEvent = Schema.decodeUnknownEffect(OrchestrationV2DomainEvent);
 
+export function requiresThreadCommandLock(event: ProviderAdapter.ProviderAdapterV2Event): boolean {
+  return (
+    event.type === "provider_turn.updated" ||
+    (event.type === "turn_item.updated" &&
+      event.turnItem.status === "completed" &&
+      (event.turnItem.type === "command_execution" || event.turnItem.type === "dynamic_tool"))
+  );
+}
+
 export const layer: Layer.Layer<
   ProviderEventIngestorV2,
   never,
@@ -1008,8 +1017,7 @@ export const layer: Layer.Layer<
                   ? effect
                   : input.event.type === "app_thread.created"
                     ? threadCommands.withLock(input.event.appThread.id, effect)
-                    : input.event.type === "provider_turn.updated" ||
-                        input.event.type === "turn_item.updated"
+                    : requiresThreadCommandLock(input.event)
                       ? threadCommands.withLock(input.threadId, effect)
                       : effect,
             ),

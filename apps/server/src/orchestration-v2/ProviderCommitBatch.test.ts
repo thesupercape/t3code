@@ -318,9 +318,9 @@ it.effect("keeps a transaction failure when rolling back one failed snapshot", (
   }).pipe(Effect.scoped),
 );
 
-it.effect(
-  "allows a command holding the thread lock to commit while a provider control waits for it",
-  () =>
+it.effect.each(["control", "snapshot"] as const)(
+  "allows a command holding the thread lock to commit while a non-batched %s waits for it",
+  (kind) =>
     Effect.gen(function* () {
       const coordinator = yield* ProviderCommitBatch.make((work) => work, true);
       const locks = yield* KeyedLock.make<ThreadId>();
@@ -340,12 +340,13 @@ it.effect(
       yield* Deferred.await(held);
       const consumer = yield* coordinator
         .consume(
-          Stream.make(control),
+          Stream.make(kind === "control" ? control : event(0)),
           () =>
             Deferred.succeed(waiting, undefined).pipe(
               Effect.andThen(locks.withLock(threadId, Effect.void)),
             ),
           Effect.succeed(true),
+          () => Effect.succeed(false),
         )
         .pipe(Effect.forkScoped({ startImmediately: true }));
       yield* Deferred.await(waiting);

@@ -213,7 +213,7 @@ describe("scan cache round trip", () => {
     expect(restored.get("/codex.jsonl")).toEqual(original.get("/codex.jsonl"));
   });
 
-  it("persists exact native session IDs without inferring them from session IDs", () => {
+  it("persists cache-write TTLs and exact native session IDs without inferring identity", () => {
     const original: ScanCache = new Map([
       [
         "/codex.jsonl",
@@ -226,6 +226,7 @@ describe("scan cache round trip", () => {
               provider: "codex",
               sessionId: "internal:thread:synthetic",
               nativeSessionId: "provider-run:exact",
+              cacheCreation1hTokens: 4,
             }),
           ],
         },
