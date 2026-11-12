@@ -731,6 +731,7 @@ export type OrchestratorMcpCapabilitiesResult = typeof OrchestratorMcpCapabiliti
 export const OrchestratorMcpScheduleTaskInput = Schema.Struct({
   environmentId: OrchestratorMcpEnvironmentTarget,
   projectId: OrchestratorMcpProjectTarget,
+  sectionId: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
   prompt: OrchestratorMcpPrompt,
   schedule: OrchestratorMcpSchedule,
   title: Schema.optional(OrchestratorMcpTitle),
@@ -767,6 +768,7 @@ export const OrchestratorMcpScheduledTask = Schema.Struct({
   prompt: Schema.String,
   enabled: Schema.Boolean,
   projectId: ProjectId,
+  sectionId: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
   boundThreadId: Schema.NullOr(ThreadId),
   freshSession: Schema.Boolean,
   schedule: ScheduledTaskSchedule,
@@ -806,6 +808,7 @@ export type OrchestratorMcpListScheduledTasksResult =
 export const OrchestratorMcpUpdateScheduledTaskInput = Schema.Struct({
   environmentId: OrchestratorMcpEnvironmentTarget,
   scheduledTaskId: ScheduledTaskId,
+  sectionId: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
   prompt: Schema.optional(OrchestratorMcpPrompt),
   title: Schema.optional(OrchestratorMcpTitle),
   schedule: Schema.optional(OrchestratorMcpSchedule),

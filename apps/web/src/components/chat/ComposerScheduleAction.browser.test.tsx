@@ -34,11 +34,13 @@ vi.mock(import("../settings/ScheduledTasksSettings"), () => ({
   ScheduledTaskCreateDialog: (props: {
     environmentId: EnvironmentId;
     projectId: ProjectId;
+    sectionId?: string | null | undefined;
     prompt?: string | undefined;
     onClose: () => void;
   }) => (
     <div role="dialog" aria-label="Create scheduled task">
       <output aria-label="Destination">{`${props.environmentId}/${props.projectId}`}</output>
+      <output aria-label="Section">{props.sectionId ?? "No section"}</output>
       <textarea aria-label="Scheduled prompt" value={props.prompt} readOnly />
       <button type="button" onClick={props.onClose}>
         Cancel
@@ -58,6 +60,7 @@ it("opens the existing editor with the current draft and destination without sub
       <ComposerScheduleAction
         environmentId={environmentId}
         projectId={selectedProject}
+        sectionId="client"
         prompt={prompt}
         disabled={false}
       />
@@ -67,6 +70,7 @@ it("opens the existing editor with the current draft and destination without sub
   await screen.rerender(composer(currentPrompt));
   await userEvent.click(screen.getByRole("button", { name: "Make schedule" }));
   await expect.element(screen.getByRole("dialog")).toBeVisible();
+  await expect.element(screen.getByRole("status", { name: "Section" })).toHaveTextContent("client");
   await expect
     .element(screen.getByRole("status", { name: "Destination" }))
     .toHaveTextContent(`${environmentId}/${projectId}`);

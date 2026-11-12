@@ -36,6 +36,12 @@ import {
 } from "@t3tools/client-runtime/scheduled-task-webhook";
 import { scheduleTimeZoneLabel } from "@t3tools/client-runtime/scheduled-task-time-zone";
 import {
+  ALL_TASK_SECTIONS,
+  NO_TASK_SECTION,
+  matchesScheduledTaskSection,
+  scheduledTaskSections,
+} from "@t3tools/client-runtime/scheduled-task-sections";
+import {
   MAX_WEBHOOK_DELIVERY_AGE_MINUTES,
   MAX_WEBHOOK_FILTERS,
   MIN_SCHEDULED_TASK_INTERVAL_MS,
@@ -158,6 +164,7 @@ const WEEKDAY_SHORT = ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"] as const;
 
 // Thread ids are trimmed, so the leading space keeps this from matching one.
 const NEW_THREAD_DESTINATION = " new-thread";
+const NO_SECTION_PICKER_VALUE = " no-section";
 
 const WORKSPACE_MODE_LABELS: Record<WorkspaceMode, string> = {
   worktree: "Create a new worktree",
@@ -177,6 +184,7 @@ const EMPTY_DRAFT: DraftState = {
   savedRunAt: "",
   weekdays: new Set([1, 2, 3, 4, 5]),
   projectId: "",
+  sectionId: "",
   threadId: "",
   threadMode: "new_thread",
   workspaceMode: "worktree",
@@ -298,7 +306,7 @@ function Field({
   children,
 }: {
   label: string;
-  hint?: string;
+  hint?: string | undefined;
   htmlFor?: string;
   children: ReactNode;
 }) {
@@ -379,11 +387,19 @@ const LAST_RUN_LABELS = {
 } as const;
 
 export function ScheduledTasksSettings(target: {
+  readonly projectId?: ProjectId | undefined;
+  readonly section?: string | undefined;
   readonly environmentId?: EnvironmentId;
   readonly taskId?: ScheduledTaskId | undefined;
   readonly create?: boolean | undefined;
 }) {
   const { scope, environments, connectedEnvironments, environment } = useSettingsScope();
+  const projects = useProjects();
+  const sections = scheduledTaskSections(
+    projects.filter((project) => scope.environmentIds.includes(project.environmentId)),
+  );
+  const sectionFilter = target.section ?? ALL_TASK_SECTIONS;
+  const selectedSection = sections.find((section) => section.value === sectionFilter);
   const [editor, setEditor] = useState<{
     environmentId: EnvironmentId;
     task: ScheduledTask | null;
@@ -441,8 +457,12 @@ export function ScheduledTasksSettings(target: {
   );
   const creationEnvironment =
     permittedEnvironments.find(
+      (entry) => entry.environmentId === selectedSection?.project.environmentId,
+    ) ??
+    permittedEnvironments.find(
       (entry) => entry.environmentId === defaultEnvironment?.environmentId,
-    ) ?? permittedEnvironments[0];
+    ) ??
+    permittedEnvironments[0];
   const linkedCreationEnvironment =
     target.environmentId === undefined
       ? creationEnvironment
@@ -475,6 +495,47 @@ export function ScheduledTasksSettings(target: {
           </Button>
         }
       >
+        <div className="px-3 pb-3 sm:px-4">
+          <Select
+            value={sectionFilter}
+            onValueChange={(section) => {
+              if (section)
+                void navigate({
+                  to: "/settings/scheduled-tasks",
+                  search: (current) => ({
+                    ...current,
+                    section,
+                    project: undefined,
+                    checkout: undefined,
+                  }),
+                });
+            }}
+          >
+            <SelectTrigger size="sm" aria-label="Section filter">
+              <SelectValue>
+                {sectionFilter === ALL_TASK_SECTIONS
+                  ? "All sections"
+                  : sectionFilter === NO_TASK_SECTION
+                    ? "No section"
+                    : (selectedSection?.label ?? "Section unavailable")}
+              </SelectValue>
+            </SelectTrigger>
+            <SelectPopup>
+              <SelectItem value={ALL_TASK_SECTIONS}>All sections</SelectItem>
+              {sections.map((section) => (
+                <SelectItem key={section.value} value={section.value}>
+                  {section.label}
+                  {sections.some(
+                    (other) => other.value !== section.value && other.label === section.label,
+                  )
+                    ? ` · ${section.project.title}`
+                    : ""}
+                </SelectItem>
+              ))}
+              <SelectItem value={NO_TASK_SECTION}>No section</SelectItem>
+            </SelectPopup>
+          </Select>
+        </div>
         {scope.kind === "unavailable" ? (
           <SettingsSection title="Unavailable selection">
             <SettingsRow title={scope.message} />
@@ -491,6 +552,7 @@ export function ScheduledTasksSettings(target: {
           </Empty>
         ) : environments.length > 1 ? (
           <ScheduledTaskEnvironmentList
+            sectionFilter={sectionFilter}
             environmentId={linkedEnvironmentId}
             taskId={target.taskId}
             onEdit={openForEdit}
@@ -499,6 +561,7 @@ export function ScheduledTasksSettings(target: {
           <div className="space-y-8">
             {environments.map((entry) => (
               <ScheduledTaskEnvironmentSection
+                sectionFilter={sectionFilter}
                 key={entry.environmentId}
                 environment={entry}
                 taskId={linkedEnvironmentId === entry.environmentId ? target.taskId : undefined}
@@ -513,6 +576,8 @@ export function ScheduledTasksSettings(target: {
           key={`${editor.environmentId}:${editor.task?.id ?? "new"}`}
           initialEnvironmentId={editor.environmentId}
           task={editor.task}
+          initialProjectId={selectedSection?.project.id ?? target.projectId}
+          initialSectionId={selectedSection?.sectionId}
           onClose={closeEditor}
         />
       ) : null}
@@ -530,10 +595,12 @@ const scheduledTasksListAtom = environmentAtomList("web-scheduled-tasks-list", (
 );
 
 function ScheduledTaskEnvironmentList({
+  sectionFilter,
   environmentId,
   taskId,
   onEdit,
 }: {
+  readonly sectionFilter: string;
   readonly environmentId: EnvironmentId | undefined;
   readonly taskId: ScheduledTaskId | undefined;
   readonly onEdit: (environmentId: EnvironmentId, task: ScheduledTask) => void;
@@ -553,8 +620,10 @@ function ScheduledTaskEnvironmentList({
       environment,
       connected: index >= 0,
       timeZone: data?.timeZone,
-      tasks: data?.tasks.filter((task) =>
-        matchesScheduledTaskScope(scope, environment.environmentId, task.projectId),
+      tasks: data?.tasks.filter(
+        (task) =>
+          matchesScheduledTaskScope(scope, environment.environmentId, task.projectId) &&
+          matchesScheduledTaskSection(task, environment.environmentId, sectionFilter),
       ),
       error: query?._tag === "Failure" ? formatEnvironmentQueryError(query.cause) : null,
     };
@@ -621,15 +690,12 @@ function ScheduledTaskEnvironmentList({
       {taskId && linkedState?.tasks && linkedState.error === null && !linkedTask ? (
         <SettingsRow
           title="Task unavailable"
-          description="This task was deleted or belongs to a different project. Check your project filter."
+          description="This task was deleted or is outside the selected section."
           role="status"
         />
       ) : null}
       {populated.length === 0 && loaded.length > 0 ? (
-        <SettingsRow
-          title="No scheduled tasks"
-          description="No tasks match this environment and project selection."
-        />
+        <SettingsRow title="No scheduled tasks" description="No tasks match this section." />
       ) : null}
       {Object.entries(summaries).map(([label, entries]) => {
         if (entries.length === 0) return null;
@@ -673,10 +739,12 @@ function ScheduledTaskEnvironmentSubtitle({
 }
 
 function ScheduledTaskEnvironmentSection({
+  sectionFilter,
   environment,
   taskId,
   onEdit,
 }: {
+  readonly sectionFilter: string;
   readonly environment: EnvironmentPresentation;
   readonly taskId?: ScheduledTaskId | undefined;
   readonly onEdit: (environmentId: EnvironmentId, task: ScheduledTask) => void;
@@ -692,8 +760,10 @@ function ScheduledTaskEnvironmentSection({
         })
       : null,
   );
-  const tasks = tasksQuery.data?.tasks.filter((task) =>
-    matchesScheduledTaskScope(scope, environment.environmentId, task.projectId),
+  const tasks = tasksQuery.data?.tasks.filter(
+    (task) =>
+      matchesScheduledTaskScope(scope, environment.environmentId, task.projectId) &&
+      matchesScheduledTaskSection(task, environment.environmentId, sectionFilter),
   );
   const linkedTask = tasks?.find((task) => task.id === taskId);
   return (
@@ -721,15 +791,12 @@ function ScheduledTaskEnvironmentSection({
           {taskId && !linkedTask ? (
             <SettingsRow
               title="Task unavailable"
-              description="This task was deleted or belongs to a different project. Check your project filter."
+              description="This task was deleted or is outside the selected section."
               role="status"
             />
           ) : null}
           {tasks.length === 0 ? (
-            <SettingsRow
-              title="No scheduled tasks"
-              description="No tasks match this environment and project selection."
-            />
+            <SettingsRow title="No scheduled tasks" description="No tasks match this section." />
           ) : (
             tasks.map((task) => (
               <ScheduledTaskRow
@@ -758,6 +825,14 @@ function ScheduledTaskRow({
   readonly timeZone: string | undefined;
   readonly onEdit: () => void;
 }) {
+  const project = useProjects().find(
+    (project) => project.environmentId === environmentId && project.id === task.projectId,
+  );
+  const sectionName =
+    task.sectionId == null
+      ? "No section"
+      : (project?.sections?.find((section) => section.id === task.sectionId)?.name ??
+        "Section unavailable");
   const canOperate = useAtomValue(
     serverEnvironment.upsertScheduledTask.permissionAtom(environmentId),
   );
@@ -799,6 +874,7 @@ function ScheduledTaskRow({
       description={<span className="line-clamp-2">{task.prompt}</span>}
       status={
         <div className="flex flex-wrap items-center gap-2">
+          <span>{sectionName}</span>
           <span>
             {scheduleLabel(task.schedule, timeZone, task.nextRunAt)} · Next run:{" "}
             {task.blockedByPolicy !== undefined ? (
@@ -1172,11 +1248,13 @@ function WebhookDeliveryMode({ environmentId }: { readonly environmentId: Enviro
 export function ScheduledTaskCreateDialog({
   environmentId,
   projectId,
+  sectionId,
   prompt,
   onClose,
 }: {
   readonly environmentId: EnvironmentId;
   readonly projectId: ProjectId;
+  readonly sectionId?: string | null | undefined;
   readonly prompt?: string | undefined;
   readonly onClose: () => void;
 }) {
@@ -1185,6 +1263,7 @@ export function ScheduledTaskCreateDialog({
       <ScheduledTaskEditorDialog
         initialEnvironmentId={environmentId}
         initialProjectId={projectId}
+        initialSectionId={sectionId}
         initialPrompt={prompt}
         task={null}
         onClose={onClose}
@@ -1196,12 +1275,14 @@ export function ScheduledTaskCreateDialog({
 function ScheduledTaskEditorDialog({
   initialEnvironmentId,
   initialProjectId,
+  initialSectionId,
   initialPrompt,
   task,
   onClose,
 }: {
   readonly initialEnvironmentId: EnvironmentId;
   readonly initialProjectId?: ProjectId | undefined;
+  readonly initialSectionId?: string | null | undefined;
   readonly initialPrompt?: string | undefined;
   readonly task: ScheduledTask | null;
   readonly onClose: () => void;
@@ -1219,6 +1300,7 @@ function ScheduledTaskEditorDialog({
         <ScheduledTaskEditorForm
           initialEnvironmentId={initialEnvironmentId}
           initialProjectId={initialProjectId}
+          initialSectionId={initialSectionId}
           initialPrompt={initialPrompt}
           task={task}
           saving={saving}
@@ -1392,6 +1474,7 @@ function ScheduledTaskDestination({
 function ScheduledTaskEditorForm({
   initialEnvironmentId,
   initialProjectId,
+  initialSectionId,
   initialPrompt,
   task,
   saving,
@@ -1400,6 +1483,7 @@ function ScheduledTaskEditorForm({
 }: {
   readonly initialEnvironmentId: EnvironmentId;
   readonly initialProjectId?: ProjectId | undefined;
+  readonly initialSectionId?: string | null | undefined;
   readonly initialPrompt?: string | undefined;
   readonly task: ScheduledTask | null;
   readonly saving: boolean;
@@ -1415,6 +1499,8 @@ function ScheduledTaskEditorForm({
     task?.schedule.type === "once";
   const offersThreadModes =
     environment?.serverConfig?.environment.capabilities.scheduledTaskThreadModes === true;
+  const offersSections =
+    environment?.serverConfig?.environment.capabilities.scheduledTaskSections === true;
   const connected =
     environment?.connection.phase === "connected" && environment.serverConfig !== null;
   const tasksQuery = useEnvironmentQuery(
@@ -1442,6 +1528,7 @@ function ScheduledTaskEditorForm({
       : {
           ...EMPTY_DRAFT,
           projectId: initialProjectId ?? defaultScheduledTaskProjectId(scopedProjects, scope),
+          sectionId: initialSectionId ?? "",
           prompt: initialPrompt ?? "",
         },
   );
@@ -1579,6 +1666,7 @@ function ScheduledTaskEditorForm({
       enabled: draft.enabled,
       schedule,
       projectId: selectedProjectId as ProjectId,
+      ...(offersSections ? { sectionId: draft.sectionId || null } : {}),
       threadId: draft.threadId ? (draft.threadId as ThreadId) : null,
       ...(offersThreadModes ? { threadMode: draft.threadMode } : {}),
       workspaceStrategy,
@@ -1632,6 +1720,7 @@ function ScheduledTaskEditorForm({
                 setDraft((current) => ({
                   ...unbindDraftFromThread(current),
                   projectId: defaultScheduledTaskProjectId(projectsOn(next.environmentId), scope),
+                  sectionId: "",
                   modelKey: "",
                   baseModelSelection: null,
                   baseRef: "main",
@@ -1778,6 +1867,39 @@ function ScheduledTaskEditorForm({
             </Field>
           </div>
 
+          <Field
+            label="Section"
+            htmlFor="scheduled-task-section"
+            hint={offersSections ? undefined : "Update the task computer to choose a section."}
+          >
+            <Select
+              disabled={!offersSections}
+              value={draft.sectionId || NO_SECTION_PICKER_VALUE}
+              onValueChange={(sectionId) =>
+                setDraft((current) => ({
+                  ...current,
+                  sectionId: sectionId === NO_SECTION_PICKER_VALUE ? "" : (sectionId ?? ""),
+                }))
+              }
+            >
+              <SelectTrigger size="sm" id="scheduled-task-section">
+                <SelectValue>
+                  {draft.sectionId
+                    ? (selectedProject?.sections?.find((section) => section.id === draft.sectionId)
+                        ?.name ?? "Section unavailable")
+                    : "No section"}
+                </SelectValue>
+              </SelectTrigger>
+              <SelectPopup>
+                <SelectItem value={NO_SECTION_PICKER_VALUE}>No section</SelectItem>
+                {(selectedProject?.sections ?? []).map((section) => (
+                  <SelectItem key={section.id} value={section.id}>
+                    {section.name}
+                  </SelectItem>
+                ))}
+              </SelectPopup>
+            </Select>
+          </Field>
           {draft.workspaceMode === "worktree" ? (
             <Field label="Base branch" htmlFor="scheduled-task-base-ref">
               <WorktreeBaseBranchPicker
@@ -2198,6 +2320,7 @@ function ScheduledTaskEditorForm({
             editingTaskMissing ||
             !connected ||
             !tasksQuery.data ||
+            (!offersSections && !!draft.sectionId) ||
             (draft.enabled && draft.scheduleMode === "webhook" && webhookDenial !== undefined)
           }
           onClick={() => void submit()}

@@ -5,7 +5,7 @@ import { ENVIRONMENT_MACHINE_SYMBOLS } from "../../../components/EnvironmentMach
 import { useSettingsEnvironmentFilter } from "../settings-environment-filter";
 
 /** The settings scope filter, as an `AppBar` menu. */
-export function useSettingsEnvironmentMenu(): AppBarMenu {
+export function useSettingsEnvironmentMenu(includeProjects = true): AppBarMenu {
   const {
     availableTargets,
     selectedTargets,
@@ -17,7 +17,7 @@ export function useSettingsEnvironmentMenu(): AppBarMenu {
     selectProject,
   } = useSettingsEnvironmentFilter();
   return {
-    title: "Filter settings environments and projects",
+    title: includeProjects ? "Filter settings environments and projects" : "Filter environments",
     icon:
       selectedIds === null && selectedProjectKey === null
         ? "line.3.horizontal.decrease"
@@ -46,26 +46,30 @@ export function useSettingsEnvironmentMenu(): AppBarMenu {
           })),
         ],
       },
-      {
-        id: "projects",
-        title:
-          selectableProjectGroups.find((group) => group.key === selectedProjectKey)?.label ??
-          (selectedProjectKey === null ? "All projects" : "Unavailable project"),
-        items: [
-          {
-            id: "project:all",
-            title: "All projects",
-            selected: selectedProjectKey === null,
-            onPress: () => selectProject(null),
-          },
-          ...selectableProjectGroups.map((group) => ({
-            id: `project:${group.key}`,
-            title: projectMenuLabel(group),
-            selected: selectedProjectKey === group.key,
-            onPress: () => selectProject(group.key),
-          })),
-        ],
-      },
+      ...(includeProjects
+        ? [
+            {
+              id: "projects",
+              title:
+                selectableProjectGroups.find((group) => group.key === selectedProjectKey)?.label ??
+                (selectedProjectKey === null ? "All projects" : "Unavailable project"),
+              items: [
+                {
+                  id: "project:all",
+                  title: "All projects",
+                  selected: selectedProjectKey === null,
+                  onPress: () => selectProject(null),
+                },
+                ...selectableProjectGroups.map((group) => ({
+                  id: `project:${group.key}`,
+                  title: projectMenuLabel(group),
+                  selected: selectedProjectKey === group.key,
+                  onPress: () => selectProject(group.key),
+                })),
+              ],
+            },
+          ]
+        : []),
     ],
   };
 }

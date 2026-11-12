@@ -30,6 +30,7 @@ const ScheduledTaskCreateDialog = lazy(() =>
 export function ComposerScheduleAction(props: {
   environmentId: EnvironmentId;
   projectId: ProjectId | null;
+  sectionId?: string | null | undefined;
   prompt: string;
   disabled: boolean;
 }) {
@@ -39,6 +40,7 @@ export function ComposerScheduleAction(props: {
   const [draft, setDraft] = useState<{
     environmentId: EnvironmentId;
     projectId: ProjectId;
+    sectionId?: string | null | undefined;
     prompt: string;
   } | null>(null);
   const disabled = props.disabled || !canCreate || !props.projectId || !props.prompt.trim();
@@ -53,6 +55,7 @@ export function ComposerScheduleAction(props: {
           setDraft({
             environmentId: props.environmentId,
             projectId: props.projectId,
+            sectionId: props.sectionId,
             prompt: props.prompt,
           });
         }}

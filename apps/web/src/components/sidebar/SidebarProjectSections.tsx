@@ -45,8 +45,12 @@ export interface SidebarProjectSectionsProps {
   readonly onOpenSection: (project: ScopedProjectRef, section: ProjectSection) => void;
   readonly canNest?: (project: ScopedProjectRef) => boolean;
   readonly onNewThread?: (project: ScopedProjectRef, sectionId: string | null) => void;
-  readonly onScheduledTasks?: ((project: ScopedProjectRef) => void) | undefined;
-  readonly onMakeSchedule?: ((project: ScopedProjectRef) => void) | undefined;
+  readonly onScheduledTasks?:
+    | ((project: ScopedProjectRef, sectionId?: string | null) => void)
+    | undefined;
+  readonly onMakeSchedule?:
+    | ((project: ScopedProjectRef, sectionId?: string | null) => void)
+    | undefined;
   readonly canMakeSchedule?: (project: ScopedProjectRef) => boolean;
   readonly isSettled?: (thread: EnvironmentThreadShell) => boolean;
 }
@@ -335,10 +339,14 @@ export function SidebarProjectSections(props: SidebarProjectSectionsProps) {
               canUpdate={canUpdate}
               canMakeSchedule={props.canMakeSchedule?.(projectRef) ?? false}
               onScheduledTasks={
-                props.onScheduledTasks ? () => props.onScheduledTasks?.(projectRef) : undefined
+                props.onScheduledTasks
+                  ? () => props.onScheduledTasks?.(projectRef, group.id)
+                  : undefined
               }
               onMakeSchedule={
-                props.onMakeSchedule ? () => props.onMakeSchedule?.(projectRef) : undefined
+                props.onMakeSchedule
+                  ? () => props.onMakeSchedule?.(projectRef, group.id)
+                  : undefined
               }
               count={
                 active.length +

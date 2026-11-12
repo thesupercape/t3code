@@ -280,6 +280,7 @@ function scheduledTaskSummary(task: ScheduledTask, mayRun: boolean): Orchestrato
     enabled: task.enabled,
     projectId: task.projectId,
     boundThreadId: task.threadId,
+    sectionId: task.sectionId ?? null,
     freshSession: scheduledTaskThreadMode(task) === "fresh_session",
     schedule: task.schedule,
     nextRunAt: task.nextRunAt,
@@ -2054,6 +2055,12 @@ const make = Effect.gen(function* () {
         enabled: input.enabled ?? true,
         schedule: input.schedule,
         projectId,
+        sectionId:
+          input.sectionId === undefined
+            ? parent?.thread.projectId === projectId
+              ? (parent.thread.sectionId ?? null)
+              : null
+            : input.sectionId,
         threadId: bindToCurrentThread && parent !== undefined ? parent.thread.id : null,
         threadMode: input.freshSession
           ? "fresh_session"
@@ -2152,6 +2159,7 @@ const make = Effect.gen(function* () {
           enabled: input.enabled ?? existing.enabled,
           schedule: input.schedule ?? existing.schedule,
           projectId: existing.projectId,
+          ...(input.sectionId === undefined ? {} : { sectionId: input.sectionId }),
           threadId,
           threadMode:
             input.freshSession === undefined && input.bindToCurrentThread === undefined

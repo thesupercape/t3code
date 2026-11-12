@@ -1455,8 +1455,20 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         canMakeSchedule(project.environmentId),
     );
   const openScheduledTasks = useStableCallback(
-    (group?: SidebarProjectSnapshot, create: boolean = false, projectRef?: ScopedProjectRef) => {
+    (
+      group?: SidebarProjectSnapshot,
+      create: boolean = false,
+      projectRef?: ScopedProjectRef,
+      sectionId?: string | null,
+    ) => {
       if (isMobile) setOpenMobile(false);
+      const creationProject =
+        projectRef ??
+        group?.memberProjectRefs.find(
+          (member) =>
+            (selectedEnvironmentId === null || member.environmentId === selectedEnvironmentId) &&
+            canMakeSchedule(member.environmentId),
+        );
       void router.navigate({
         to: "/settings/scheduled-tasks",
         search: {
@@ -1471,19 +1483,41 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   member.id === projectRef.projectId,
               )?.physicalProjectKey
             : undefined,
-          ...(create ? { create: true as const } : {}),
+          ...(create
+            ? {
+                create: true as const,
+                ...(creationProject
+                  ? {
+                      projectId: creationProject.projectId,
+                      environmentId: creationProject.environmentId,
+                    }
+                  : {}),
+              }
+            : {}),
+          ...(sectionId === undefined
+            ? {}
+            : {
+                section:
+                  sectionId === null
+                    ? "none"
+                    : JSON.stringify([projectRef?.environmentId, projectRef?.projectId, sectionId]),
+              }),
         },
       });
     },
   );
-  const openProjectSectionSchedules = (project: ScopedProjectRef, create = false) => {
+  const openProjectSectionSchedules = (
+    project: ScopedProjectRef,
+    create = false,
+    sectionId?: string | null,
+  ) => {
     const group = projectGroups.find((candidate) =>
       candidate.memberProjectRefs.some(
         (member) =>
           member.environmentId === project.environmentId && member.projectId === project.projectId,
       ),
     );
-    if (group) openScheduledTasks(group, create, project);
+    if (group) openScheduledTasks(group, create, project, sectionId);
   };
   const {
     canPinProjectGroup: canPinProject,
@@ -3958,8 +3992,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             canUpdate={canUpdateSections}
                             onUpdate={updateProjectSections}
                             canMakeSchedule={(project) => canMakeSchedule(project.environmentId)}
-                            onScheduledTasks={(project) => openProjectSectionSchedules(project)}
-                            onMakeSchedule={(project) => openProjectSectionSchedules(project, true)}
+                            onScheduledTasks={(project, sectionId) =>
+                              openProjectSectionSchedules(project, false, sectionId)
+                            }
+                            onMakeSchedule={(project, sectionId) =>
+                              openProjectSectionSchedules(project, true, sectionId)
+                            }
                             canNest={(project) =>
                               serverConfigs.get(project.environmentId)?.environment.capabilities
                                 .projectSectionRules === true

@@ -76,11 +76,18 @@ to override its environment defaults. Worktree directories keep their original n
 If generation fails, or a custom name is invalid or already taken, the temporary
 branch name remains.
 
-## Scheduled tasks on mobile
+## Scheduled tasks
+
+Scheduled tasks can belong to a section of their project. Choose a Section when
+creating or editing a task. New chats from that task use the same section and
+its rules. Existing tasks stay under No section until you assign them.
+Use the section filter to see all tasks, one section, or tasks with no section.
 
 Open **Settings → Scheduled tasks** to create scheduled tasks or manage existing
-ones across your connected environments. Use the settings filter to narrow the
-list by environment or project. Each task runs on the environment you choose,
+ones across your connected environments. Filter by section or environment.
+On web and desktop, Make schedule in a chat or a section's menu fills in that
+section. A section's Scheduled tasks menu opens the list filtered to it.
+Each task runs on the environment you choose,
 using its project, model, and workspace settings. Fixed-time schedules use that
 environment's time zone, which may differ from your phone's. Choose **Once**
 to run a task a single time at a date and time in your own time zone. If the

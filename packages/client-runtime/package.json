@@ -83,6 +83,10 @@
       "types": "./src/linkRequest.ts",
       "default": "./src/linkRequest.ts"
     },
+    "./scheduled-task-sections": {
+      "types": "./src/scheduledTaskSections.ts",
+      "default": "./src/scheduledTaskSections.ts"
+    },
     "./scheduled-task-webhook": {
       "types": "./src/scheduledTaskWebhook.ts",
       "default": "./src/scheduledTaskWebhook.ts"

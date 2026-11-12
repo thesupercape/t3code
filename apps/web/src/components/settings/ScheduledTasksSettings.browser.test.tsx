@@ -22,6 +22,10 @@ import {
   scheduleLabel,
 } from "./ScheduledTasksSettings";
 import { serverEnvironment } from "../../state/server";
+import {
+  scheduledTaskSectionKey,
+  NO_TASK_SECTION,
+} from "@t3tools/client-runtime/scheduled-task-sections";
 
 const environmentId = EnvironmentId.make("laptop");
 const projectId = ProjectId.make("project");
@@ -54,7 +58,12 @@ const threadFamilyRead = {
   threads: [{ id: task.threadId, title: "Fix login bug" }],
 };
 
-const state = vi.hoisted(() => ({ connected: true, tasksLoaded: true, secondary: false }));
+const state = vi.hoisted(() => ({
+  connected: true,
+  tasksLoaded: true,
+  secondary: false,
+  sectioned: false,
+}));
 const commands = vi.hoisted(() => ({
   upsert: vi.fn(async () => ({ _tag: "Success" as const, value: {} })),
   setEnabled: vi.fn(async () => ({ _tag: "Success" as const, value: {} })),
@@ -84,6 +93,7 @@ function setup() {
   state.connected = true;
   state.tasksLoaded = true;
   state.secondary = false;
+  state.sectioned = false;
   commands.upsert.mockClear();
   commands.setEnabled.mockClear();
   permissions.clear();
@@ -102,7 +112,12 @@ function environment() {
     label: "Laptop",
     connection: { phase: state.connected ? "connected" : "disconnected" },
     serverConfig: state.connected
-      ? { environment: { platform: "linux", capabilities: { oneTimeSchedules: true } } }
+      ? {
+          environment: {
+            platform: "linux",
+            capabilities: { oneTimeSchedules: true, scheduledTaskSections: true },
+          },
+        }
       : null,
   };
 }
@@ -157,7 +172,23 @@ vi.mock(import("../../state/query"), async (original) => ({
     data:
       request === null || request === threadFamilyRead
         ? request
-        : { tasks: state.tasksLoaded ? [task] : [] },
+        : {
+            tasks: state.tasksLoaded
+              ? [
+                  task,
+                  ...(state.sectioned
+                    ? [
+                        {
+                          ...task,
+                          id: ScheduledTaskId.make("sectioned"),
+                          title: "Client task",
+                          sectionId: "client",
+                        },
+                      ]
+                    : []),
+                ]
+              : [],
+          },
     error: null,
     isPending: false,
     refresh: vi.fn(),
@@ -184,8 +215,18 @@ vi.mock(import("../../state/environments"), async (original) => ({
 vi.mock(import("../../state/entities"), async (original) => ({
   ...(await original()),
   useProjects: (() => [
-    { id: projectId, environmentId, title: "Project" },
-    { id: otherProjectId, environmentId, title: "Other project" },
+    {
+      id: projectId,
+      environmentId,
+      title: "Project",
+      sections: [{ id: "client", name: "Client", collapsed: false }],
+    },
+    {
+      id: otherProjectId,
+      environmentId,
+      title: "Other project",
+      sections: [{ id: "other", name: "Other", collapsed: false }],
+    },
   ]) as never,
 }));
 vi.mock(import("../../hooks/useSettings"), async (original) => ({
@@ -194,6 +235,56 @@ vi.mock(import("../../hooks/useSettings"), async (original) => ({
 }));
 
 describe("ScheduledTasksSettings", () => {
+  it("shows all sections, one section and no section, and opens a section's new task", async () => {
+    setup();
+    state.sectioned = true;
+    const section = scheduledTaskSectionKey(environmentId, projectId, "client");
+    await using screen = await render(<ScheduledTasksSettings />);
+    await expect.element(screen.getByLabelText("Section filter")).toHaveTextContent("All sections");
+    await expect.element(screen.getByText("Client task", { exact: true })).toBeVisible();
+    await expect.element(screen.getByText("Review issues", { exact: true })).toBeVisible();
+    await userEvent.click(screen.getByLabelText("Section filter"));
+    await expect.element(page.getByRole("option").first()).toHaveTextContent("All sections");
+    await expect.element(page.getByRole("option").last()).toHaveTextContent("No section");
+    await userEvent.keyboard("{Escape}");
+    await screen.rerender(<ScheduledTasksSettings section={section} />);
+    await expect.element(screen.getByText("Client task", { exact: true })).toBeVisible();
+    await expect
+      .element(screen.getByText("Review issues", { exact: true }))
+      .not.toBeInTheDocument();
+    await screen.rerender(<ScheduledTasksSettings section={NO_TASK_SECTION} />);
+    await expect.element(screen.getByText("Review issues", { exact: true })).toBeVisible();
+    await expect.element(screen.getByText("Client task", { exact: true })).not.toBeInTheDocument();
+    await screen.rerender(<ScheduledTasksSettings section={section} create />);
+    await expect
+      .element(page.getByRole("dialog").getByLabelText("Section", { exact: true }))
+      .toHaveTextContent("Client");
+  });
+
+  it("saves an edited section and can clear it", async () => {
+    setup();
+    await using screen = await render(<ScheduledTasksSettings taskId={task.id} />);
+    const dialog = page.getByRole("dialog");
+    await userEvent.click(dialog.getByLabelText("Section", { exact: true }));
+    await userEvent.click(page.getByRole("option", { name: "Client", exact: true }));
+    await userEvent.click(dialog.getByRole("button", { name: "Save task", exact: true }));
+    expect(commands.upsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        input: expect.objectContaining({ id: task.id, sectionId: "client" }),
+      }),
+    );
+    await screen.rerender(<ScheduledTasksSettings />);
+    await screen.rerender(<ScheduledTasksSettings taskId={task.id} />);
+    await expect
+      .element(page.getByRole("dialog").getByLabelText("Section", { exact: true }))
+      .toHaveTextContent("No section");
+    await userEvent.click(
+      page.getByRole("dialog").getByRole("button", { name: "Save task", exact: true }),
+    );
+    expect(commands.upsert).toHaveBeenLastCalledWith(
+      expect.objectContaining({ input: expect.objectContaining({ sectionId: null }) }),
+    );
+  });
   it("creates on a permitted secondary and reacts to permission changes", async () => {
     setup();
     state.secondary = true;
@@ -250,6 +341,7 @@ describe("ScheduledTasksSettings", () => {
       <ScheduledTaskCreateDialog
         environmentId={environmentId}
         projectId={otherProjectId}
+        sectionId="other"
         prompt="Review the checkout before tomorrow"
         onClose={onClose}
       />,
@@ -266,6 +358,7 @@ describe("ScheduledTasksSettings", () => {
       input: expect.objectContaining({
         title: "Morning review",
         projectId: otherProjectId,
+        sectionId: "other",
         prompt: "Review the checkout before tomorrow",
         schedule: { type: "fixed_time", timeOfDay: "09:00", weekdays: [1, 2, 3, 4, 5] },
       }),

@@ -582,7 +582,8 @@ it.effect("a bound run follows its thread when promotion moves it mid-send", () 
 
 it.effect("a fresh-session task launches one thread, then starts each later run fresh in it", () =>
   Effect.gen(function* () {
-    const launches = yield* Ref.make(0);
+    const launches = yield* Ref.make<Array<string | null | undefined>>([]);
+    const placements = yield* Ref.make<Array<string | null | undefined>>([]);
     const sends = yield* Ref.make<Array<{ threadId: ThreadId; freshContext?: boolean }>>([]);
     const launched = ThreadId.make("thread:fresh-session-task");
     const layer = ScheduledTaskService.layer.pipe(
@@ -590,13 +591,18 @@ it.effect("a fresh-session task launches one thread, then starts each later run 
         Layer.mergeAll(
           ManagedPolicy.layerTest(),
           Layer.mock(ThreadLaunchService.ThreadLaunchService)({
-            launch: () =>
-              Ref.update(launches, (n) => n + 1).pipe(
+            launch: (input) =>
+              Ref.update(launches, (all) => [...all, input.sectionId]).pipe(
                 Effect.as({ threadId: launched, resumed: false } as never),
               ),
           }),
           Layer.mock(ThreadManagementService.ThreadManagementService)({
             getThreadShell: () => Effect.succeed({ deletedAt: null } as never),
+            dispatch: (command) =>
+              Ref.update(placements, (all) => [
+                ...all,
+                command.type === "thread.metadata.update" ? command.sectionId : undefined,
+              ]).pipe(Effect.as({} as never)),
             sendToThread: (input) =>
               Ref.update(sends, (all) => [
                 ...all,
@@ -633,21 +639,29 @@ it.effect("a fresh-session task launches one thread, then starts each later run 
       yield* service.upsert({ ...input, threadMode: "fresh_session" });
 
       assert.equal((yield* service.runNow({ id: input.id })).threadId, launched);
+      assert.equal((yield* service.list()).tasks[0]?.sectionId, null);
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`INSERT INTO projection_projects (project_id, title, workspace_root, scripts_json, created_at, updated_at, sections_json)
+        VALUES ('project:test', 'Test', '/test', '[]', '2026-11-12T00:00:00Z', '2026-11-12T00:00:00Z', '[{"id":"client","name":"Client","collapsed":false}]')`;
       // A form opened before the first run saves no thread; the binding stays.
       const { task } = yield* service.upsert({
         ...input,
         threadId: null,
         threadMode: "fresh_session",
+        sectionId: "client",
       });
+      assert.equal(task.sectionId, "client");
       assert.equal(task.threadId, launched);
       assert.equal(task.threadMode, "fresh_session");
       // A client that predates thread modes sends neither; both stay.
       const legacy = yield* service.upsert({ ...input, threadId: null });
       assert.equal(legacy.task.threadId, launched);
       assert.equal(legacy.task.threadMode, "fresh_session");
+      assert.equal(legacy.task.sectionId, "client");
       yield* service.runNow({ id: input.id });
 
-      assert.equal(yield* Ref.get(launches), 1);
+      assert.deepEqual(yield* Ref.get(launches), [undefined]);
+      assert.deepEqual(yield* Ref.get(placements), ["client"]);
       assert.deepEqual(yield* Ref.get(sends), [{ threadId: launched, freshContext: true }]);
       // Its thread stays in the old project, so moving the task leaves it for a new one.
       const moved = yield* service.upsert({
@@ -659,6 +673,13 @@ it.effect("a fresh-session task launches one thread, then starts each later run 
       assert.equal(moved.task.threadMode, "fresh_session");
       const unbound = yield* service.upsert({ ...input, threadMode: "new_thread" });
       assert.equal(unbound.task.threadId, null);
+      yield* service.upsert({ ...input, sectionId: "client", threadMode: "new_thread" });
+      yield* service.runNow({ id: input.id });
+      assert.deepEqual(yield* Ref.get(launches), [undefined, "client"]);
+      const cleared = yield* service.upsert({ ...input, sectionId: null });
+      assert.equal(cleared.task.sectionId, null);
+      const invalid = yield* Effect.exit(service.upsert({ ...input, sectionId: "missing" }));
+      assert.equal(invalid._tag, "Failure");
     }).pipe(Effect.provide(layer));
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );

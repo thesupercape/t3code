@@ -2,7 +2,7 @@ import { isListedThreadLineage, isWebhookDedupeTemplate } from "@t3tools/contrac
 import {
   EnvironmentId,
   MAX_WEBHOOK_DELIVERY_AGE_MINUTES,
-  type ProjectId,
+  ProjectId,
   ScheduledTaskId,
   type ScheduledTask,
   type ScheduledTaskSchedule,
@@ -87,7 +87,11 @@ export function matchesScheduledTaskScope(
 
 export function validateScheduledTasksSearch(raw: Record<string, unknown>) {
   return {
+    ...(typeof raw.section === "string" && raw.section.trim() ? { section: raw.section } : {}),
     ...(raw.create === true ? { create: true as const } : {}),
+    ...(typeof raw.projectId === "string" && raw.projectId.trim()
+      ? { projectId: ProjectId.make(raw.projectId) }
+      : {}),
     ...(typeof raw.environmentId === "string" && raw.environmentId.trim()
       ? { environmentId: EnvironmentId.make(raw.environmentId) }
       : {}),
@@ -114,6 +118,7 @@ export interface DraftState {
   readonly savedRunAt: string;
   readonly weekdays: ReadonlySet<number>;
   readonly projectId: string;
+  readonly sectionId: string;
   readonly threadId: string;
   readonly threadMode: ScheduledTaskThreadMode;
   readonly workspaceMode: WorkspaceMode;
@@ -300,6 +305,7 @@ export function taskToDraft(task: ScheduledTask): DraftState {
     savedRunAt: schedule.type === "once" ? schedule.runAt : "",
     weekdays,
     projectId: task.projectId,
+    sectionId: task.sectionId ?? "",
     threadId: task.threadId ?? "",
     threadMode: scheduledTaskThreadMode(task),
     workspaceMode: task.workspaceStrategy.type,
@@ -342,12 +348,17 @@ export function taskToDraft(task: ScheduledTask): DraftState {
 
 export function moveDraftToThread(
   draft: DraftState,
-  thread: { readonly id: ThreadId; readonly projectId: ProjectId },
+  thread: {
+    readonly id: ThreadId;
+    readonly projectId: ProjectId;
+    readonly sectionId?: string | null;
+  },
 ): DraftState {
   return {
     ...draft,
     threadId: thread.id,
     projectId: thread.projectId,
+    sectionId: thread.sectionId ?? "",
     threadMode: draft.threadMode === "new_thread" ? "continue" : draft.threadMode,
   };
 }
@@ -366,7 +377,7 @@ export function unbindDraftFromThread(draft: DraftState): DraftState {
 
 export function changeDraftProject(draft: DraftState, projectId: string): DraftState {
   if (projectId === draft.projectId) return draft;
-  return { ...unbindDraftFromThread(draft), projectId };
+  return { ...unbindDraftFromThread(draft), projectId, sectionId: "" };
 }
 
 /** Threads a task can move to. The current one is left out; the picker always shows it. */

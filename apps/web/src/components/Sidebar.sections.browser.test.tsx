@@ -130,6 +130,10 @@ describe("sidebar project sections", () => {
             checkout: sections ? "schedule-environment:/schedule-project" : undefined,
             taskId: undefined,
             create,
+            ...(create ? { projectId: project.id, environmentId } : {}),
+            ...(menu === "section"
+              ? { section: JSON.stringify([environmentId, "schedule-project", "client"]) }
+              : {}),
           },
         }),
       );
