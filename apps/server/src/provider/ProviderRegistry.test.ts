@@ -1653,10 +1653,13 @@ it.layer(
             }
             yield* Effect.gen(function* () {
               const registry = yield* ProviderRegistry.ProviderRegistry;
-              assert.strictEqual((yield* registry.getProviders)[0]?.status, failedProvider.status);
+              const current = (yield* registry.getProviders)[0];
+              assert.strictEqual(current?.status, hasCache ? "warning" : "error");
+              assert.deepStrictEqual(current?.auth, failedProvider.auth);
+              assert.strictEqual(current?.checkedAt, failedProvider.checkedAt);
               assert.strictEqual(
                 (yield* readProviderStatusCache(filePath))?.status,
-                failedProvider.status,
+                hasCache ? "warning" : "error",
               );
             }).pipe(
               Effect.provide(
