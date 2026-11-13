@@ -54,3 +54,5 @@ node_modules/
 .pnpm-store/
 __pycache__/
 *.pyc
+
+/packages/ssh/.ssh-launcher-test-*/

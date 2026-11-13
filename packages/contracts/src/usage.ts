@@ -283,6 +283,8 @@ export const UsageSummaryInput = Schema.Struct({
   /** Whose subscription the quota intervals measure. Defaults to Codex. */
   quotaProvider: Schema.optional(Schema.Literals(["codex", "claude"])),
   awaitRefresh: Schema.optional(Schema.Boolean),
+  /** Accept an immediate answer from the last scan; its sources are marked refreshing. */
+  provisional: Schema.optional(Schema.Boolean),
   modelFilter: Schema.optional(UsageModelFilter),
 });
 export type UsageSummaryInput = typeof UsageSummaryInput.Type;

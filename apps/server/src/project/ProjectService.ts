@@ -455,7 +455,7 @@ export const make = Effect.gen(function* () {
           : { unsortedSectionCollapsed: input.unsortedSectionCollapsed }),
         ...(input.archived === undefined ? {} : { archived: input.archived }),
       });
-      if (workspaceRoot !== previousRoot) {
+      if (workspaceRoot !== previousRoot || input.faviconPath !== undefined) {
         yield* projectEnrichment.invalidate([previousRoot, workspaceRoot]);
       }
       return yield* readCommitted(input.projectId);
