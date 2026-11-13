@@ -252,3 +252,10 @@ Verification results and baseline comparisons are recorded below as checks finis
 The first `vp install` failed with `ERR_PNPM_LOCKFILE_MISSING_DEPENDENCY`; one `vp install --fix-lockfile` succeeded, followed by a successful unchanged `vp install`. No dependency versions were independently upgraded beyond the merged manifests.
 
 The required in-app Browser panel tools are not exposed in this session, so `test-t3-app` cannot perform an integrated manual-client pass. Browser-component tests use the existing worktree-local Playwright binaries. No dev server is started, avoiding automatic live-data seeding. Installed Electron acceptance is outside this assignment.
+
+The merge commit is `c5cb8e1adb`, with parents `506915ac86` and `79daf43c1c`. Integration fixes included the combined migration expectations, the missing PullRequestService in an upstream-added MCP test fixture, and filtering unsupported text-generation models without losing cheap Codex/Claude title defaults.
+
+Follow-up verification caught two additional merge integration needs:
+
+- Upstream's Codex counter-rewind parser fix requires reparsing existing fork caches, not merely compiling the new reducer. Bump the existing `USAGE_PARSER_REVISION` to V13 so the existing migration rebuilds available transcripts and retains deleted-file history. An added row in the existing restart/repair test first failed with 999 cached output tokens instead of 20, then passed after the revision change. The usage/migration/parser run passes 568 tests, with two existing skips.
+- Upstream SSH update tests measured the clock after all server-readiness work. The fork also checks the newly launched server's runtime record, which can add a simulated 100 ms readiness poll. Assert `start 0` and count runtime probes before startup instead. This verifies that the updater introduces no delay without removing the fork's readiness behavior. All 13 desktop-update cases pass. A short isolated runtime transcript in `.t3/evening-ssh-runtime-transcript.log` records startup at zero and the subsequent readiness poll.

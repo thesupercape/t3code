@@ -1348,7 +1348,7 @@ describe("SSH launch during desktop update", () => {
   ] as const)("preserves %s markers without waiting", ([, marker]) =>
     Effect.gen(function* () {
       const result = runLauncher(yield* captureLauncher, { marker });
-      assert.equal(result.now, 0);
+      assert.include(result.events, "start 0");
       assert.isTrue(result.markerExists);
       assert.deepEqual(result.output, { remotePort: 5999, serverKind: "managed" });
     }),
@@ -1435,10 +1435,11 @@ describe("SSH launch during desktop update", () => {
     Effect.gen(function* () {
       const result = runLauncher(yield* captureLauncher, {});
       assert.deepEqual(result.output, { remotePort: 5999, serverKind: "managed" });
-      assert.equal(result.now, 0);
+      assert.include(result.events, "start 0");
       assert.equal(result.events.filter((event) => event.startsWith("start ")).length, 1);
       assert.equal(result.events.filter((event) => event.startsWith("marker ")).length, 1);
-      assert.equal(result.events.filter((event) => event.startsWith("runtime ")).length, 1);
+      const beforeStart = result.events.slice(0, result.events.indexOf("start 0"));
+      assert.equal(beforeStart.filter((event) => event.startsWith("runtime ")).length, 1);
     }),
   );
 });

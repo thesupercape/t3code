@@ -20,7 +20,7 @@ import {
 
 // Older rows cannot distinguish native session IDs from synthetic IDs and must be reparsed.
 export const USAGE_SCAN_CACHE_VERSION = 9 as const;
-export const USAGE_PARSER_REVISION = "codexRecoveryAndClaudeAdvisorsAndCacheTtlV12";
+export const USAGE_PARSER_REVISION = "codexCounterRewindAndClaudeAdvisorsAndCacheTtlV13";
 const decodeCodexProviderState = Schema.decodeUnknownOption(CodexUsage.CodexScanState);
 
 export interface CachedFile {

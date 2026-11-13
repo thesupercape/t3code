@@ -43,6 +43,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import { vi } from "vite-plus/test";
 import * as UsageService from "./UsageService.ts";
 import { UsageScanStore } from "./usageScanStore.ts";
+import { initialCodexScanState } from "./usageTranscripts.ts";
 
 const encodeProof = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 const isUsageSummary = Schema.is(UsageSummarySchema);
@@ -185,64 +186,99 @@ function totalOutputTokens(summary: { buckets: readonly { totals: { outputTokens
 }
 
 describe("UsageService", () => {
-  it.live("retains reconciled Codex usage and diagnostics through restart and repair", () =>
-    Effect.gen(function* () {
-      const { home, settings } = yield* setup;
-      const configBaseDir = NodePath.join(home, "reconciled-state");
-      const dir = NodePath.join(home, "codex", "sessions");
-      const transcript = NodePath.join(dir, "rollout.jsonl");
-      const counter = (input: number, output: number, totalInput: number, totalOutput: number) =>
-        JSON.stringify({
-          type: "event_msg",
-          timestamp: "2026-08-01T10:00:02Z",
-          payload: {
-            type: "token_count",
-            info: {
-              last_token_usage: { input_tokens: input, output_tokens: output },
-              total_token_usage: { input_tokens: totalInput, output_tokens: totalOutput },
-            },
-          },
-        });
-      const prefix =
-        [
-          JSON.stringify({ type: "session_meta", payload: { id: "native-run" } }),
+  it.live.each([false, true])(
+    "retains reconciled Codex usage and diagnostics through restart and repair, with old cache %s",
+    (oldCache) =>
+      Effect.gen(function* () {
+        const { home, settings } = yield* setup;
+        const configBaseDir = NodePath.join(home, "reconciled-state");
+        const dir = NodePath.join(home, "codex", "sessions");
+        const transcript = NodePath.join(dir, "rollout.jsonl");
+        const counter = (input: number, output: number, totalInput: number, totalOutput: number) =>
           JSON.stringify({
-            type: "turn_context",
-            payload: { model: "gpt-6-astra", turn_id: "native-turn" },
-          }),
-          counter(100, 20, 100, 20),
-          counter(20, 5, 100, 20),
-        ].join("\n") + "\n";
-      yield* Effect.promise(async () => {
-        await NodeFSP.mkdir(dir, { recursive: true });
-        await NodeFSP.writeFile(transcript, prefix + counter(10, 2, 130, 28) + "\n");
-      });
-      const layers = serviceLayers({ prefix: "reconciled-codex", home, settings, configBaseDir });
-      const input: UsageSummaryInput = { ...WINDOW, providers: ["codex"], groupBy: "run" };
-      const first = yield* UsageService.make.pipe(Effect.provide(layers));
-      const cold = yield* first.readSummary(input);
-      assert.strictEqual(totalOutputTokens(cold), 20);
-      assert.strictEqual(
-        cold.sources.find((source) => source.fingerprint.provider === "codex")?.malformedRecords,
-        1,
-      );
-      const restarted = yield* UsageService.make.pipe(Effect.provide(layers));
-      const warm = yield* restarted.readSummary(input);
-      assert.strictEqual(totalOutputTokens(warm), 20);
-      assert.strictEqual(
-        warm.sources.find((source) => source.fingerprint.provider === "codex")?.status,
-        "partial",
-      );
-      assert.strictEqual(warm.buckets[0]?.runId, "native-run");
-      yield* Effect.promise(() =>
-        NodeFSP.writeFile(transcript, prefix + counter(10, 2, 110, 22) + "\n"),
-      );
-      const repaired = yield* restarted.readSummary({ ...input, refresh: true });
-      assert.strictEqual(totalOutputTokens(repaired), 22);
-      const source = repaired.sources.find((source) => source.fingerprint.provider === "codex");
-      assert.strictEqual(source?.malformedRecords, 0);
-      assert.strictEqual(source?.status, "ok");
-    }).pipe(Effect.scoped),
+            type: "event_msg",
+            timestamp: "2026-08-01T10:00:02Z",
+            payload: {
+              type: "token_count",
+              info: {
+                last_token_usage: { input_tokens: input, output_tokens: output },
+                total_token_usage: { input_tokens: totalInput, output_tokens: totalOutput },
+              },
+            },
+          });
+        const prefix =
+          [
+            JSON.stringify({ type: "session_meta", payload: { id: "native-run" } }),
+            JSON.stringify({
+              type: "turn_context",
+              payload: { model: "gpt-6-astra", turn_id: "native-turn" },
+            }),
+            counter(100, 20, 100, 20),
+            counter(20, 5, 100, 20),
+          ].join("\n") + "\n";
+        yield* Effect.promise(async () => {
+          await NodeFSP.mkdir(dir, { recursive: true });
+          await NodeFSP.writeFile(transcript, prefix + counter(10, 2, 130, 28) + "\n");
+        });
+        const layers = serviceLayers({ prefix: "reconciled-codex", home, settings, configBaseDir });
+        const input: UsageSummaryInput = { ...WINDOW, providers: ["codex"], groupBy: "run" };
+        if (oldCache) {
+          const config = yield* ServerConfig.ServerConfig.pipe(Effect.provide(layers));
+          const stats = yield* Effect.promise(() => NodeFSP.stat(transcript));
+          yield* Effect.promise(() => NodeFSP.mkdir(config.stateDir, { recursive: true }));
+          const store = UsageScanStore.open(
+            NodePath.join(config.stateDir, "usage-scan-cache.sqlite"),
+          );
+          store.set(yield* Effect.promise(() => NodeFSP.realpath(transcript)), {
+            provider: "codex",
+            size: stats.size,
+            mtimeMs: stats.mtimeMs,
+            codexState: initialCodexScanState(),
+            records: [
+              {
+                provider: "codex",
+                model: "gpt-6-astra",
+                sessionId: "native-run",
+                timestampMs: Date.parse("2026-08-01T10:00:02Z"),
+                totals: {
+                  uncachedInputTokens: 1,
+                  cachedInputTokens: 0,
+                  cacheCreationTokens: 0,
+                  outputTokens: 999,
+                  reasoningTokens: 0,
+                },
+                reportedCostUsd: null,
+                dedupeKey: "old-parser",
+              },
+            ],
+          });
+          store.writeFlag("codexRecoveryAndClaudeAdvisorsAndCacheTtlV12", "2026-11-12T00:00:00Z");
+          store.close();
+        }
+        const first = yield* UsageService.make.pipe(Effect.provide(layers));
+        const cold = yield* first.readSummary(input);
+        assert.strictEqual(totalOutputTokens(cold), 20);
+        assert.strictEqual(
+          cold.sources.find((source) => source.fingerprint.provider === "codex")?.malformedRecords,
+          1,
+        );
+        const restarted = yield* UsageService.make.pipe(Effect.provide(layers));
+        const warm = yield* restarted.readSummary(input);
+        assert.strictEqual(totalOutputTokens(warm), 20);
+        assert.strictEqual(
+          warm.sources.find((source) => source.fingerprint.provider === "codex")?.status,
+          "partial",
+        );
+        assert.strictEqual(warm.buckets[0]?.runId, "native-run");
+        yield* Effect.promise(() =>
+          NodeFSP.writeFile(transcript, prefix + counter(10, 2, 110, 22) + "\n"),
+        );
+        const repaired = yield* restarted.readSummary({ ...input, refresh: true });
+        assert.strictEqual(totalOutputTokens(repaired), 22);
+        const source = repaired.sources.find((source) => source.fingerprint.provider === "codex");
+        assert.strictEqual(source?.malformedRecords, 0);
+        assert.strictEqual(source?.status, "ok");
+      }).pipe(Effect.scoped),
   );
 
   it.live("keeps the contract-7 request and response consumed by Otis", () =>
