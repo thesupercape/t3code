@@ -320,3 +320,28 @@ Preservation checks: every shipped migration 081-090 is byte-for-byte identical 
 The test suites are not green. Remaining assertion failures were reproduced on the installed source, and the broad browser-runner disconnect remains a test-harness limitation despite complete bounded file coverage. No identified merge-specific production failure remains. Existing failures were not hidden, skipped, quarantined or fixed by unrelated source changes.
 
 The parser revision causes a one-time rebuild of available Codex/Claude transcript caches on the next usage read; deleted-transcript records are retained by the existing migration. The fork's usage storage/scanning divergence and Codex-only section-rule support remain intentional. Live migration performance, real provider accounts, remote/tunnel connections and the installed Electron window were not exercised. The in-app manual Browser tools were unavailable. These are limits on acceptance, not permission to install or touch the running app or live T3 home.
+
+## 11-12 night upstream merge
+
+### Target and conflicts
+
+Started clean on Elora as `christinesmith`, branch `feat/upstream-nightly-20261112`, at installed commit `8e4483fd4b12d8aefb698f95daee994597296e8b`. `git fetch upstream --tags` succeeded. Selected upstream main is `5ccc65be0a2b85bccc3b394a8e9dd4c2f5ecbec3`, exactly 28 incoming commits since the evening merge. Integration uses a normal two-parent merge, without rebase or squash. No push, installation, application restart or live T3-home access is authorized.
+
+| Conflicted file                                              | Resolution                                                                                                                                                                                                                                     |
+| ------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `apps/server/src/project/RepositoryIdentityResolver.test.ts` | Keep fork cancellation/shared-read/cache fixtures and their Layer, ChildProcessSpawner and TestClock imports. Add upstream `vi` import and trailing-space/inherited-Git-environment regression cases.                                          |
+| `apps/server/src/provider/agentContextBudget.json`           | Measure the combined tool catalog rather than copying either side's budget. Claude append remains 5,597 bytes; Codex context remains 9,719; MCP tools measure 57,392. Keep fork tool descriptions and upstream thread-read description change. |
+| `apps/server/src/storageCleanup.test.ts`                     | Keep the fork's `path` dependency and malformed-worktree/orphan protection assertions. Take upstream's removal of unused `setThreads`; retain incoming dev-home cleanup coverage.                                                              |
+| `apps/web/vite.config.ts`                                    | Keep fork test-mode warmup exclusion, browser dependency setup and checkout-specific test port. Add upstream node_modules watch exclusion for bundled dev/build watchers and preserve dev warmup.                                              |
+
+No migration was added in this batch. The complete installed migration manifest and files, including 089 ScheduledTaskSection with `section_id`, 090 ProjectSectionSortOrder, and appended upstream 091/092, are unchanged. No shipped migration is renamed or renumbered.
+
+### Integration checks
+
+Upstream fix #35728 is retained: `Sqlite.ts` enables `writerWorker: true`; the shared SQLite client performs writes and checkpoints off the event loop. These production files match fetched upstream exactly. Existing fork migration numbering and reconciliation remain unchanged. The merged FoundationPersistence test retains the fork's lazy `Effect.matchEffect` callback correction.
+
+The first install succeeded with the automatically merged lockfile. No regeneration or independent dependency upgrade was needed. The initial focused SQLite/context run had 90 passes, one existing skip, and one budget mismatch. The budget was updated to the measured catalog above without editing model-facing text.
+
+Typechecking identified a missing fork-specific environment color in upstream's new draft-routing browser fixture; supply a fixture color. Upstream's new Android RefreshControl rule also applies to two fork-only usage screens; route both through the new shared wrapper, preserving refresh behavior outside bottom sheets. These are integration corrections, not new features or lint suppressions.
+
+Verification logs are retained under this worktree's ignored `.t3/night-merge/`. Full results and baseline comparisons follow in the closing verification commit. Browser-panel tools are absent in this session, so the `test-t3-app` manual-client route cannot run. No dev server is started and no live data is seeded. Automated browser-component tests use the existing worktree-local Playwright binaries.

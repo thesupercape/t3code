@@ -10,15 +10,7 @@ import {
 } from "@t3tools/client-runtime/publicResetHistory";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { refreshCodexMonitor } from "@t3tools/client-runtime/usageRefresh";
-import {
-  AppState,
-  Linking,
-  Pressable,
-  RefreshControl,
-  ScrollView,
-  Switch,
-  View,
-} from "react-native";
+import { AppState, Linking, Pressable, ScrollView, Switch, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { formatTokens, formatUsd, makeWindow } from "@t3tools/shared/usageFormat";
 import {
@@ -33,6 +25,7 @@ import {
   type QuotaValueSnapshot,
 } from "@t3tools/shared/usageQuota";
 import { AppText as Text } from "../../components/ui/AppText";
+import { RefreshControl } from "../../components/ui/RefreshControl";
 import { NativeStackScreenOptions } from "../../native/StackHeader";
 import { useUsage } from "../../state/usage";
 

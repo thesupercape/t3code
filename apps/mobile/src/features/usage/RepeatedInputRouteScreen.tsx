@@ -2,7 +2,8 @@ import { useNavigation } from "@react-navigation/native";
 import { mergeRepeatedInputSummaries } from "@t3tools/shared/usageRepeatedInput";
 import { makeWindow } from "@t3tools/shared/usageFormat";
 import { useMemo, useState } from "react";
-import { Platform, Pressable, RefreshControl, ScrollView, View } from "react-native";
+import { Platform, Pressable, ScrollView, View } from "react-native";
+import { RefreshControl } from "../../components/ui/RefreshControl";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppBar } from "../../components/ui/AppBar";
