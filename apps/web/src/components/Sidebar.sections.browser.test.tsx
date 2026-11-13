@@ -18,6 +18,7 @@ import { __setClientSettingsForTests, getClientSettings } from "../hooks/useSett
 import { useProjects, useQuietThreadShells, useServerConfigs } from "../state/entities";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useUiStateStore } from "../uiStateStore";
+import { useSectionLinkStore } from "../sectionLinkStore";
 import { makeThreadFixture } from "../test-fixtures";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import Sidebar from "./Sidebar";
@@ -53,7 +54,16 @@ describe("sidebar project sections", () => {
     const previousSettings = getClientSettings();
     stack.defer(() => __setClientSettingsForTests(previousSettings));
     const previousScope = useUiStateStore.getState().sidebarEnvironmentScopeId;
-    stack.defer(() => useUiStateStore.setState({ sidebarEnvironmentScopeId: previousScope }));
+    const previousProjectScope = useUiStateStore.getState().sidebarProjectScopeKeys;
+    stack.defer(() =>
+      useUiStateStore.setState({
+        sidebarEnvironmentScopeId: previousScope,
+        sidebarProjectScopeKeys: previousProjectScope,
+      }),
+    );
+    const previousSectionTarget = useSectionLinkStore.getState().target;
+    stack.defer(() => useSectionLinkStore.setState({ target: previousSectionTarget }));
+    useSectionLinkStore.setState({ target: null });
     useUiStateStore.setState({ sidebarEnvironmentScopeId: "all" });
     __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, boringSidebarEnabled: false });
     const environmentId = EnvironmentId.make("environment-test");
@@ -94,6 +104,13 @@ describe("sidebar project sections", () => {
         id: ThreadId.make("other"),
         title: "Different work",
         sectionId: "alpha",
+      }),
+      makeThreadFixture({
+        environmentId,
+        projectId,
+        id: ThreadId.make("unsorted"),
+        title: "Unsorted work",
+        sectionId: null,
       }),
     ];
     vi.mocked(useProjects).mockImplementation(() => [project]);
@@ -190,6 +207,82 @@ describe("sidebar project sections", () => {
     expect(project.sectionSortOrder).toBe("recent");
     expect(project.sections?.every((section) => section.sidebarOrder === undefined)).toBe(true);
     expect(order()).toEqual(["alpha", "zulu", "unsorted"]);
+
+    using scroll = vi.spyOn(Element.prototype, "scrollIntoView");
+    await userEvent.fill(search, "zulu");
+    const header = screen.getByRole("button", { name: "Go to section Zulu", exact: true });
+    await expect.element(header).toBeVisible();
+    header.element().focus();
+    await userEvent.keyboard("{Enter}");
+    await vi.waitFor(() => {
+      expect(screen.router!.state.location.pathname).toBe("/section/zulu");
+      expect(useSectionLinkStore.getState().target).toEqual({
+        environmentId,
+        projectId,
+        sectionId: "zulu",
+      });
+    });
+    await expect.element(search).toHaveValue("");
+    await expect
+      .element(screen.getByRole("button", { name: "Collapse Zulu section" }))
+      .toBeVisible();
+    expect(scroll.mock.contexts).toContain(
+      screen.container.querySelector('[data-project-section="zulu"]'),
+    );
+    expect(project.sections?.find((section) => section.id === "zulu")?.collapsed).toBe(true);
+
+    await act(() => screen.router!.navigate({ to: "/" }));
+    await expect.element(search).toHaveValue("");
+    await userEvent.fill(search, "alpha");
+    await userEvent.click(screen.getByRole("button", { name: "Go to section Alpha", exact: true }));
+    await vi.waitFor(() => expect(useSectionLinkStore.getState().target?.sectionId).toBe("alpha"));
+    await expect.element(search).toHaveValue("");
+
+    await userEvent.fill(search, "unsorted");
+    await expect.element(screen.getByText("Workroom / Unsorted", { exact: true })).toBeVisible();
+    await expect
+      .element(screen.getByRole("button", { name: "Go to section Unsorted" }))
+      .not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("option", { name: /Unsorted work/ }));
+    await vi.waitFor(() =>
+      expect(screen.router!.state.location.pathname).toBe("/environment-test/unsorted"),
+    );
+    await expect.element(search).toHaveValue("");
+    expect(useSectionLinkStore.getState().target).toBeNull();
+
+    project = {
+      ...project,
+      sections: [
+        ...project.sections!,
+        { id: "empty", name: "Empty child", parentSectionId: "zulu", collapsed: true },
+      ],
+    };
+    await screen.rerender(ui());
+    await userEvent.fill(search, "empty child");
+    await expect.element(screen.getByRole("option")).not.toBeInTheDocument();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Go to section Empty child", exact: true }),
+    );
+    await vi.waitFor(() =>
+      expect(useSectionLinkStore.getState().target).toEqual({
+        environmentId,
+        projectId,
+        sectionId: "empty",
+        parentSectionId: "zulu",
+      }),
+    );
+    await expect.element(search).toHaveValue("");
+    await expect
+      .element(screen.getByRole("button", { name: "Collapse Zulu section" }))
+      .toBeVisible();
+    await expect
+      .element(screen.getByRole("button", { name: "Collapse Empty child section" }))
+      .toBeVisible();
+    expect(scroll.mock.contexts).toContain(
+      screen.container.querySelector('[data-project-section="empty"]'),
+    );
+    expect(useUiStateStore.getState().sidebarEnvironmentScopeId).toBe(environmentId);
+    expect(project.sections?.find((section) => section.id === "empty")?.collapsed).toBe(true);
   });
   it.each(["folder", "project", "section"] as const)("opens %s schedules", async (menu) => {
     const sections = menu !== "folder";

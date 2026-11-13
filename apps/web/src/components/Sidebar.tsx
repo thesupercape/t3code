@@ -3809,13 +3809,39 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             data-project-section={group.id ?? "unsorted"}
                             className="pt-2"
                           >
-                            <div
-                              className={
-                                "px-2 py-1 text-xs font-medium text-sidebar-muted-foreground"
-                              }
-                            >
-                              {project.title} / {group.name}
-                            </div>
+                            {group.id !== null ? (
+                              <button
+                                type="button"
+                                aria-label={`Go to section ${group.name}`}
+                                className="w-full cursor-pointer rounded-md px-2 py-1 text-left text-xs font-medium text-sidebar-muted-foreground outline-none hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                                onClick={async () => {
+                                  clearThreadSearch();
+                                  await router.navigate({
+                                    to: "/section/$sectionId",
+                                    params: { sectionId: group.id },
+                                  });
+                                  const ui = useUiStateStore.getState();
+                                  ui.setSidebarEnvironmentScopeId(project.environmentId);
+                                  ui.setSidebarProjectScopeKeys([]);
+                                  useSectionLinkStore.setState({
+                                    target: {
+                                      environmentId: project.environmentId,
+                                      projectId: project.id,
+                                      sectionId: group.id,
+                                      ...("parentSectionId" in group && group.parentSectionId
+                                        ? { parentSectionId: group.parentSectionId }
+                                        : {}),
+                                    },
+                                  });
+                                }}
+                              >
+                                {project.title} / {group.name}
+                              </button>
+                            ) : (
+                              <div className="px-2 py-1 text-xs font-medium text-sidebar-muted-foreground">
+                                {project.title} / {group.name}
+                              </div>
+                            )}
                             <ul role={"presentation"}>
                               {group.threads.map((thread) =>
                                 renderSearchResult(
