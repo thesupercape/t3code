@@ -1424,8 +1424,11 @@ describe("SSH launch during desktop update", () => {
         marker: { startedAt: 0, expiresAt: 60_000 },
       });
       assert.deepEqual(result.output, { remotePort: 5999, serverKind: "managed" });
-      assert.isAtLeast(result.now, 60_000);
-      assert.isAtMost(result.now, 61_000);
+      const startedAt = Number(
+        result.events.find((event) => event.startsWith("start "))?.slice("start ".length),
+      );
+      assert.isAtLeast(startedAt, 60_000);
+      assert.isAtMost(startedAt, 61_000);
       assert.isTrue(result.markerExists, "an expired marker is ignored, not deleted");
       assert.equal(result.events.filter((event) => event.startsWith("start ")).length, 1);
     }),
