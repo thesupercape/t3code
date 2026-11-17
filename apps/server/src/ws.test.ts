@@ -2604,8 +2604,10 @@ it.effect("ACP session RPCs list a thread missing its history and repair it on i
           Effect.sync(() => repaired.push(threadId)).pipe(Effect.as(1)),
       }),
     ).pipe(
+      Layer.provide(Layer.succeed(SqlClient.SqlClient, sql)),
       Layer.provideMerge(Layer.fresh(layerConfigSources)),
-      Layer.provideMerge(Layer.succeed(SqlClient.SqlClient, sql)),
+      // The config sources bring their own database; the seeded one must win.
+      Layer.merge(Layer.succeed(SqlClient.SqlClient, sql)),
     );
     const services = AcpRegistrySessions.layer.pipe(Layer.provideMerge(dependencies));
     const client = yield* RpcTest.makeClient(acpSessionRpcs).pipe(

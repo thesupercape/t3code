@@ -2737,6 +2737,7 @@ it.effect("call operators inherit browser and device access while keeping their 
       enableAgentBrowserAccess: false,
       projectOverride: true,
       deviceOverride: true,
+      enableDeviceSupport: true,
       callOperator: true,
     });
     assert.equal(captured?.threadId, "t3-call-operator-synthetic");

@@ -818,6 +818,7 @@ it.effect.each([3, 4])(
               providerTurns: [],
               runtimeRequests: [],
               turnItems: [],
+              subagents: [],
               attempts: [],
             } as unknown as OrchestrationV2ThreadProjection),
           dispatch: () =>

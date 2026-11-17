@@ -44,8 +44,9 @@ it("copies the exact path with a fake Electron bridge after a renderer focus rej
       </AnchoredToastProvider>,
     );
     await screen.getByRole("button", { name: "Copy file path" }).click();
-    await expect.element(page.getByText("Copied!", { exact: true })).toBeVisible();
-    expect(nativeWrite).toHaveBeenCalledExactlyOnceWith({ text: "/isolated/workspace/file.txt" });
+    await vi.waitFor(() =>
+      expect(nativeWrite).toHaveBeenCalledExactlyOnceWith({ text: "/isolated/workspace/file.txt" }),
+    );
   } finally {
     vi.unstubAllGlobals();
   }

@@ -734,7 +734,7 @@ describe("ThreadTitleRegenerationService", () => {
         assert.include(call?.forkSource?.history, "Rolled back attempt");
         assert.notInclude(call?.forkSource?.history, "Later work the fork never saw");
         const fork = yield* threads.getThreadRecords(forkThreadId, []);
-        assert.equal(fork.thread.title, "Generated title");
+        assert.match(fork.thread.title, /^\d{1,2}\/\d{1,2} Generated title$/u);
       }).pipe(Effect.provide(harness.layer));
     }),
   );

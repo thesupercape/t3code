@@ -633,7 +633,7 @@ it.effect.each(["continue", "held", "late"] as const)(
       yield* recovery.reconcile("startup");
       assert.deepEqual(
         committed?.effects.map((effect) => effect.request),
-        [{ type: "provider-runtime.continue", sourceRunId: runId }],
+        [{ type: "provider-runtime.continue", sourceRunId: runId, processLossCount: 1 }],
       );
     }),
 );

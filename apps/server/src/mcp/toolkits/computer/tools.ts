@@ -65,8 +65,12 @@ export const hasCurrentComputerCapability = (): boolean => {
   return invocation._tag === "Some" && invocation.value.capabilities.has("computer");
 };
 
+const computerEnabled = McpInvocationContext.hiddenFromOutsideClientsUnless(
+  hasCurrentComputerCapability,
+);
+
 const computerTool = <T extends Tool.Any>(tool: T): T =>
-  tool.annotate(McpSchema.EnabledWhen, hasCurrentComputerCapability) as T;
+  tool.annotate(McpSchema.EnabledWhen, computerEnabled) as T;
 
 export const ComputerStartTool = computerTool(
   idempotentChromeTool(

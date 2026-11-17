@@ -202,6 +202,18 @@ export const hiddenFromOutsideClients = (): boolean => {
   return scope === undefined || scope.thread !== undefined;
 };
 
+const outsideClientHiders = new WeakSet<() => boolean>([hiddenFromOutsideClients]);
+
+/** Narrows `hiddenFromOutsideClients` further; `McpToolAccess` accepts the result as thread-bound. */
+export const hiddenFromOutsideClientsUnless = (enabled: () => boolean): (() => boolean) => {
+  const predicate = () => hiddenFromOutsideClients() && enabled();
+  outsideClientHiders.add(predicate);
+  return predicate;
+};
+
+export const hidesFromOutsideClients = (enabledWhen: unknown): boolean =>
+  typeof enabledWhen === "function" && outsideClientHiders.has(enabledWhen as () => boolean);
+
 /** `McpSchema.EnabledWhen` for tools that only serve links, hidden while the beta is off. */
 export const hiddenWhileLinksOff = (): boolean => {
   const fiber = Fiber.getCurrent();

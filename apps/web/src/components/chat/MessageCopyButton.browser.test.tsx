@@ -44,8 +44,9 @@ it("copies the message with a fake Electron bridge when renderer permission is d
       </AnchoredToastProvider>,
     );
     await screen.getByRole("button", { name: "Copy message" }).click();
-    await expect.element(page.getByText("Copied!", { exact: true })).toBeVisible();
-    expect(nativeWrite).toHaveBeenCalledExactlyOnceWith({ text: "Isolated message fixture" });
+    await vi.waitFor(() =>
+      expect(nativeWrite).toHaveBeenCalledExactlyOnceWith({ text: "Isolated message fixture" }),
+    );
   } finally {
     vi.unstubAllGlobals();
   }

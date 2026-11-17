@@ -693,6 +693,7 @@ const renamedClaudeSessionTitles = (options: { readonly renameDuringStartup: boo
         commandId: CommandId.make("rename"),
         threadId,
         title: "Renamed title",
+        renameTitle: true,
       });
       if (options.renameDuringStartup) {
         const starting = yield* worker.drain().pipe(Effect.forkScoped);

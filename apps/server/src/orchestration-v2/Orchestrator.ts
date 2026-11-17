@@ -728,6 +728,11 @@ function pendingThreadTitleGenerationEffect(
 // Clients seed a new thread with its first message, and empty threads start as "New thread" or
 // an agent's placeholder. Any other title on a thread without messages was chosen on purpose.
 // Forks and side chats are titled from their source history instead.
+function isPlaceholderOrUntitled(title: string): boolean {
+  const trimmed = title.trim();
+  return trimmed.length === 0 || trimmed === "New thread" || isPlaceholderThreadTitle(trimmed);
+}
+
 function hasTitleSetBeforeFirstMessage(
   thread: OrchestrationV2AppThread,
   titleSeed: string | undefined,
@@ -7120,8 +7125,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       !hasTitleSetBeforeFirstMessage(projection.thread, command.titleSeed);
     if (
       !isNativeMaintenanceCommand(command) &&
-      projection.thread.initialTitleGenerationPending === true &&
-      (seedsUntitledThread || (command.createdBy === "user" && (yield* onlyMaintenanceHistory)))
+      // Existing titles change only through creation-owned generation; a placeholder may take its seed.
+      ((seedsUntitledThread &&
+        (projection.thread.initialTitleGenerationPending === true ||
+          isPlaceholderOrUntitled(projection.thread.title))) ||
+        (projection.thread.initialTitleGenerationPending === true &&
+          command.createdBy === "user" &&
+          (yield* onlyMaintenanceHistory)))
     ) {
       const now = yield* DateTime.now;
       const thread: OrchestrationV2AppThread = {

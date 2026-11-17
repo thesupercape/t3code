@@ -1010,7 +1010,8 @@ export const make = Effect.gen(function* () {
     const flag = USAGE_PARSER_REVISION;
     if (scanStore.readFlag(flag) !== undefined) return;
     for (const [filePath, meta] of scanStore.index()) {
-      if (meta.provider !== "codex" && meta.provider !== "claude") continue;
+      if (meta.provider !== "codex" && meta.provider !== "claude" && meta.provider !== "grok")
+        continue;
       const entry = scanStore.load(filePath);
       if (entry === undefined) continue;
       const { codexState: _legacyState, ...retained } = entry;

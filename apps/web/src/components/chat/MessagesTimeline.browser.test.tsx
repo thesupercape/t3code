@@ -81,6 +81,9 @@ vi.mock(import("~/state/query"), async (original) => ({
   })) as never,
 }));
 
+// The shared query stub carries pull request data, not feedback records.
+vi.mock("./MessageFeedbackButtons", () => ({ MessageFeedbackButtons: () => null }));
+
 const stubbedAsset = vi.hoisted(() => ({ url: "" }));
 vi.mock(import("~/assets/assetUrls"), async (original) => {
   const actual = await original();

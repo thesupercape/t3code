@@ -1885,7 +1885,8 @@ it.effect("restores edits to skip-worktree files whose checkpoint content matche
     yield* fileSystem.writeFileString(skippedPath, "later\n");
 
     assert.isTrue(
-      yield* driver.checkpoints.restoreCheckpoint({ cwd, checkpointRef, fallbackToHead: false }),
+      (yield* driver.checkpoints.restoreCheckpoint({ cwd, checkpointRef, fallbackToHead: false }))
+        .restored,
     );
 
     assert.strictEqual(yield* fileSystem.readFileString(skippedPath), "original\n");
@@ -1936,11 +1937,11 @@ it.effect("sparse restore rewrites manual skip-worktree files and keeps exclusio
 
     for (const restoreCwd of [captureCwd, cwd]) {
       assert.isTrue(
-        yield* driver.checkpoints.restoreCheckpoint({
+        (yield* driver.checkpoints.restoreCheckpoint({
           cwd: restoreCwd,
           checkpointRef,
           fallbackToHead: false,
-        }),
+        })).restored,
       );
       assert.strictEqual(yield* fs.readFileString(path.join(cwd, "in/skipped")), "original\n");
       assert.strictEqual(yield* fs.readFileString(path.join(cwd, "in/s space")), "original\n");
@@ -1996,11 +1997,11 @@ it.effect("restores and deletes checkpoints inside populated submodules", () =>
       yield* fileSystem.writeFileString(`${file}.added`, "new\n");
     }
     assert.isTrue(
-      yield* driver.checkpoints.restoreCheckpoint({
+      (yield* driver.checkpoints.restoreCheckpoint({
         cwd: root,
         checkpointRef,
         fallbackToHead: false,
-      }),
+      })).restored,
     );
 
     assert.deepStrictEqual(

@@ -91,6 +91,8 @@ const providers = Atom.make<ReadonlyArray<ServerProvider>>([
     checkedAt: "2026-11-11T00:00:00.000Z",
     models: [
       { slug: "gpt-5.4", name: "GPT-5.4", isCustom: false, capabilities: null, isDefault: true },
+      // The thread fixture's model, named as its slug like an unlisted model.
+      { slug: "gpt-5.5", name: "gpt-5.5", isCustom: false, capabilities: null },
     ],
     skills: [],
     slashCommands: [],
@@ -216,7 +218,9 @@ vi.mock(import("../../state/use-atom-command"), () => ({
   useAtomCommand: ((command: unknown) =>
     command === serverEnvironment.upsertScheduledTask
       ? commands.upsert
-      : commands.setEnabled) as never,
+      : command === serverEnvironment.deleteScheduledTask
+        ? (input: unknown) => state.remove({}, input)
+        : commands.setEnabled) as never,
 }));
 vi.mock(import("../../state/session"), async (original) => ({
   ...(await original()),

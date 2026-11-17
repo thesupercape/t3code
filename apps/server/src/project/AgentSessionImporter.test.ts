@@ -289,7 +289,7 @@ const makeImporter = Effect.fn(function* (
   return {
     run: importer.importRecentAgentThreads({
       projectId,
-      expectedWorkspaceRoot: "/workspace/project",
+      expectedWorkspaceRoot: realScan?.workspaceRoot ?? "/workspace/project",
       ...(selection ? { selectedCodexThreads: selection.input } : {}),
     }),
     importNativeHistory: importer.importNativeHistory,
