@@ -185,28 +185,61 @@ describe("launch-t3-code-macos", () => {
     assert.deepEqual(result.trim().split(/\r?\n/), ["100", "200"]);
   });
 
+  const snapshotState = (thread: Record<string, unknown>) => {
+    const parser = source.match(/\| node -e '([\s\S]*?)'\)/)?.[1];
+    assert.isString(parser);
+    return NodeChildProcess.execFileSync(process.execPath, ["-e", parser!], {
+      input: JSON.stringify({
+        environmentId: "synthetic",
+        threadCount: 1,
+        listPage: { nextOffset: null },
+        threads: [thread],
+      }),
+      encoding: "utf8",
+    });
+  };
+  const request = { id: "request", kind: "user_input", createdAt: "2026-11-17T08:26:11.616Z" };
+
   it.each(["preparing", "queued", "starting", "running", "waiting", "completed", "failed"])(
     "checks %s snapshot state even without an active run ID",
     (status) => {
-      const parser = source.match(/\| node -e '([\s\S]*?)'\)/)?.[1];
-      assert.isString(parser);
-      const output = NodeChildProcess.execFileSync(process.execPath, ["-e", parser!], {
-        input: JSON.stringify({
-          environmentId: "synthetic",
-          threadCount: 1,
-          listPage: { nextOffset: null },
-          threads: [{ status, activeRunId: null, pendingRuntimeRequest: null }],
-        }),
-        encoding: "utf8",
-      });
       assert.equal(
-        output,
+        snapshotState({ status, activeRunId: null, pendingRuntimeRequest: null }),
         ["completed", "failed"].includes(status)
           ? "synthetic||idle"
           : "synthetic||busy:active run or pending request",
       );
     },
   );
+
+  it.each([
+    { pending: { ...request, blocking: false }, state: "idle" },
+    { pending: { ...request, blocking: true }, state: "busy:active run or pending request" },
+    {
+      pending: { ...request, kind: "approval", blocking: true },
+      state: "busy:active run or pending request",
+    },
+    { pending: request, state: "busy:active run or pending request" },
+  ])(
+    "restarts past a pending request only when it is answered by message: $pending",
+    ({ pending, state }) => {
+      assert.equal(
+        snapshotState({ status: "completed", activeRunId: null, pendingRuntimeRequest: pending }),
+        `synthetic||${state}`,
+      );
+    },
+  );
+
+  it("keeps a running thread busy even when its question is answered by message", () => {
+    assert.equal(
+      snapshotState({
+        status: "running",
+        activeRunId: "run",
+        pendingRuntimeRequest: { ...request, blocking: false },
+      }),
+      "synthetic||busy:active run or pending request",
+    );
+  });
 
   it("is valid bash without executing the deployment", () => {
     NodeChildProcess.execFileSync("/bin/bash", ["-n", scriptPath]);

@@ -68,6 +68,20 @@ def snapshot(home, destination):
         threads = 'orchestration_v2_projection_threads'
         if threads in tables:
             copied.execute(f"UPDATE {threads} SET deleted_at='2000-01-01T00:00:00Z'")
+        # Startup cleanup deletes a deleted thread's checkpoint refs in its real repository,
+        # so the copy must not name any real folder.
+        detached = str(destination / 'detached-workspaces')
+        if threads in tables:
+            copied.execute(f"UPDATE {threads} SET payload_json=json_set(payload_json, '$.worktreePath', NULL) "
+                           "WHERE json_valid(payload_json) AND json_extract(payload_json, '$.worktreePath') IS NOT NULL")
+        scopes = 'orchestration_v2_projection_checkpoint_scopes'
+        if scopes in tables:
+            copied.execute(f"UPDATE {scopes} SET payload_json=json_set(payload_json, '$.cwd', ?) "
+                           "WHERE json_valid(payload_json) AND json_extract(payload_json, '$.cwd') IS NOT NULL", (detached,))
+        if 'projection_projects' in tables:
+            copied.execute("UPDATE projection_projects SET workspace_root=? || '/' || project_id", (detached,))
+        if 'projection_threads' in tables:
+            copied.execute('UPDATE projection_threads SET worktree_path=NULL')
         for table in ('scheduled_tasks', 'orchestration_v2_effect_outbox',
                       'orchestration_v2_thread_launch_workflows', 'provider_session_runtime',
                       'auth_sessions', 'auth_pairing_links', 'peer_environment_links'):

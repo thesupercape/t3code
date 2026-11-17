@@ -368,8 +368,10 @@ agent_snapshot() {
         if (!thread || typeof thread !== "object") process.exit(2);
         if ("activeRunId" in thread) {
           if (!["preparing", "queued", "starting", "running", "waiting", "idle", "completed", "failed", "interrupted", "cancelled", "rolled_back"].includes(thread.status)) process.exit(2);
+          // A question answered by a new message survives restart; a live request needs its process.
           if (["preparing", "queued", "starting", "running", "waiting"].includes(thread.status) ||
-              thread.activeRunId !== null || thread.pendingRuntimeRequest !== null) state = "busy:active run or pending request";
+              thread.activeRunId !== null ||
+              (thread.pendingRuntimeRequest !== null && thread.pendingRuntimeRequest.blocking !== false)) state = "busy:active run or pending request";
           continue;
         }
         if (thread.hasPendingApprovals !== true && thread.hasPendingApprovals !== false) process.exit(2);

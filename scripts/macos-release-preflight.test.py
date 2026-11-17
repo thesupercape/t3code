@@ -50,7 +50,11 @@ class PreflightTests(unittest.TestCase):
             with sqlite3.connect(database) as db:
                 db.executescript("""
                     CREATE TABLE orchestration_v2_projection_threads (thread_id TEXT, deleted_at TEXT, payload_json TEXT);
-                    INSERT INTO orchestration_v2_projection_threads VALUES ('real-history', NULL, '{"title":"kept"}');
+                    INSERT INTO orchestration_v2_projection_threads VALUES ('real-history', NULL, '{"title":"kept","worktreePath":"/real/worktree"}');
+                    CREATE TABLE orchestration_v2_projection_checkpoint_scopes (scope_id TEXT, payload_json TEXT);
+                    INSERT INTO orchestration_v2_projection_checkpoint_scopes VALUES ('scope', '{"cwd":"/real/repo"}');
+                    CREATE TABLE projection_projects (project_id TEXT, workspace_root TEXT);
+                    INSERT INTO projection_projects VALUES ('project', '/real/repo');
                     CREATE TABLE scheduled_tasks (id TEXT);
                     INSERT INTO scheduled_tasks VALUES ('must-not-run');
                     CREATE TABLE orchestration_v2_effect_outbox (id TEXT);
@@ -67,11 +71,17 @@ class PreflightTests(unittest.TestCase):
                 row = db.execute('SELECT thread_id, deleted_at, payload_json FROM orchestration_v2_projection_threads').fetchone()
                 self.assertEqual(row[0], 'real-history')
                 self.assertIsNotNone(row[1])
-                self.assertEqual(json.loads(row[2]), {'title': 'kept'})
+                self.assertEqual(json.loads(row[2]), {'title': 'kept', 'worktreePath': None})
+                # Startup cleanup on the copy must not reach real repositories' checkpoint refs.
+                detached = str(destination / 'detached-workspaces')
+                self.assertEqual(db.execute('SELECT workspace_root FROM projection_projects').fetchone()[0], detached + '/project')
+                cwd = json.loads(db.execute('SELECT payload_json FROM orchestration_v2_projection_checkpoint_scopes').fetchone()[0])['cwd']
+                self.assertEqual(cwd, detached)
                 self.assertEqual(db.execute('SELECT count(*) FROM scheduled_tasks').fetchone()[0], 0)
                 self.assertEqual(db.execute('SELECT count(*) FROM orchestration_v2_effect_outbox').fetchone()[0], 0)
             with sqlite3.connect(database) as db:
                 self.assertIsNone(db.execute('SELECT deleted_at FROM orchestration_v2_projection_threads').fetchone()[0])
+                self.assertEqual(db.execute('SELECT workspace_root FROM projection_projects').fetchone()[0], '/real/repo')
                 self.assertEqual(db.execute('SELECT count(*) FROM scheduled_tasks').fetchone()[0], 1)
             self.assertFalse((destination / 'userdata/connection-catalog.json').exists())
             self.assertFalse((destination / 'userdata/secrets').exists())

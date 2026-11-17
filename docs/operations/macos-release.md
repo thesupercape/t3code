@@ -13,7 +13,11 @@ SSH connection. Both deployers require at least 20 GiB projected free space
 and refuse active or unknown turn state. Their read-only SQLite checks cover
 both legacy sessions in `state.sqlite` and current orchestration runs in the
 separate `statev2.sqlite`. A missing or incomplete current run schema blocks
-installation. On the first upgrade, capacity admission includes the physical
+installation. The desktop launcher does not wait on a question an agent left
+for a later message (`blocking: false` in `t3 agent snapshot`): startup keeps
+it pending and its answer starts a new turn. The copied-state preflight
+detaches project and checkpoint folders, because startup cleanup deletes a
+deleted chat's checkpoint refs in its real repository. On the first upgrade, capacity admission includes the physical
 legacy database backup made by `initializeV2Database`, plus its WAL and a
 metadata reserve. Migration writes require additional headroom; this estimate
 is a minimum, and admission does not prove the final migration footprint.
