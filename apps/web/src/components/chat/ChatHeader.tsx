@@ -444,9 +444,9 @@ export const ChatHeader = memo(function ChatHeader({
           </Button>
         </div>
       ) : null}
-      {connectClient ? (
+      {connectClient || isServerThread ? (
         <div className="flex shrink-0 items-center gap-1">
-          <SeeInConnectButton client={connectClient} />
+          {connectClient ? <SeeInConnectButton client={connectClient} /> : null}
           {isServerThread ? (
             <SendToConnectButton
               client={connectClient}

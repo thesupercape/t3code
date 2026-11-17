@@ -21,7 +21,7 @@ export type ConnectList = (typeof CONNECT_LISTS)[number]["id"];
 const DEFAULT_CONNECT_LIST: ConnectList = "tasks";
 
 export interface ConnectClient {
-  /** Remembers her list choice; the section name she sees. */
+  /** Shares the list choice across sections for the same existing client identity. */
   readonly key: string;
   readonly label: string;
   readonly code?: string;
@@ -40,6 +40,17 @@ export function connectClientForSection(
   const section = sections.find((entry) => entry.id === sectionId);
   if (!section) return null;
   const clientName = resolveProjectSectionContext(sections, section.id).scope.clientName?.trim();
+  // Nested work sections share their parent client's identity and list choice.
+  if (!SECTION_NAME.test(section.name.trim()) && !clientName && section.parentSectionId) {
+    const seen = new Set([section.id]);
+    let parent = sections.find((entry) => entry.id === section.parentSectionId);
+    while (parent && !seen.has(parent.id)) {
+      seen.add(parent.id);
+      if (SECTION_NAME.test(parent.name.trim()))
+        return connectClientForSection(sections, parent.id);
+      parent = sections.find((entry) => entry.id === parent?.parentSectionId);
+    }
+  }
   const match = SECTION_NAME.exec(section.name.trim());
   const hasCode = match !== null && CLIENT_CODE.test(match[2]!);
   const code = hasCode ? `${match[1]} ${match[2]}` : undefined;
@@ -50,7 +61,7 @@ export function connectClientForSection(
     : undefined;
   if (!code && !clientName) return null;
   return {
-    key: section.name.trim(),
+    key: clientName ? `client:${clientName}` : `code:${code}`,
     label: section.name.trim(),
     ...(code ? { code } : {}),
     ...(name ? { name } : {}),
@@ -78,10 +89,13 @@ export function connectRequestId(threadId: string, sentAt: number): string {
 }
 
 export function sendToConnectUrl(
-  client: ConnectClient,
+  client: ConnectClient | null,
   item: { readonly title: string; readonly chatUrl: string; readonly requestId: string },
+  list: ConnectList = "tasks",
 ): string {
-  const params = clientParams(client, "tasks");
+  const params = client
+    ? clientParams(client, list === "close" ? "close" : "tasks")
+    : new URLSearchParams({ choose: "1", list: "tasks" });
   params.set("add", "1");
   params.set("title", item.title.trim().slice(0, 250));
   params.set("chat", item.chatUrl);
@@ -114,7 +128,7 @@ export function connectListFor(
   picks: Readonly<Record<string, string>>,
   client: ConnectClient,
 ): ConnectList {
-  const pick = picks[client.key];
+  const pick = picks[client.key] ?? picks[client.label];
   return CONNECT_LISTS.some((list) => list.id === pick)
     ? (pick as ConnectList)
     : DEFAULT_CONNECT_LIST;

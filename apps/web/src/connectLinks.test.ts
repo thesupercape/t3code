@@ -25,7 +25,7 @@ const hashParams = (url: string) => {
 describe("connectClientForSection", () => {
   it("reads the firm code and client name from a client section", () => {
     expect(connectClientForSection([section("a", "HT FALR Faler Roofing")], "a")).toEqual({
-      key: "HT FALR Faler Roofing",
+      key: "code:HT FALR",
       label: "HT FALR Faler Roofing",
       code: "HT FALR",
       name: "Faler Roofing",
@@ -43,7 +43,7 @@ describe("connectClientForSection", () => {
         "c",
       ),
     ).toEqual({
-      key: "HT Miller Kalen",
+      key: "client:Kalen Miller",
       label: "HT Miller Kalen",
       name: "Miller Kalen",
       clientName: "Kalen Miller",
@@ -56,7 +56,7 @@ describe("connectClientForSection", () => {
       section("k", "Payables", { parentSectionId: "p" }),
     ];
     expect(connectClientForSection(sections, "k")).toEqual({
-      key: "Payables",
+      key: "client:Fictional Client LLC",
       label: "Payables",
       clientName: "Fictional Client LLC",
     });
@@ -111,6 +111,35 @@ describe("Connect links", () => {
       chat: "https://elora-1.taila26515.ts.net:3774/env/thread",
       request: requestId,
     });
+  });
+
+  it("carries a picked close list and lets an unfiled chat choose its client", () => {
+    expect(
+      hashParams(
+        sendToConnectUrl(
+          client,
+          { title: "Close", chatUrl: "https://t3.test/e/t", requestId: "send-1" },
+          "close",
+        ),
+      ).params.list,
+    ).toBe("close");
+    expect(
+      hashParams(
+        sendToConnectUrl(null, {
+          title: "Pick client",
+          chatUrl: "https://t3.test/e/t",
+          requestId: "send-2",
+        }),
+      ).params,
+    ).toMatchObject({ choose: "1", add: "1", list: "tasks" });
+    const sections = [
+      section("p", "HT FICT Fictional Client"),
+      section("k", "Payables", { parentSectionId: "p" }),
+    ];
+    expect(connectClientForSection(sections, "k")?.code).toBe("HT FICT");
+    expect(connectClientForSection(sections, "k")?.key).toBe(
+      connectClientForSection(sections, "p")?.key,
+    );
   });
 
   it("links back to the chat from any device", () => {

@@ -119,25 +119,34 @@ export function SendToConnectButton({
   threadId,
   title,
 }: {
-  client: ConnectClient;
+  client: ConnectClient | null;
   environmentId: string;
   threadId: string;
   title: string;
 }) {
+  const [list] = useConnectList(client ?? { key: "unfiled", label: "Choose client" });
   return (
     <Button
       variant="outline"
       size="xs"
       className="shrink-0"
-      aria-label={`Send to ${client.label} tasks in Connect`}
-      title={`${client.label} · ${connectListLabel("tasks")}`}
-      data-connect-send={client.key}
+      aria-label={client ? `Send to ${client.label} tasks in Connect` : "Send to Connect"}
+      title={
+        client
+          ? `${client.label} · ${connectListLabel(list === "close" ? "close" : "tasks")}`
+          : "Choose client in Connect"
+      }
+      data-connect-send={client?.key ?? "unfiled"}
       onClick={() => {
-        const url = sendToConnectUrl(client, {
-          title,
-          chatUrl: chatUrlForConnect(environmentId, threadId, window.location.origin),
-          requestId: connectRequestId(threadId, Date.now()),
-        });
+        const url = sendToConnectUrl(
+          client,
+          {
+            title,
+            chatUrl: chatUrlForConnect(environmentId, threadId, window.location.origin),
+            requestId: connectRequestId(threadId, Date.now()),
+          },
+          list,
+        );
         void openConnect(url);
       }}
     >

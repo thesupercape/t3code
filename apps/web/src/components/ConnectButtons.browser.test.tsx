@@ -65,14 +65,16 @@ function reset() {
   localStorage.removeItem(CONNECT_LIST_PICKS_KEY);
 }
 
-it("shows Connect buttons only in a client section's chat", async () => {
+it("opens clients in mapped chats and lets other chats choose the client", async () => {
   reset();
   await page.viewport(1280, 800);
   await using screen = await render(header("Otis systems"));
   await expect
     .element(screen.getByRole("button", { name: "Open Otis systems section" }))
     .toBeVisible();
-  expect(document.querySelector("[data-connect-see],[data-connect-send]")).toBeNull();
+  expect(document.querySelector("[data-connect-see]")).toBeNull();
+  await screen.getByRole("button", { name: "Send to Connect", exact: true }).click();
+  expect(params(opened[0]!)).toMatchObject({ choose: "1", title: "Reconcile October" });
   await screen.rerender(header("HT FICT Fictional Roofing"));
   await expect
     .element(screen.getByRole("button", { name: "See HT FICT Fictional Roofing in Connect" }))
@@ -107,7 +109,7 @@ it("opens the client's tasks in Connect, then the list she picks, and remembers 
   await page.getByRole("menuitemradio", { name: "Bank accounts" }).click();
   expect(params(opened[1]!).list).toBe("accounts");
   expect(JSON.parse(localStorage.getItem(CONNECT_LIST_PICKS_KEY) ?? "{}")).toEqual({
-    "HT FICT Fictional Roofing": "accounts",
+    "code:HT FICT": "accounts",
   });
 
   await screen.getByRole("button", { name: "See HT FICT Fictional Roofing in Connect" }).click();
@@ -131,4 +133,15 @@ it("sends one task per click, with the chat title and a link back to the chat", 
     chat: "https://elora-1.taila26515.ts.net:3774/connect-environment/connect-thread",
   });
   expect(sent.request).toMatch(/^t3-connect-thread-[a-z0-9]+$/);
+});
+
+it("uses the client's remembered close list when sending", async () => {
+  reset();
+  localStorage.setItem(CONNECT_LIST_PICKS_KEY, JSON.stringify({ "code:HT FICT": "close" }));
+  await page.viewport(1280, 800);
+  await using screen = await render(header("HT FICT Fictional Roofing"));
+  await screen
+    .getByRole("button", { name: "Send to HT FICT Fictional Roofing tasks in Connect" })
+    .click();
+  expect(params(opened[0]!).list).toBe("close");
 });
