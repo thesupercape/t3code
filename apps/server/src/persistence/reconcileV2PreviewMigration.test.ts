@@ -72,6 +72,15 @@ describe("V2 preview upgrade", () => {
         [90, "ProjectSectionSortOrder"],
         [91, "QueuedTurnInputIndex"],
         [92, "ProjectionProjectsCustomTitle"],
+        [93, "TurnItemTypeStatusIndex"],
+        [94, "ShellThreadReadIndexes"],
+        [95, "AuthConnectDevices"],
+        [96, "AuthConnectDeniedRequests"],
+        [97, "QueuedTurnInputIndexJsonValid"],
+        [98, "ProviderTurnAttemptIndex"],
+        [99, "TurnItemMessageOrdinalIndex"],
+        [100, "TurnItemInlineWorkOutput"],
+        [101, "RepairStaleTitleRegeneration"],
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
       assert.deepStrictEqual(yield* sql`SELECT * FROM orchestration_v2_legacy_imports`, imports);
@@ -187,6 +196,15 @@ describe("V2 preview upgrade", () => {
         [90, "ProjectSectionSortOrder"],
         [91, "QueuedTurnInputIndex"],
         [92, "ProjectionProjectsCustomTitle"],
+        [93, "TurnItemTypeStatusIndex"],
+        [94, "ShellThreadReadIndexes"],
+        [95, "AuthConnectDevices"],
+        [96, "AuthConnectDeniedRequests"],
+        [97, "QueuedTurnInputIndexJsonValid"],
+        [98, "ProviderTurnAttemptIndex"],
+        [99, "TurnItemMessageOrdinalIndex"],
+        [100, "TurnItemInlineWorkOutput"],
+        [101, "RepairStaleTitleRegeneration"],
       ]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );

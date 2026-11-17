@@ -101,6 +101,15 @@ import Migration0089 from "./Migrations/089_ScheduledTaskSection.ts";
 import Migration0090 from "./Migrations/090_ProjectSectionSortOrder.ts";
 import Migration0091 from "./Migrations/091_QueuedTurnInputIndex.ts";
 import Migration0092 from "./Migrations/092_ProjectionProjectsCustomTitle.ts";
+import Migration0093 from "./Migrations/093_TurnItemTypeStatusIndex.ts";
+import Migration0094 from "./Migrations/094_ShellThreadReadIndexes.ts";
+import Migration0095 from "./Migrations/095_AuthConnectDevices.ts";
+import Migration0096 from "./Migrations/096_AuthConnectDeniedRequests.ts";
+import Migration0097 from "./Migrations/097_QueuedTurnInputIndexJsonValid.ts";
+import Migration0098 from "./Migrations/098_ProviderTurnAttemptIndex.ts";
+import Migration0099 from "./Migrations/099_TurnItemMessageOrdinalIndex.ts";
+import Migration0100 from "./Migrations/100_TurnItemInlineWorkOutput.ts";
+import Migration0101 from "./Migrations/101_RepairStaleTitleRegeneration.ts";
 
 const migrationEntries = [
   [1, "OrchestrationEvents", Migration0001],
@@ -196,6 +205,15 @@ const migrationEntries = [
   [90, "ProjectSectionSortOrder", Migration0090],
   [91, "QueuedTurnInputIndex", Migration0091],
   [92, "ProjectionProjectsCustomTitle", Migration0092],
+  [93, "TurnItemTypeStatusIndex", Migration0093],
+  [94, "ShellThreadReadIndexes", Migration0094],
+  [95, "AuthConnectDevices", Migration0095],
+  [96, "AuthConnectDeniedRequests", Migration0096],
+  [97, "QueuedTurnInputIndexJsonValid", Migration0097],
+  [98, "ProviderTurnAttemptIndex", Migration0098],
+  [99, "TurnItemMessageOrdinalIndex", Migration0099],
+  [100, "TurnItemInlineWorkOutput", Migration0100],
+  [101, "RepairStaleTitleRegeneration", Migration0101],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);
@@ -283,11 +301,13 @@ export const runMigrations = Effect.fn("runMigrations")(function* ({
   toMigrationInclusive,
 }: RunMigrationsOptions = {}) {
   // The desktop waits past its readiness budget until the finished line follows this one.
-  if (yield* hasPendingMigrations()) yield* Effect.log(DATABASE_MIGRATIONS_STARTED_MESSAGE);
+  const hasPending = yield* hasPendingMigrations();
+  if (hasPending) yield* Effect.log(DATABASE_MIGRATIONS_STARTED_MESSAGE);
   const includesV2 =
     toMigrationInclusive === undefined || toMigrationInclusive >= FIRST_V2_MIGRATION_ID;
-  const forkMigrations = includesV2 ? yield* reconcileForkMigrations() : [];
-  const previewMigrations = includesV2 ? yield* reconcileV2PreviewMigration() : [];
+  // The reconciles take the write lock; CLI startup must not contend with the server for a no-op.
+  const forkMigrations = includesV2 && hasPending ? yield* reconcileForkMigrations() : [];
+  const previewMigrations = includesV2 && hasPending ? yield* reconcileV2PreviewMigration() : [];
   if (includesV2) {
     yield* assertV2MigrationsCanRun(toMigrationInclusive);
   }

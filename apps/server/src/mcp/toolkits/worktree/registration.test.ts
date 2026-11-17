@@ -46,6 +46,7 @@ import * as McpHttpServer from "../../McpHttpServer.ts";
 import * as McpSessionRegistry from "../../McpSessionRegistry.ts";
 import * as PreviewAutomationBroker from "../../PreviewAutomationBroker.ts";
 import * as PreviewBrowser from "../../../preview/PreviewBrowser.ts";
+import { EnvironmentThemeService } from "../../../environmentTheme.ts";
 
 const layerStubServices = Layer.mergeAll(
   Layer.mock(AssetSigner)({}),
@@ -80,6 +81,7 @@ const layerStubServices = Layer.mergeAll(
   Layer.mock(SourceControlRepositoryService.SourceControlRepositoryService)({}),
   Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
   Layer.mock(ThreadSearch.ThreadSearch)({}),
+  Layer.mock(EnvironmentThemeService)({}),
 );
 
 const ToolsListPayload = Schema.fromJsonString(

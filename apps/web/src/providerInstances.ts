@@ -68,6 +68,11 @@ export function codexThreadRuntimeLabel(entry: ProviderInstanceEntry | null): st
 export const canKeepExplicitProviderInstanceSelection = (entry: ProviderInstanceEntry): boolean =>
   entry.enabled && (entry.isAvailable || entry.useDesktopAppDaemon === true);
 
+/** Status dots share one corner per user, so a badge on one row can't move only that row's dot. */
+export function hasInstanceBadge(entries: ReadonlyArray<ProviderInstanceEntry>): boolean {
+  return entries.some((entry) => shouldShowInstanceBadge(entry, entries));
+}
+
 /** Disabled instances may retain ready status until reconciliation. */
 export function isProviderInstancePickerReady(entry: ProviderInstanceEntry): boolean {
   return (
