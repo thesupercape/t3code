@@ -20,6 +20,8 @@ import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Textarea } from "../ui/textarea";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
+import { connectClientForSection } from "../../connectLinks";
+import { SeeInConnectButton } from "../ConnectButtons";
 
 const scopeFields = [
   ["clientName", "Company"],
@@ -299,6 +301,7 @@ export function SectionPanel({
       </p>
     );
   const context = resolveProjectSectionContext(project.sections ?? [], sectionId);
+  const connectClient = connectClientForSection(project.sections ?? [], sectionId);
   const chats = threads.filter(
     (thread) =>
       thread.environmentId === project.environmentId &&
@@ -322,6 +325,11 @@ export function SectionPanel({
           <h2 className="break-words text-lg font-medium">
             {context.sections.map((entry) => entry.name).join(" › ")}
           </h2>
+          {connectClient ? (
+            <div className="mt-2">
+              <SeeInConnectButton client={connectClient} />
+            </div>
+          ) : null}
           <p className="mt-1 text-xs text-muted-foreground">
             Rules apply when a chat's next turn starts. Running work is not interrupted.
           </p>
