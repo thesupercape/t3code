@@ -371,6 +371,11 @@ describe("launch-t3-code-macos", () => {
     assert.include(source, "(( limit <= 90 )) || limit=90");
     assert.include(source, "local deadline=$((SECONDS + limit))");
     assert.include(source, "LIVE_HEALTH_DEADLINE=$((SECONDS + 60))");
+    const stage = source.indexOf('validate_app "$prepared" 1');
+    const stop = source.indexOf('RESTART_OLD_ON_FAILURE=1; stop_existing "$old"');
+    assert.isAbove(stage, 0);
+    assert.isBelow(stage, stop);
+    assert.isAbove(source.indexOf('mv "$prepared" "$new"'), stop);
     const storage = source.match(/storage\(\) \{[\s\S]*?\n\}/)?.[0];
     assert.isString(storage);
     const expired = NodeChildProcess.spawnSync(

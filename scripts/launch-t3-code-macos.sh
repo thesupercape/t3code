@@ -489,6 +489,7 @@ launch_verify() {
   # shell cannot reach the login keychain, so Electron safeStorage fails to decrypt the saved
   # connection catalog and remote environments silently disappear until a manual relaunch.
   env -u ELECTRON_RUN_AS_NODE -u NODE_OPTIONS -u T3CODE_BOOTSTRAP_FD -u T3CODE_DESKTOP_BOOTSTRAP_FD -u T3CODE_PARENT_PID -u VITE_DEV_SERVER_URL -u VITE_HTTP_URL -u VITE_WS_URL open -g -n -a "$APP_PATH" --env "T3CODE_HOME=$T3_HOME" --env "T3CODE_PORT=$SERVER_PORT" --env "T3CODE_BACKGROUND_LAUNCH=1" --stdout "$log" --stderr "$log" || { printf 'LaunchServices could not open %s\n' "$APP_PATH" >&2; return 1; }
+  local started=$SECONDS
   local deadline=$((SECONDS + limit))
   if (( LIVE_HEALTH_DEADLINE > 0 && LIVE_HEALTH_DEADLINE < deadline )); then deadline="$LIVE_HEALTH_DEADLINE"; fi
   for ((i=0; SECONDS<deadline; i++)); do root_pid="$(root "$exe")"
@@ -512,7 +513,7 @@ launch_verify() {
       fi
     fi
     sleep 1
-  done; printf 'app did not pass API health within %s seconds; see %s\n' "$limit" "$log" >&2; return 1
+  done; printf 'app did not pass API health after %s seconds (effective budget %s seconds); see %s\n' "$((SECONDS - started))" "$((deadline - started))" "$log" >&2; return 1
 }
 launch_previous() {
   LIVE_HEALTH_DEADLINE=0; WAIT_SECONDS=30
@@ -573,6 +574,16 @@ deploy() {
   storage startup "$T3_HOME/userdata" >>"$LOG_PATH" 2>&1 || fail "first-launch database copy would cross the 20 GiB floor"
   old="$(validate_app "$APP_PATH")"; record_environment_identity; space_gate "$T3_HOME"
   /usr/bin/python3 "$SOURCE_ROOT/scripts/macos-release-preflight.py" --app "$STAGED_APP" --home "$T3_HOME" --output "$RUN_DIR/preflight" || fail "candidate preflight failed; live app unchanged"
+  # Prepare immutable bundle bytes while the old app still serves requests. The
+  # private stage stays with this run on an idle refusal or interrupted prep.
+  local prepared="$RUN_DIR/staged/$(basename "$APP_PATH")"
+  app_parent="$(dirname "$APP_PATH")"; app_name="$(basename "$APP_PATH" .app)"
+  PREVIOUS_APP="$app_parent/.$app_name.previous.$RUN_ID.app"; new="$app_parent/.$app_name.new.$RUN_ID.app"
+  [[ ! -e "$PREVIOUS_APP" && ! -e "$new" ]] || fail "app staging path exists"
+  [[ "$(stat -f %d "$RUN_DIR")" == "$(stat -f %d "$app_parent")" ]] || fail "candidate stage must share the installed app volume"
+  mkdir -m 700 "$RUN_DIR/staged"
+  storage clone "$STAGED_APP" "$prepared" >>"$LOG_PATH" 2>&1 || fail "candidate staging APFS clone failed"
+  validate_app "$prepared" 1 >/dev/null
   idle_gate; backup_app; idle_gate
   trap deployment_exit EXIT
   storage startup "$T3_HOME/userdata" >>"$LOG_PATH" 2>&1 || fail "first-launch database copy would cross the 20 GiB floor"
@@ -587,9 +598,8 @@ deploy() {
     fi
   fi
   backup; space_gate "$T3_HOME"
-  app_parent="$(dirname "$APP_PATH")"; app_name="$(basename "$APP_PATH" .app)"
-  PREVIOUS_APP="$app_parent/.$app_name.previous.$RUN_ID.app"; new="$app_parent/.$app_name.new.$RUN_ID.app"
-  [[ ! -e "$PREVIOUS_APP" && ! -e "$new" ]] || fail "app staging path exists"; storage clone "$STAGED_APP" "$new" >>"$LOG_PATH" 2>&1 || fail "candidate staging APFS clone failed"; validate_app "$new" 1 >/dev/null; STAGED_APP="$new"; write_state ready-to-swap
+  [[ ! -e "$PREVIOUS_APP" && ! -e "$new" ]] || fail "app staging path exists"
+  mv "$prepared" "$new"; STAGED_APP="$new"; write_state ready-to-swap
   RESTART_OLD_ON_FAILURE=0; ROLLBACK_REQUIRED=1
   [[ -e "$T3_HOME/userdata/statev2.sqlite" ]] || FIRST_V2_START=1
   mv "$APP_PATH" "$PREVIOUS_APP"; write_state old-moved; mv "$STAGED_APP" "$APP_PATH"; write_state new-installed
