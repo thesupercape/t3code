@@ -15,6 +15,8 @@ import {
 } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { useSectionLinkStore } from "../../sectionLinkStore";
+import { connectClientForSection, type ConnectClient } from "../../connectLinks";
+import { SeeInConnectButton } from "../ConnectButtons";
 import { cn, randomUUID } from "~/lib/utils";
 import { Button } from "../ui/button";
 import {
@@ -83,6 +85,7 @@ export interface SidebarProjectSectionsProps {
 function SectionGroup(props: {
   readonly project: ScopedProjectRef;
   readonly section: ProjectSection | null;
+  readonly connectClient?: ConnectClient | null;
   readonly canUpdate: boolean;
   readonly count: number;
   readonly collapsed: boolean;
@@ -172,6 +175,9 @@ function SectionGroup(props: {
         </button>
         {props.section ? (
           <>
+            {props.connectClient ? (
+              <SeeInConnectButton client={props.connectClient} compact />
+            ) : null}
             <Button
               size="icon-xs"
               variant="ghost-muted"
@@ -407,6 +413,9 @@ export function SidebarProjectSections(props: SidebarProjectSectionsProps) {
               key={group.id ?? "unsorted"}
               project={projectRef}
               section={section}
+              connectClient={
+                section ? connectClientForSection(project.sections ?? [], section.id) : null
+              }
               canUpdate={canUpdate}
               canMakeSchedule={props.canMakeSchedule?.(projectRef) ?? false}
               onScheduledTasks={

@@ -245,4 +245,31 @@ describe("project section management", () => {
       .element(screen.getByRole("button", { name: "Payables section", exact: true }))
       .toBeVisible();
   });
+  it("shows See in Connect only on client sections", async () => {
+    await using screen = await render(
+      <Harness
+        record={vi.fn()}
+        initialSections={[
+          { id: "client", name: "HT FICT Fictional Roofing", collapsed: false },
+          {
+            id: "named",
+            name: "RSQ Sample Owner",
+            collapsed: false,
+            scope: { clientName: "Sample Owner LLC" },
+          },
+          { id: "systems", name: "Otis systems", collapsed: false },
+        ]}
+      />,
+    );
+    await expect
+      .element(screen.getByRole("button", { name: "See HT FICT Fictional Roofing in Connect" }))
+      .toBeVisible();
+    await expect
+      .element(screen.getByRole("button", { name: "See RSQ Sample Owner in Connect" }))
+      .toBeVisible();
+    await expect
+      .element(screen.getByRole("button", { name: "Otis systems section", exact: true }))
+      .toBeVisible();
+    expect(screen.container.querySelectorAll("[data-connect-see]")).toHaveLength(2);
+  });
 });

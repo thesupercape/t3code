@@ -47,6 +47,8 @@ import { ComputerBadge } from "../ComputerBadge";
 import { AgentBrowserBadge } from "../AgentBrowserBadge";
 import { GuestShareIndicator } from "./GuestShareControls";
 import { useRightPanelStore } from "../../rightPanelStore";
+import { connectClientForSection } from "../../connectLinks";
+import { SeeInConnectButton, SendToConnectButton } from "../ConnectButtons";
 
 interface ChatHeaderProps {
   activeThreadEnvironmentId: EnvironmentId;
@@ -99,6 +101,9 @@ export const ChatHeader = memo(function ChatHeader({
   const parentSection = activeProject?.sections?.find(
     (section) => section.id === activeSection?.parentSectionId,
   );
+  const connectClient = activeSection
+    ? connectClientForSection(activeProject?.sections ?? [], activeSection.id)
+    : null;
   const interfaceFont = useClientSettings((settings) => settings.fontFamilySans);
   const breadcrumbContainerRef = useRef<HTMLDivElement>(null);
   const [collapseParentTitle, setCollapseParentTitle] = useState(false);
@@ -437,6 +442,19 @@ export const ChatHeader = memo(function ChatHeader({
               {activeSection.name}
             </span>
           </Button>
+        </div>
+      ) : null}
+      {connectClient || isServerThread ? (
+        <div className="flex shrink-0 items-center gap-1">
+          {connectClient ? <SeeInConnectButton client={connectClient} /> : null}
+          {isServerThread ? (
+            <SendToConnectButton
+              client={connectClient}
+              environmentId={activeThreadEnvironmentId}
+              threadId={activeThreadId}
+              title={activeThreadTitle}
+            />
+          ) : null}
         </div>
       ) : null}
       {isServerThread && canOperateThread ? (
