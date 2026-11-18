@@ -229,7 +229,10 @@ stop_tree() {
   fi
   local p i live; [[ "${#OWNED_PIDS[@]}" -gt 0 ]] || return 0; plan "Stopping captured T3 PID ${OWNED_PIDS[0]} and its descendants."
   # Inventory and ownership checks run while the old app is still healthy.
-  [[ "${1:-}" == recovery ]] || LIVE_HEALTH_DEADLINE=$((SECONDS + 60))
+  if [[ "${1:-}" != recovery ]]; then
+    RESTART_OLD_ON_FAILURE=1
+    LIVE_HEALTH_DEADLINE=$((SECONDS + 60))
+  fi
   [[ "$DRY_RUN" -eq 1 ]] && return; kill -TERM "${OWNED_PIDS[0]}" 2>/dev/null || true
   for i in {1..10}; do live=0; for p in "${OWNED_PIDS[@]}"; do alive "$p" && live=1; done; [[ "$live" -eq 0 ]] && return; sleep 1; done
   for (( i=${#OWNED_PIDS[@]}-1; i>=0; i-- )); do p="${OWNED_PIDS[i]}"; alive "$p" && kill -KILL "$p" 2>/dev/null || true; done
@@ -411,8 +414,16 @@ idle_gate() {
     /usr/bin/python3 "$T3CODE_PRESTOP_GUARD" --gate-only || fail "Current turn or pending fingerprint blocks restart"
     return 0
   fi
-  local snapshot_status
-  if agent_snapshot; then sqlite_idle_gate; return 0; else snapshot_status=$?; fi
+  local snapshot_status current="$T3_HOME/userdata/statev2.sqlite" busy
+  while :; do
+    if [[ "${T3CODE_WAIT_FOR_IDLE:-0}" == 1 && -f "$current" ]]; then
+      busy="$(sqlite_count "$current" "SELECT (EXISTS (SELECT 1 FROM orchestration_v2_projection_runs WHERE status IS NULL OR status NOT IN ('completed','interrupted','failed','cancelled','rolled_back'))) OR (EXISTS (SELECT 1 FROM orchestration_v2_projection_runtime_requests WHERE status='pending' AND json_extract(payload_json,'$.responseCapability.type') IS NOT 'message'));")"
+      if [[ "$busy" != 0 ]]; then sleep 20; continue; fi
+    fi
+    if agent_snapshot; then sqlite_idle_gate; return 0; else snapshot_status=$?; fi
+    if [[ "$snapshot_status" == 1 && "${T3CODE_WAIT_FOR_IDLE:-0}" == 1 ]]; then sleep 20; continue; fi
+    break
+  done
   case "$snapshot_status" in
     1) fail "T3 is not idle; refusing to stop or restart the app";;
     3) fail "running T3 environment identity differs from the recorded identity; refusing to restart";;
@@ -590,7 +601,7 @@ deploy() {
   if [[ -n "${T3CODE_GUARD_MANIFEST:-}" ]]; then
     /usr/bin/python3 "$SOURCE_ROOT/scripts/macos-active-checkpoint.py" --prepare >>"$LOG_PATH" 2>&1 || fail "active checkpoint preparation failed"
   fi
-  RESTART_OLD_ON_FAILURE=1; stop_existing "$old"
+  stop_existing "$old"
   if [[ "${T3CODE_DEPLOY_CODE_ONLY:-0}" != 1 ]]; then
     storage checkpoint "$T3_HOME/userdata/state.sqlite" >>"$LOG_PATH" 2>&1 || fail "quiescent SQLite checkpoint failed"
     if [[ -e "$T3_HOME/userdata/statev2.sqlite" ]]; then

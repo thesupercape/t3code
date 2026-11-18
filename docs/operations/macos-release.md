@@ -21,7 +21,8 @@ deleted chat's checkpoint refs in its real repository. On the first upgrade, cap
 legacy database backup made by `initializeV2Database`, plus its WAL and a
 metadata reserve. Migration writes require additional headroom; this estimate
 is a minimum, and admission does not prove the final migration footprint.
-The launcher clones and validates the candidate on the installation volume before stopping the old app. For a code update with existing databases, the launcher supports `T3CODE_DEPLOY_CODE_ONLY=1` to clone both quiescent databases and their WALs, then checkpoint the private copies. This mode backs up the installed bundle and databases. The default also backs up the entire T3 home and Electron support directory. The 60-second live budget includes shutdown, snapshots, the swap and startup migrations.
+The launcher clones and validates the candidate on the installation volume before stopping the old app. For a code update with existing databases, the launcher supports `T3CODE_DEPLOY_CODE_ONLY=1` to clone both quiescent databases and their WALs, then checkpoint the private copies. This mode backs up the installed bundle and databases. The default also backs up the entire T3 home and Electron support directory. Set `T3CODE_WAIT_FOR_IDLE=1` for a one-time install that waits with the old app running after preflight.
+The 60-second live budget includes shutdown, snapshots, the swap and startup migrations.
 
 Keep the active rollback
 copy until the candidate has passed installed checks.
