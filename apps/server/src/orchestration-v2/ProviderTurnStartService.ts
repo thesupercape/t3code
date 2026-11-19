@@ -646,6 +646,27 @@ export const layer: Layer.Layer<
           });
         },
       );
+      const guardedContinuation = run.guardedContinuation;
+      const originalNativeThread = (candidate: OrchestrationV2ProviderThread) =>
+        candidate.nativeThreadRef?.strength === "strong" &&
+        candidate.nativeThreadRef.driver === providerThread.driver &&
+        candidate.nativeThreadRef.nativeId === guardedContinuation?.nativeThreadId &&
+        candidate.providerInstanceId === run.providerInstanceId;
+      const guardedStartFailure = (error: Error) =>
+        settleStartFailure({
+          signal: "guarded-continuation-native-thread",
+          title: "The original provider conversation could not be resumed",
+          error,
+        });
+      if (
+        guardedContinuation !== undefined &&
+        (!originalNativeThread(providerThread) ||
+          providerThread.id !== projection.thread.activeProviderThreadId ||
+          nativeForkTransfer !== undefined)
+      ) {
+        yield* guardedStartFailure(new Error("The original native thread binding changed."));
+        return;
+      }
       if (
         providerMessage.attachments.length === 0 &&
         providerMessage.text.trimStart().startsWith("/")
@@ -1474,6 +1495,12 @@ export const layer: Layer.Layer<
               }),
         );
         if (resumed._tag === "Success") {
+          if (guardedContinuation !== undefined && !originalNativeThread(resumed.success)) {
+            yield* guardedStartFailure(
+              new Error("The provider returned a different native thread."),
+            );
+            return undefined;
+          }
           const context = handoffContextForThread(resumed.success);
           context.budget = yield* Effect.cached(context.budget);
           resumedHandoffContext = context;
@@ -1490,6 +1517,12 @@ export const layer: Layer.Layer<
             Effect.catchTags({ ContextHandoffBudgetError: () => Effect.succeed(false) }),
           );
           if (fits) return resumed.success;
+          if (guardedContinuation !== undefined) {
+            yield* guardedStartFailure(
+              new Error("The original native thread lacks context budget."),
+            );
+            return undefined;
+          }
           const freshThread = { ...resumed.success, nativeThreadRef: null };
           const freshContext = handoffContextForThread(freshThread);
           const { handoff } = yield* recoveryHandoff;
@@ -1528,6 +1561,10 @@ export const layer: Layer.Layer<
         resumedHandoffContext = undefined;
         resumedRetryHandoff = [];
         if (!(yield* isCurrentAttemptInStatus("starting"))) return undefined;
+        if (guardedContinuation !== undefined && resumed._tag === "Failure") {
+          yield* guardedStartFailure(resumed.failure);
+          return undefined;
+        }
         // Another client is still writing to the native thread. A fresh
         // session here would silently split the conversation from it.
         if (

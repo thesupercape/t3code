@@ -223,6 +223,7 @@ export const make = Effect.gen(function* () {
     function* (projection: ProjectionStore.ProjectionRuntimeRecoveryState) {
       const runIdByAttempt = new Map(
         projection.runs.flatMap((run) =>
+          run.guardedContinuation === undefined &&
           (run.status === "running" || (run.status === "starting" && run.startedAt !== null)) &&
           run.activeAttemptId !== null
             ? [[run.activeAttemptId, run.id] as const]
@@ -1032,6 +1033,7 @@ export const make = Effect.gen(function* () {
         for (const run of projection.runs) {
           if (
             run.status === "cancelled" &&
+            run.guardedContinuation === undefined &&
             (run.recovery?.status === "reconciling" ||
               (since !== undefined &&
                 run.completedAt !== null &&

@@ -389,6 +389,7 @@ it.effect.each([
     assert.deepEqual(continued.guardedContinuation, {
       expectedLatestRunId: source.id,
       expectedLatestUserMessageId: source.userMessageId,
+      nativeThreadId: "native-guarded",
     });
     const message = projection.messages.find((item) => item.id === acceptedCommand.messageId);
     assert.equal(message?.createdBy, "agent");

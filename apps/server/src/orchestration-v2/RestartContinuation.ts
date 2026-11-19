@@ -53,7 +53,8 @@ export function restartContinuationBlocked(
   infrastructureCut = false,
 ): boolean {
   const { thread } = projection;
-  if (source.recovery?.status === "stopped_by_user") return true;
+  if (source.guardedContinuation !== undefined || source.recovery?.status === "stopped_by_user")
+    return true;
   if (
     thread.archivedAt !== null ||
     thread.deletedAt !== null ||

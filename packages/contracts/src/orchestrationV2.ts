@@ -780,7 +780,12 @@ export const OrchestrationV2Run = Schema.Struct({
   checkpointId: Schema.NullOr(CheckpointId),
   contextHandoffId: Schema.NullOr(ContextHandoffId),
   restartContinuationOfRunId: Schema.optional(RunId),
-  guardedContinuation: Schema.optional(Schema.Struct(GuardedContinuationFields)),
+  guardedContinuation: Schema.optional(
+    Schema.Struct({
+      ...GuardedContinuationFields,
+      nativeThreadId: TrimmedNonEmptyString,
+    }),
+  ),
   recovery: Schema.optional(runRecovery),
   manualContinuationOfRunId: Schema.optional(RunId),
   usageLimitContinuationOfRunId: Schema.optional(RunId),

@@ -6882,9 +6882,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           }
         : undefined,
     );
+    let guardedContinuation: OrchestrationV2Run["guardedContinuation"];
     if (guardedMode !== undefined) {
       const { thread, runs, messages } = projection;
       const latestRun = runs.at(-1);
+      const sourceNativeThreadId = projection.attempts.find(
+        (attempt) => attempt.id === latestRun?.activeAttemptId,
+      )?.nativeThreadId;
       const latestUserMessage = messages.findLast(
         (message) => message.role === "user" && message.createdBy === "user",
       );
@@ -6914,6 +6918,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         providerThread.id !== latestRun.providerThreadId ||
         providerThread.id !== thread.activeProviderThreadId ||
         providerThread.nativeThreadRef?.strength !== "strong" ||
+        providerThread.nativeThreadRef.nativeId === null ||
+        (sourceNativeThreadId !== undefined &&
+          providerThread.nativeThreadRef.nativeId !== sourceNativeThreadId) ||
+        providerThread.nativeThreadRef.driver !== providerThread.driver ||
         providerThread.driver === "replay" ||
         providerThread.providerInstanceId !== thread.providerInstanceId ||
         !modelSelectionsEqual(latestRun.modelSelection, thread.modelSelection) ||
@@ -6925,6 +6933,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           cause: "The guarded continuation no longer matches an idle thread.",
         });
       }
+      guardedContinuation = {
+        expectedLatestRunId: guardedMode.expectedLatestRunId,
+        expectedLatestUserMessageId: guardedMode.expectedLatestUserMessageId,
+        nativeThreadId: providerThread.nativeThreadRef.nativeId,
+      };
     }
 
     if (command.steerFollowUpOfRunId !== undefined) {
@@ -7043,6 +7056,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const source = projection.runs.find((run) => run.id === command.restartContinuationOfRunId);
       if (
         !source ||
+        source.guardedContinuation !== undefined ||
         !(
           isRestartContinuationSource(source, projection.providerTurns) ||
           continuationFailedBeforePrompt(source, projection.providerTurns)
@@ -8255,14 +8269,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         completedAt: null,
         checkpointId: null,
         contextHandoffId: legacyImportHandoff?.id ?? null,
-        ...(guardedMode === undefined
-          ? {}
-          : {
-              guardedContinuation: {
-                expectedLatestRunId: guardedMode.expectedLatestRunId,
-                expectedLatestUserMessageId: guardedMode.expectedLatestUserMessageId,
-              },
-            }),
+        ...(guardedContinuation === undefined ? {} : { guardedContinuation }),
         ...(command.sourcePlanRef === undefined ? {} : { sourcePlanRef: command.sourcePlanRef }),
         ...(command.restartContinuationOfRunId === undefined
           ? {}

@@ -125,6 +125,19 @@ it("requires matching saved native state for an unfinished root run", () => {
       ],
     },
     { ...projection, providerTurns: [] },
+    {
+      ...projection,
+      runs: [
+        {
+          ...projection.runs[0]!,
+          guardedContinuation: {
+            expectedLatestRunId: runId,
+            expectedLatestUserMessageId: projection.runs[0]!.userMessageId,
+            nativeThreadId: "original-native",
+          },
+        },
+      ],
+    },
     ...[
       "queued",
       "preparing",
