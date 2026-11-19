@@ -144,6 +144,36 @@ describe("agent authentication", () => {
   );
 });
 
+it.effect.each([true, undefined])(
+  "advertises guarded continuation only when the running server does (%s)",
+  (guardedContinuation) =>
+    Effect.gen(function* () {
+      const state = fakeAuth();
+      const result = yield* Effect.gen(function* () {
+        const target = yield* resolveAgentTarget("/sandbox");
+        return yield* executeAgentRequest(target, { kind: "capabilities" }, state.auth);
+      }).pipe(
+        Effect.provide(testLayer),
+        Effect.provideService(
+          FetchHttpClient.Fetch,
+          mockFetch(async (url) =>
+            Response.json(
+              new URL(String(url)).pathname.includes("/.well-known/")
+                ? {
+                    ...descriptor,
+                    capabilities: { ...descriptor.capabilities, guardedContinuation },
+                  }
+                : shell,
+            ),
+          ),
+        ),
+      );
+      expect(result).toMatchObject({
+        capabilities: { guardedContinuation: guardedContinuation === true },
+      });
+    }),
+);
+
 describe("agent HTTP action receipt", () => {
   it.effect("restores using archived metadata before any transcript read", () =>
     Effect.gen(function* () {

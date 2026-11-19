@@ -218,6 +218,7 @@ export const executeAgentRequest = Effect.fn("executeAgentRequest")(function* (
           return {
             ...context,
             serverVersion: target.descriptor.serverVersion,
+            capabilities: { guardedContinuation: capabilities.guardedContinuation === true },
             snapshotSequence: shell.snapshotSequence,
             commands,
             commandSchema: request.command
@@ -336,6 +337,13 @@ export const executeAgentRequest = Effect.fn("executeAgentRequest")(function* (
         if (descriptorNow.environmentId !== action.environmentId)
           return yield* fail("Server identity changed before dispatch.");
         const command = action.command;
+        if (
+          command.type === "message.dispatch" &&
+          command.dispatchMode.type === "start_guarded_continuation" &&
+          descriptorNow.capabilities.guardedContinuation !== true
+        ) {
+          return yield* fail("Server no longer advertises guarded continuation.");
+        }
         const commandTarget = {
           ...("threadId" in command ? { threadId: command.threadId } : {}),
           ...("projectId" in command ? { projectId: command.projectId } : {}),
@@ -375,8 +383,7 @@ export const executeAgentRequest = Effect.fn("executeAgentRequest")(function* (
             ...receiptMetadata,
             status: "rejected",
             rejection: { code: receipt.failure.code, traceId: receipt.failure.traceId },
-            message:
-              "The server rejected the request before orchestration dispatch. No action was retried.",
+            message: "The server rejected the action before accepting it. No action was retried.",
           };
         if (receipt._tag === "Failure")
           return {

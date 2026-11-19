@@ -118,6 +118,44 @@ const shell = Schema.decodeSync(OrchestrationV2ShellSnapshot)({
   archivedThreads: [],
 });
 const envelope = (command: unknown) => encodeJson({ ...identity, command });
+it("requires the advertised capability and both observed IDs for a guarded continuation", () => {
+  const command = {
+    type: "message.dispatch",
+    commandId: "guarded-command",
+    threadId: thread.id,
+    messageId: "guarded-message",
+    text: "Continue the original task.",
+    attachments: [],
+    createdBy: "agent",
+    creationSource: "server",
+    dispatchMode: {
+      type: "start_guarded_continuation",
+      expectedLatestRunId: run.id,
+      expectedLatestUserMessageId: run.userMessageId,
+    },
+  };
+  const action = decodeAgentAction(envelope(command));
+  expect(() => validateAgentAction(action, identity, shell, detail)).toThrow(
+    "Server has not advertised guarded continuation.",
+  );
+  expect(() =>
+    validateAgentAction(action, identity, shell, detail, {
+      repositoryIdentity: true,
+      guardedContinuation: true,
+    }),
+  ).not.toThrow();
+  expect(() =>
+    decodeAgentAction(
+      envelope({ ...command, dispatchMode: { type: "start_guarded_continuation" } }),
+    ),
+  ).toThrow();
+  expect(() =>
+    decodeAgentAction(
+      envelope({ ...command, dispatchMode: { ...command.dispatchMode, type: "unknown_mode" } }),
+    ),
+  ).toThrow();
+});
+
 it("binds voice coverage to the observed runtime and preserves legacy absence", () => {
   expect(compactAgentSnapshot(identity, shell)).not.toHaveProperty("voice");
   expect(

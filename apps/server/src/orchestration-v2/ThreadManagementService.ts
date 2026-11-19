@@ -849,7 +849,11 @@ const make = Effect.gen(function* () {
         );
       routed = { ...command, sectionId: section.id };
     }
-    if (command.type === "message.dispatch" && !(yield* hasReceipt(command.commandId))) {
+    if (
+      command.type === "message.dispatch" &&
+      command.dispatchMode.type !== "start_guarded_continuation" &&
+      !(yield* hasReceipt(command.commandId))
+    ) {
       const projection = yield* orchestrator.getThreadRecords(command.threadId, []);
       const settings = yield* serverSettings.getSettings.pipe(
         Effect.mapError(
@@ -879,6 +883,13 @@ const make = Effect.gen(function* () {
         (command.modelSelection ?? projection.thread.modelSelection).instanceId
       )
         routed = { ...command, modelSelection };
+    }
+    if (
+      routed.type === "message.dispatch" &&
+      routed.dispatchMode.type === "start_guarded_continuation" &&
+      (yield* hasReceipt(routed.commandId))
+    ) {
+      return yield* orchestrator.dispatch(routed);
     }
     yield* ensureCommandTranscripts(routed);
     yield* assertDispatchTargetEnabled(routed);

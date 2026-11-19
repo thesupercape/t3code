@@ -755,6 +755,11 @@ const runRecovery = Schema.Struct({
   pendingRequestIds: Schema.Array(Schema.String),
 });
 
+const GuardedContinuationFields = {
+  expectedLatestRunId: RunId,
+  expectedLatestUserMessageId: MessageId,
+} as const;
+
 export const OrchestrationV2Run = Schema.Struct({
   id: RunId,
   threadId: ThreadId,
@@ -775,6 +780,7 @@ export const OrchestrationV2Run = Schema.Struct({
   checkpointId: Schema.NullOr(CheckpointId),
   contextHandoffId: Schema.NullOr(ContextHandoffId),
   restartContinuationOfRunId: Schema.optional(RunId),
+  guardedContinuation: Schema.optional(Schema.Struct(GuardedContinuationFields)),
   recovery: Schema.optional(runRecovery),
   manualContinuationOfRunId: Schema.optional(RunId),
   usageLimitContinuationOfRunId: Schema.optional(RunId),
@@ -3485,6 +3491,10 @@ export const OrchestrationV2Command = Schema.Union([
       Schema.Struct({ type: Schema.Literal("restart_active"), targetRunId: RunId }),
       Schema.Struct({ type: Schema.Literal("queue_after_active") }),
       Schema.Struct({ type: Schema.Literal("start_immediately") }),
+      Schema.Struct({
+        type: Schema.Literal("start_guarded_continuation"),
+        ...GuardedContinuationFields,
+      }),
     ]),
   }),
   Schema.Struct({

@@ -227,7 +227,21 @@ export const layer = HttpApiBuilder.group(
                 }),
               ).pipe(Effect.provide(dispatchContext)),
             )
-            .pipe(Effect.catch((cause) => failEnvironmentInternal("internal_error", cause)));
+            .pipe(
+              Effect.catch(
+                Effect.fnUntraced(function* (cause) {
+                  if (
+                    args.payload.type === "message.dispatch" &&
+                    args.payload.dispatchMode.type === "start_guarded_continuation" &&
+                    (cause._tag === "OrchestratorCommandRejectedError" ||
+                      cause._tag === "OrchestratorCommandPreviouslyRejectedError")
+                  ) {
+                    return yield* failEnvironmentInvalidRequest("invalid_command");
+                  }
+                  return yield* failEnvironmentInternal("internal_error", cause);
+                }),
+              ),
+            );
           return { sequence: result.sequence };
         }),
       )

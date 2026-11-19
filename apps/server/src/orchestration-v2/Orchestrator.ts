@@ -1422,6 +1422,32 @@ function dispatchProviderThread(
     : conversationProviderThread(projection);
 }
 
+const guardedContinuationPromptFields = new Set([
+  "type",
+  "commandId",
+  "threadId",
+  "messageId",
+  "text",
+  "attachments",
+  "createdBy",
+  "creationSource",
+  "dispatchMode",
+]);
+
+function guardedContinuationHasPlainPrompt(
+  command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
+): boolean {
+  const text = command.text.trimStart();
+  return (
+    command.createdBy === "agent" &&
+    command.creationSource === "server" &&
+    text.length > 0 &&
+    !text.startsWith("/") &&
+    command.attachments.length === 0 &&
+    Object.keys(command).every((key) => guardedContinuationPromptFields.has(key))
+  );
+}
+
 /** Threads with no started run (imported, or reserved by another queued run) never cross it. */
 function providerThreadPredatesBoundary(
   providerThread: Pick<OrchestrationV2ProviderThread, "firstRunOrdinal">,
@@ -6825,13 +6851,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
     effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
   ) {
+    const guardedMode =
+      command.dispatchMode.type === "start_guarded_continuation" ? command.dispatchMode : undefined;
+    if (guardedMode !== undefined && !guardedContinuationHasPlainPrompt(command)) {
+      return yield* new OrchestratorCommandRejectedError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: "A guarded continuation accepts only an agent-authored prompt.",
+      });
+    }
     // A compacted thread reads every run and turn item, but attempts, nodes, messages and provider
     // turns only for its recent runs and the runs this command names. An idle compaction reads
     // in full: its busy check below looks for a delegated result's message under any old run.
     let projection = yield* getProjectionWithPendingEvents(
       command.threadId,
       events,
-      command.idleCompaction === undefined
+      command.idleCompaction === undefined && guardedMode === undefined
         ? {
             keepRunIds: [
               command.manualContinuationOfRunId,
@@ -6847,6 +6882,51 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           }
         : undefined,
     );
+    if (guardedMode !== undefined) {
+      const { thread, runs, messages } = projection;
+      const latestRun = runs.at(-1);
+      const latestUserMessage = messages.findLast(
+        (message) => message.role === "user" && message.createdBy === "user",
+      );
+      const providerThread = conversationProviderThread(projection);
+      const shell = threadShellFromProjection(projection);
+      if (
+        latestRun?.id !== guardedMode.expectedLatestRunId ||
+        latestRun.status !== "completed" ||
+        latestRun.startedAt === null ||
+        latestRun.completedAt === null ||
+        latestUserMessage?.id !== guardedMode.expectedLatestUserMessageId ||
+        messages.some((message) => message.id === command.messageId) ||
+        runs.some((run) => isActiveRun(run) || run.status === "queued") ||
+        thread.archivedAt !== null ||
+        thread.deletedAt !== null ||
+        thread.paused === true ||
+        thread.settledOverride === "settled" ||
+        (thread.snoozedUntil != null &&
+          DateTime.isGreaterThan(thread.snoozedUntil, yield* DateTime.now)) ||
+        shell.pendingRuntimeRequest !== null ||
+        shell.hasActionableProposedPlan ||
+        (shell.pendingGuestMessageCount ?? 0) > 0 ||
+        (shell.pendingBackgroundTasks?.length ?? 0) > 0 ||
+        pendingForkTransferForThread(projection) !== undefined ||
+        pendingMergeBackTransfersForThread(projection).length > 0 ||
+        providerThread === undefined ||
+        providerThread.id !== latestRun.providerThreadId ||
+        providerThread.id !== thread.activeProviderThreadId ||
+        providerThread.nativeThreadRef?.strength !== "strong" ||
+        providerThread.driver === "replay" ||
+        providerThread.providerInstanceId !== thread.providerInstanceId ||
+        !modelSelectionsEqual(latestRun.modelSelection, thread.modelSelection) ||
+        (yield* stopReachedRun(command, command.threadId, latestRun.id))
+      ) {
+        return yield* new OrchestratorCommandRejectedError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: "The guarded continuation no longer matches an idle thread.",
+        });
+      }
+    }
+
     if (command.steerFollowUpOfRunId !== undefined) {
       const source = projection.runs.find((run) => run.id === command.steerFollowUpOfRunId);
       if (
@@ -7163,7 +7243,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     let modelSelection = command.modelSelection ?? projection.thread.modelSelection;
     let dispatchMode = resolveMessageDispatchIntent(
       projection,
-      command.dispatchMode,
+      guardedMode === undefined ? command.dispatchMode : { type: "start_immediately" },
       command.deliveryIntent,
     );
     if (dispatchMode.type === "steer_active" || dispatchMode.type === "restart_active") {
@@ -8175,6 +8255,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         completedAt: null,
         checkpointId: null,
         contextHandoffId: legacyImportHandoff?.id ?? null,
+        ...(guardedMode === undefined
+          ? {}
+          : {
+              guardedContinuation: {
+                expectedLatestRunId: guardedMode.expectedLatestRunId,
+                expectedLatestUserMessageId: guardedMode.expectedLatestUserMessageId,
+              },
+            }),
         ...(command.sourcePlanRef === undefined ? {} : { sourcePlanRef: command.sourcePlanRef }),
         ...(command.restartContinuationOfRunId === undefined
           ? {}
@@ -15246,6 +15334,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         break;
       case "message.dispatch": {
         const thread = yield* refuseNativeSubagentMessage(command);
+        if (command.dispatchMode.type === "start_guarded_continuation") {
+          cancelUnsettledEffects = yield* dispatchMessage(command, events, effects);
+          break;
+        }
         const guestSend =
           command.guestMessageId === undefined
             ? undefined
@@ -15519,6 +15611,40 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           }),
       ),
     );
+    if (
+      command.type === "message.dispatch" &&
+      command.dispatchMode.type === "start_guarded_continuation"
+    ) {
+      const mode = command.dispatchMode;
+      const continuation = storedEvents.find(
+        ({ event }) =>
+          event.type === "run.created" &&
+          event.payload.userMessageId === command.messageId &&
+          event.payload.guardedContinuation?.expectedLatestRunId === mode.expectedLatestRunId &&
+          event.payload.guardedContinuation.expectedLatestUserMessageId ===
+            mode.expectedLatestUserMessageId,
+      );
+      if (
+        continuation?.event.type !== "run.created" ||
+        !guardedContinuationHasPlainPrompt(command) ||
+        !storedEvents.some(
+          ({ event }) =>
+            event.type === "message.updated" &&
+            event.payload.id === command.messageId &&
+            event.payload.runId === continuation.event.runId &&
+            event.payload.role === "user" &&
+            event.payload.createdBy === command.createdBy &&
+            event.payload.creationSource === command.creationSource &&
+            event.payload.text === command.text,
+        )
+      ) {
+        return yield* new OrchestratorCommandRejectedError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: "This command ID does not identify the requested guarded continuation.",
+        });
+      }
+    }
     if (
       command.type === "queue.resume" ||
       command.type === "queued-run.start" ||

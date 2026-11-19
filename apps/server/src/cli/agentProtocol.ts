@@ -342,6 +342,11 @@ export function validateAgentAction(
     reject("Observed active run no longer matches the command target.");
   if (command.type === "message.dispatch") {
     if (
+      command.dispatchMode.type === "start_guarded_continuation" &&
+      capabilities?.guardedContinuation !== true
+    )
+      reject("Server has not advertised guarded continuation.");
+    if (
       (command.dispatchMode.type === "steer_active" ||
         command.dispatchMode.type === "restart_active") &&
       active?.id !== command.dispatchMode.targetRunId
@@ -450,6 +455,11 @@ export function compactAgentSnapshot(
       ? {}
       : {
           thread: projection.thread,
+          latestRunId: projection.runs.at(-1)?.id ?? null,
+          latestUserAuthoredMessageId:
+            projection.messages.findLast(
+              (message) => message.role === "user" && message.createdBy === "user",
+            )?.id ?? null,
           runs: projection.runs.slice(-turnLimit),
           subagents: projection.subagents.slice(-20).map((subagent) => ({
             id: subagent.id,
@@ -466,6 +476,9 @@ export function compactAgentSnapshot(
           messages: projection.messages.slice(-20).map((message) => ({
             id: message.id,
             role: message.role,
+            createdBy: message.createdBy,
+            creationSource: message.creationSource,
+            runId: message.runId,
             text: clip(message.text, 2000),
             streaming: message.streaming,
           })),
