@@ -232,6 +232,16 @@ export async function runMacNightly(input, io = {}) {
     ]);
   };
   const captureHosts = () => {
+    // A reboot removes the managed daemon socket. Start it once before the
+    // first live admission. Later checks still stop if the daemon goes away.
+    if (
+      eloraOnly &&
+      !preview &&
+      !ledger.admission &&
+      !NodeFS.existsSync(config.elora.nativeSocket)
+    ) {
+      run(NodePath.join(config.elora.home, ".local/bin/codex"), ["app-server", "daemon", "start"]);
+    }
     const admission = Object.fromEntries(
       hosts.map((name) => {
         const text = host(name, "capture");

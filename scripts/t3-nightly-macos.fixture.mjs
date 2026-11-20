@@ -493,6 +493,13 @@ NodeTest.test("Elora builds from the combined branch and installs only on Elora"
   const { result, commands } = await scenario("elora-only");
   NodeAssert.equal(result.result, "deployed", result.reason);
   NodeAssert.deepEqual(result.liveChanges, ["elora"]);
+  const daemonStarts = commands.filter(([exe]) => exe.endsWith("/.local/bin/codex"));
+  NodeAssert.equal(daemonStarts.length, 1);
+  NodeAssert.deepEqual(daemonStarts[0][1], ["app-server", "daemon", "start"]);
+  NodeAssert.ok(
+    commands.indexOf(daemonStarts[0]) <
+      commands.findIndex(([exe, args]) => exe === "/usr/bin/python3" && args[3] === "capture"),
+  );
   NodeAssert.ok(
     commands.some(
       ([, args]) =>
