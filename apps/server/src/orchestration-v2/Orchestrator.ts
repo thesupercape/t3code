@@ -81,7 +81,7 @@ import {
   managedRuntimeModeCeilingMessage,
 } from "@t3tools/contracts";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
-import { modelSelectionsEqual } from "@t3tools/shared/model";
+import { modelSelectionsEqual, normalizeChristineCodexSelection } from "@t3tools/shared/model";
 import { modelSwitchSince } from "./modelSwitch.ts";
 import { contextBoundaryOrdinal, isScheduledFreshRun } from "./contextBoundary.ts";
 import { isPlaceholderThreadTitle } from "./placeholderThreadTitle.ts";
@@ -3807,7 +3807,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       title: command.title,
       ...(command.generateTitle === true ? { initialTitleGenerationPending: true } : {}),
       providerInstanceId: command.modelSelection.instanceId,
-      modelSelection: command.modelSelection,
+      modelSelection: normalizeChristineCodexSelection(command.modelSelection),
       runtimeMode: command.runtimeMode,
       interactionMode: command.interactionMode,
       branch: command.branch,
@@ -7254,7 +7254,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ]);
       projection = applyToProjection(projection, event);
     }
-    let modelSelection = command.modelSelection ?? projection.thread.modelSelection;
+    let modelSelection = normalizeChristineCodexSelection(
+      command.modelSelection ?? projection.thread.modelSelection,
+    );
     let dispatchMode = resolveMessageDispatchIntent(
       projection,
       guardedMode === undefined ? command.dispatchMode : { type: "start_immediately" },
@@ -7643,7 +7645,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       !followsCurrentConversation(incomingMessage) &&
       !isBufferedProviderNotification(incomingMessage)
     ) {
-      modelSelection = queueTailModelSelection(projection);
+      modelSelection = normalizeChristineCodexSelection(queueTailModelSelection(projection));
     }
     yield* ensureGoalCommandSupported(command, command, modelSelection.instanceId);
     // Client messages resume held queues; server continuations and scheduled tasks do not.
@@ -15306,9 +15308,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "thread.title.regeneration.complete":
       case "thread.runtime-mode.set":
       case "thread.interaction-mode.set":
+        yield* dispatchThreadMutation(command, events, effects);
+        break;
       case "thread.model-selection.set":
       case "provider.switch":
-        yield* dispatchThreadMutation(command, events, effects);
+        yield* dispatchThreadMutation(
+          { ...command, modelSelection: normalizeChristineCodexSelection(command.modelSelection) },
+          events,
+          effects,
+        );
         break;
       case "thread.metadata.update": {
         const continuation = metadataUpdateContinuation(command);

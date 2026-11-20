@@ -91,6 +91,27 @@ export function getModelSelectionBooleanOptionValue(
   return getProviderOptionBooleanSelectionValue(modelSelection?.options, id);
 }
 
+const CHRISTINE_CODEX_MODEL = "gpt-6.2-sol";
+
+/** Christine's named subscription routes share the same model and effort policy. */
+export function normalizeChristineCodexSelection(selection: ModelSelection): ModelSelection {
+  const instance = selection.instanceId;
+  if (instance !== "codex-christine" && instance !== "wanda-agent-codex-christine")
+    return selection;
+  const effort = getModelSelectionStringOptionValue(selection, "reasoningEffort");
+  if (selection.model === CHRISTINE_CODEX_MODEL && (effort === "medium" || effort === "high")) {
+    return selection;
+  }
+  return {
+    ...selection,
+    model: CHRISTINE_CODEX_MODEL,
+    options: [
+      ...(selection.options ?? []).filter(({ id }) => id !== "reasoningEffort"),
+      { id: "reasoningEffort", value: effort === "high" ? "high" : "medium" },
+    ],
+  };
+}
+
 function canonicalModelSelectionOptions(
   modelSelection: ModelSelection,
 ): ReadonlyArray<readonly [id: string, value: string | boolean]> {

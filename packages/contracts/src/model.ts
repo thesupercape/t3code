@@ -131,7 +131,7 @@ const PI_DRIVER_KIND = ProviderDriverKind.make("pi");
 const ACP_REGISTRY_DRIVER_KIND = ProviderDriverKind.make("acpRegistry");
 const OPENCODE_DRIVER_KIND = ProviderDriverKind.make("opencode");
 
-export const DEFAULT_MODEL = "gpt-6.1-sol";
+export const DEFAULT_MODEL = "gpt-6.2-sol";
 
 /** First listed Sol present in model/list wins; other defaults must pass fallback policy. */
 export const PREFERRED_DEFAULT_CODEX_MODELS: ReadonlyArray<string> = [
@@ -139,10 +139,10 @@ export const PREFERRED_DEFAULT_CODEX_MODELS: ReadonlyArray<string> = [
   "gpt-6-sol",
   "gpt-5.6-sol",
 ];
-export const DEFAULT_TEXT_GENERATION_MODEL = "gpt-6-luna";
+export const DEFAULT_TEXT_GENERATION_MODEL = "gpt-6.2-sol";
 /** Keep the official Antigravity session's current model. Never send this ID to ACP. */
 export const ANTIGRAVITY_DEFAULT_MODEL = "antigravity-default";
-export const DEFAULT_TEXT_GENERATION_REASONING_EFFORT = "low";
+export const DEFAULT_TEXT_GENERATION_REASONING_EFFORT = "medium";
 
 /** Let Muse pick the account's default model. Never send this ID to Muse. */
 export const MUSE_DEFAULT_MODEL = "default";

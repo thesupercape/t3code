@@ -16,6 +16,7 @@ import {
   isAutomaticModelFallbackAllowed,
   readCustomModelEntries,
   toCustomModelSetting,
+  normalizeChristineCodexSelection,
   normalizeCustomModelSlug,
   normalizeModelSlug,
   resolveSelectableModel,
@@ -442,3 +443,30 @@ describe("withImplicitFastModeDefault", () => {
     ]);
   });
 });
+
+it.each(["codex-christine", "wanda-agent-codex-christine"])(
+  "uses GPT 6.2 Sol for %s and preserves supported effort and other options",
+  (instance) => {
+    const instanceId = ProviderInstanceId.make(instance);
+    for (const effort of ["low", "medium", "high", "xhigh"]) {
+      const selection = {
+        instanceId,
+        model: "gpt-6.1-sol",
+        options: [
+          { id: "reasoningEffort", value: effort },
+          { id: "serviceTier", value: "flex" },
+        ],
+      };
+      expect(normalizeChristineCodexSelection(selection)).toEqual({
+        instanceId,
+        model: "gpt-6.2-sol",
+        options: [
+          { id: "serviceTier", value: "flex" },
+          { id: "reasoningEffort", value: effort === "high" ? "high" : "medium" },
+        ],
+      });
+    }
+    const other = { instanceId: ProviderInstanceId.make("codex-jared"), model: "gpt-6.2-astra" };
+    expect(normalizeChristineCodexSelection(other)).toBe(other);
+  },
+);

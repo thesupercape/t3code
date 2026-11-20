@@ -1,4 +1,4 @@
-import { OTIS_THREAD_ID } from "@t3tools/contracts";
+import { DEFAULT_MODEL, OTIS_THREAD_ID } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import {
   ProviderInstanceId,
@@ -114,7 +114,11 @@ const make = Effect.gen(function* () {
           title: "Otis",
           createdBy: "user",
           creationSource: "server",
-          modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-6.1-sol" },
+          modelSelection: {
+            instanceId: ProviderInstanceId.make("codex"),
+            model: DEFAULT_MODEL,
+            options: [{ id: "reasoningEffort", value: "medium" }],
+          },
           runtimeMode: "approval-required",
           interactionMode: "default",
           branch: null,
