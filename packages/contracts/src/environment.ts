@@ -107,6 +107,7 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   requiredWorktreeBootstrap: Schema.optionalKey(Schema.Boolean),
   threadSettlement: Schema.optionalKey(Schema.Boolean),
   guardedContinuation: Schema.optionalKey(Schema.Boolean),
+  bankExportReady: Schema.optionalKey(Schema.Boolean),
   threadAutoSettlement: Schema.optionalKey(Schema.Boolean),
   storageCleanup: Schema.optionalKey(Schema.Boolean),
   storageCleanupRun: Schema.optionalKey(Schema.Boolean),

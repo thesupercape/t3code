@@ -1355,6 +1355,14 @@ export const OrchestrationV2RuntimeRequest = Schema.Struct({
   decision: Schema.optional(ProviderApprovalDecision),
   feedback: Schema.optional(Schema.String),
   answers: Schema.optional(ProviderUserInputAnswers),
+  bankExport: Schema.optional(
+    Schema.Struct({
+      sourceThreadId: ThreadId,
+      sourceRunId: RunId,
+      sourceNativeThreadId: Schema.String,
+      expectedLatestUserMessageId: MessageId,
+    }),
+  ),
 });
 export type OrchestrationV2RuntimeRequest = typeof OrchestrationV2RuntimeRequest.Type;
 
@@ -3589,6 +3597,19 @@ export const OrchestrationV2Command = Schema.Union([
     text: Schema.String,
     // Replaces all attachments; absent preserves them for older clients editing text.
     attachments: Schema.optional(Schema.Array(ChatAttachment)),
+  }),
+  Schema.Struct({
+    type: Schema.Literal("bank-export.ready"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    sourceThreadId: ThreadId,
+    sourceRunId: RunId,
+    sourceNativeThreadId: Schema.String.check(
+      Schema.isPattern(/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i),
+    ),
+    expectedLatestUserMessageId: MessageId,
+    requestId: RuntimeRequestId,
+    question: TrimmedNonEmptyString.check(Schema.isMaxLength(400)),
   }),
   Schema.Struct({
     type: Schema.Literal("runtime-request.respond"),
