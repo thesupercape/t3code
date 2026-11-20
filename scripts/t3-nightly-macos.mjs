@@ -6,7 +6,9 @@ import * as NodeChildProcess from "node:child_process";
 import { resolveNightlyConflict } from "./t3-nightly-resolver.mjs";
 
 export const nightlyLabel = "com.christinesmith.t3-nightly-sync";
-const branch = "christine/t3-3669-mac-20261028";
+const legacyBranch = "christine/t3-3669-mac-20261028";
+const combinedBranch = "christine/guarded-continuations-sol";
+const combinedBase = "ea85913573b7349862f6f24904dd0163fc3d7a29";
 const trailer = "Otis-Task: agenda-task:751f84838c97405894f13c970a219c93";
 const controls = [
   "t3-nightly-sync.mjs",
@@ -50,8 +52,14 @@ function savePrivateJson(path, value) {
 export function validateMacConfig(config) {
   if (config.maintenanceMode !== undefined && config.maintenanceMode !== "prepare-only")
     throw Error("Unknown nightly maintenance mode.");
-  if (config.repository !== "/Users/christinesmith/Developer/t3code" || config.branch !== branch)
-    throw Error("The nightly source must be Christine's single checkout and branch.");
+  const combined = config.branch === combinedBranch;
+  const source = combined
+    ? "/Users/christinesmith/Developer/t3code-christine-combined"
+    : "/Users/christinesmith/Developer/t3code";
+  if (config.repository !== source || (!combined && config.branch !== legacyBranch))
+    throw Error("The nightly source must match its registered checkout and branch.");
+  if (config.deployTarget !== undefined && (!combined || config.deployTarget !== "elora"))
+    throw Error("Unknown nightly deployment target.");
   for (const key of ["artifactRoot", "node", "stagingNode", "vp", "stopRoot"])
     if (!NodePath.isAbsolute(config[key] ?? "")) throw Error(`An absolute ${key} is required.`);
   if (config.stopRoot !== "/Users/christinesmith/Codex_Workroom/task_evidence/otis-control")
@@ -90,6 +98,9 @@ export function validateMacConfig(config) {
 
 export async function runMacNightly(input, io = {}) {
   const config = validateMacConfig(input);
+  const branch = config.branch;
+  const eloraOnly = config.deployTarget === "elora";
+  const hosts = eloraOnly ? ["elora"] : ["elora", "millie"];
   const preview = io.preview === true;
   const prepareOnly = config.maintenanceMode === "prepare-only";
   const runId = NodeCrypto.randomUUID();
@@ -184,6 +195,7 @@ export async function runMacNightly(input, io = {}) {
             .join(" "),
         );
   const transferControls = () => {
+    if (eloraOnly) return;
     const local = NodePath.join(directory, "control");
     if (!io.run) {
       NodeFS.mkdirSync(local, { mode: 0o700, recursive: true });
@@ -221,7 +233,7 @@ export async function runMacNightly(input, io = {}) {
   };
   const captureHosts = () => {
     const admission = Object.fromEntries(
-      ["elora", "millie"].map((name) => {
+      hosts.map((name) => {
         const text = host(name, "capture");
         const proof = JSON.parse(text);
         if (proof?.admitted !== true) throw Error("Active-work admission proof is incomplete.");
@@ -239,7 +251,7 @@ export async function runMacNightly(input, io = {}) {
   let deploymentAttempted = false;
   let resolverMayBeRunning = false;
   const history = (line) => {
-    if (ledger.historyRecorded !== undefined) return;
+    if (eloraOnly || ledger.historyRecorded !== undefined) return;
     ledger.historyRecorded =
       execute("/usr/bin/python3", [helper, hostConfig, "elora", "note", directory, line]).code ===
       0;
@@ -270,35 +282,39 @@ export async function runMacNightly(input, io = {}) {
       throw Error("The established source backup remote changed.");
     base = git("rev-parse", "HEAD");
     ledger.base = base;
-    ssh(["mkdir", "-m", "700", "-p", remote].map(quote).join(" "));
-    ssh(["mkdir", "-m", "700", remote + "/control"].map(quote).join(" "));
-    transferControls();
-    run("/usr/bin/scp", [
-      "-q",
-      "-o",
-      "BatchMode=yes",
-      "-o",
-      "ConnectTimeout=15",
-      "--",
-      hostConfig,
-      `${config.millie.ssh}:${remote}/config.json`,
-    ]);
-    if (!prepareOnly || preview) captureHosts();
+    if (branch === combinedBranch) git("merge-base", "--is-ancestor", combinedBase, base);
+    if (!eloraOnly) {
+      ssh(["mkdir", "-m", "700", "-p", remote].map(quote).join(" "));
+      ssh(["mkdir", "-m", "700", remote + "/control"].map(quote).join(" "));
+      transferControls();
+      run("/usr/bin/scp", [
+        "-q",
+        "-o",
+        "BatchMode=yes",
+        "-o",
+        "ConnectTimeout=15",
+        "--",
+        hostConfig,
+        `${config.millie.ssh}:${remote}/config.json`,
+      ]);
+    }
+    if (preview || (!prepareOnly && !eloraOnly)) captureHosts();
     if (preview) {
       ledger.result = "previewed";
       return ledger;
     }
-    const installed = prepareOnly
-      ? {}
-      : Object.fromEntries(
-          ["elora", "millie"].map((name) => {
-            const value = JSON.parse(host(name, "installed"));
-            if (!/^[0-9a-f]{12,40}$/.test(value.commitPrefix ?? ""))
-              throw Error("An installed source identity is uncertain.");
-            return [name, value.commitPrefix];
-          }),
-        );
-    if (!prepareOnly) {
+    let installed =
+      prepareOnly || eloraOnly
+        ? {}
+        : Object.fromEntries(
+            hosts.map((name) => {
+              const value = JSON.parse(host(name, "installed"));
+              if (!/^[0-9a-f]{12,40}$/.test(value.commitPrefix ?? ""))
+                throw Error("An installed source identity is uncertain.");
+              return [name, value.commitPrefix];
+            }),
+          );
+    const reconcilePrior = () => {
       for (const name of NodeFS.readdirSync(root).sort()) {
         if (name === NodePath.basename(directory) || !/^run-[a-f0-9-]{36}$/.test(name)) continue;
         const priorDirectory = NodePath.join(root, name);
@@ -332,7 +348,7 @@ export async function runMacNightly(input, io = {}) {
           if (swap.phase !== "attempting") continue;
           const held = `Prior journal ${name}/${hostName} is unresolved; reconcile its installed source and checkpoint receipt before retrying.`;
           if (
-            !["elora", "millie"].includes(hostName) ||
+            !hosts.includes(hostName) ||
             prior.runId !== name.slice(4) ||
             !/^[a-f0-9]{40}$/.test(swap.commit ?? "") ||
             base !== swap.commit ||
@@ -368,21 +384,23 @@ export async function runMacNightly(input, io = {}) {
         }
       }
       host("elora", "maintenance");
-      host("millie", "maintenance");
-    }
+      if (!eloraOnly) host("millie", "maintenance");
+    };
+    if (!prepareOnly && !eloraOnly) reconcilePrior();
     git("fetch", "origin");
     git("fetch", "upstream");
     upstream = git("rev-parse", "refs/remotes/upstream/main");
     const integrated = execute("git", ["merge-base", "--is-ancestor", upstream, base]).code === 0;
     if (
       !prepareOnly &&
+      !eloraOnly &&
       integrated &&
       Object.values(installed).every((prefix) => base.startsWith(prefix))
     ) {
       ledger.result = "already-current";
       return ledger;
     }
-    git("push", "--dry-run", "nas", `HEAD:refs/heads/${branch}`);
+    if (!eloraOnly) git("push", "--dry-run", "nas", `HEAD:refs/heads/${branch}`);
     if (!integrated) {
       if (
         git("rev-parse", "HEAD") !== base ||
@@ -452,7 +470,7 @@ export async function runMacNightly(input, io = {}) {
     run(config.vp, ["run", "check:changed", base]);
     if (git("diff", "--name-only") || git("ls-files", "--others", "--exclude-standard"))
       throw Error("A gate modified source files; the nightly merge was not accepted.");
-    if (!prepareOnly) captureHosts();
+    if (!prepareOnly && !eloraOnly) captureHosts();
     if (git("rev-parse", "HEAD") !== base || git("branch", "--show-current") !== branch)
       throw Error("The checkout advanced during the nightly gates.");
     if (mergeOwned)
@@ -480,35 +498,46 @@ export async function runMacNightly(input, io = {}) {
       );
       if (apps.length !== 1) throw Error("The staged desktop app is uncertain.");
       ledger.app = NodePath.join(directory, "artifact/extracted", apps[0]);
-      const candidate = NodePath.join(directory, "candidate");
-      run(config.stagingNode, [
-        NodePath.join(config.repository, "scripts/stage-macos-backend.ts"),
-        "--source-root",
-        config.repository,
-        "--output",
-        candidate,
-        "--commit",
-        committed,
-        "--arch",
-        "arm64",
-      ]);
-      run("/usr/bin/rsync", [
-        "-a",
-        "-e",
-        "ssh -o BatchMode=yes -o ConnectTimeout=15",
-        "--",
-        candidate,
-        `${config.millie.ssh}:${remote}/`,
-      ]);
-      if (!prepareOnly) host("millie", "prepare", committed);
+      if (!eloraOnly) {
+        const candidate = NodePath.join(directory, "candidate");
+        run(config.stagingNode, [
+          NodePath.join(config.repository, "scripts/stage-macos-backend.ts"),
+          "--source-root",
+          config.repository,
+          "--output",
+          candidate,
+          "--commit",
+          committed,
+          "--arch",
+          "arm64",
+        ]);
+        run("/usr/bin/rsync", [
+          "-a",
+          "-e",
+          "ssh -o BatchMode=yes -o ConnectTimeout=15",
+          "--",
+          candidate,
+          `${config.millie.ssh}:${remote}/`,
+        ]);
+        if (!prepareOnly) host("millie", "prepare", committed);
+      }
+    }
+    if (eloraOnly && !prepareOnly) {
+      captureHosts();
+      const { commitPrefix } = JSON.parse(host("elora", "installed"));
+      if (!/^[0-9a-f]{12,40}$/.test(commitPrefix ?? ""))
+        throw Error("The installed Elora source identity is uncertain.");
+      installed = { elora: commitPrefix };
+      reconcilePrior();
     }
     if (!prepareOnly) captureHosts();
-    git("push", "nas", `HEAD:refs/heads/${branch}`);
+    if (!eloraOnly) git("push", "nas", `HEAD:refs/heads/${branch}`);
     if (stopped()) throw Error("The nightly update is stopped.");
-    ledger.originPublished =
-      execute("git", ["push", "origin", `HEAD:refs/heads/${branch}`]).code === 0;
+    if (!eloraOnly)
+      ledger.originPublished =
+        execute("git", ["push", "origin", `HEAD:refs/heads/${branch}`]).code === 0;
     if (prepareOnly) {
-      if (!io.stage) {
+      if (!io.stage && !eloraOnly) {
         const inventory = (root) => {
           const files = {};
           const walk = (directory, prefix = "") => {
@@ -570,7 +599,7 @@ export async function runMacNightly(input, io = {}) {
     }
     captureHosts();
     ledger.retirementHolds = [];
-    for (const name of ["elora", "millie"]) {
+    for (const name of hosts) {
       if (committed.startsWith(installed[name])) continue;
       captureHosts();
       deploymentAttempted = true;
@@ -603,7 +632,7 @@ export async function runMacNightly(input, io = {}) {
     }
     ledger.result = "deployed";
     try {
-      host("millie", "cleanup");
+      if (!eloraOnly) host("millie", "cleanup");
     } catch {
       ledger.cleanupHeld = true;
     }
@@ -615,7 +644,7 @@ export async function runMacNightly(input, io = {}) {
     )
       history(
         ledger.retirementHolds.length || ledger.cleanupHeld
-          ? "T3's nightly update installed. Older rollback copies are retained because local archiving did not finish; GitHub publication is recorded separately."
+          ? "T3's nightly update installed. Rollback cleanup is still pending; GitHub publication is recorded separately."
           : ledger.originPublished
             ? "T3's nightly update repaired its merge conflicts, passed its checks and installed on both Macs."
             : "T3's nightly update installed on both Macs and was backed up. Publishing to GitHub still needs the repository owner's access.",

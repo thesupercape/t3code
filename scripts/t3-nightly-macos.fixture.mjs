@@ -34,6 +34,13 @@ async function scenario(kind) {
     stopRoot: "/Users/christinesmith/Codex_Workroom/task_evidence/otis-control",
     focusedTests: ["scripts/deploy-macos-backend.test.ts"],
     ...(kind === "prepare" ? { maintenanceMode: "prepare-only" } : {}),
+    ...(kind === "elora-only"
+      ? {
+          repository: "/Users/christinesmith/Developer/t3code-christine-combined",
+          branch: "christine/guarded-continuations-sol",
+          deployTarget: "elora",
+        }
+      : {}),
     elora: host("christinesmith"),
     millie: { ...host("millie"), ssh: "millie-codex" },
   };
@@ -81,6 +88,8 @@ async function scenario(kind) {
           return { code: merging ? 0 : 1, text: merging ? "3".repeat(40) : "" };
         return ok(args.at(-1) === "refs/remotes/upstream/main" ? "3".repeat(40) : head);
       }
+      if (args[0] === "merge-base" && args[2] === "ea85913573b7349862f6f24904dd0163fc3d7a29")
+        return ok();
       if (args[0] === "merge-base") return { code: kind.startsWith("current") ? 0 : 1, text: "" };
       if (args[0] === "merge") {
         if (args[1] === "--abort") {
@@ -478,4 +487,23 @@ NodeTest.test("launchd uses the canonical controller at 03:30 without a model or
     /\/Users\/christinesmith\/Developer\/t3code\/scripts\/t3-nightly-macos-lock\.py/,
   );
   NodeAssert.doesNotMatch(text, /RunAtLoad|codex exec|claude|speak|say/);
+});
+
+NodeTest.test("Elora builds from the combined branch and installs only on Elora", async () => {
+  const { result, commands } = await scenario("elora-only");
+  NodeAssert.equal(result.result, "deployed", result.reason);
+  NodeAssert.deepEqual(result.liveChanges, ["elora"]);
+  NodeAssert.ok(
+    commands.some(
+      ([, args]) =>
+        args.includes("--build-only") && args.includes("christine/guarded-continuations-sol"),
+    ),
+  );
+  NodeAssert.ok(
+    !commands.some(
+      ([exe, args]) =>
+        ["/usr/bin/ssh", "/usr/bin/scp", "/usr/bin/rsync"].includes(exe) ||
+        (exe === "git" && args[0] === "push"),
+    ),
+  );
 });

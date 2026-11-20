@@ -27,7 +27,7 @@ Read ${config.repository}/AGENTS.md and /Users/christinesmith/Codex_Workroom/AGE
 Your only writable project is ${config.repository}, branch ${config.branch}.
 The nightly owns an uncommitted merge of upstream ${upstream} into base ${base}.
 Resolve the conflicts below and any integration problems exposed by focused checks.
-Preserve Christine's fork features: parent wake, gpt-6.1-sol medium defaults,
+Preserve Christine's fork features: parent wake, gpt-6.2-sol medium defaults,
 no costly model fallback, Mac features, guarded deployment and nightly sync.
 Use apply_patch to edit tracked source. The controller will stage your edits,
 run all gates and make the merge commit with exactly one trailer:
@@ -159,7 +159,7 @@ export async function resolveNightlyConflict(input, io = {}) {
     base,
     directory,
     claim,
-    model: "gpt-6.1-sol",
+    model: "gpt-6.2-sol",
     effort: "high",
     started: false,
     status: "reserved",

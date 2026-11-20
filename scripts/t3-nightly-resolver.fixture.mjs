@@ -37,7 +37,7 @@ NodeTest.test(
       const launch = async (command) => {
         launches++;
         NodeAssert.equal(command.exe, "/bin/launchctl");
-        NodeAssert.ok(command.args.includes("gpt-6.1-sol"));
+        NodeAssert.ok(command.args.includes("gpt-6.2-sol"));
         NodeAssert.ok(command.args.includes('model_reasoning_effort="high"'));
         NodeAssert.ok(command.args.includes("workspace-write"));
         NodeAssert.ok(command.args.includes("--ignore-user-config"));
@@ -67,7 +67,7 @@ NodeTest.test(
       );
       NodeAssert.equal(record.status, "failed");
       NodeAssert.equal(record.upstream, upstream);
-      NodeAssert.equal(record.model, "gpt-6.1-sol");
+      NodeAssert.equal(record.model, "gpt-6.2-sol");
     });
   },
 );
