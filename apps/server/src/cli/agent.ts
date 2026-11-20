@@ -211,6 +211,7 @@ export const executeAgentRequest = Effect.fn("executeAgentRequest")(function* (
               return capabilities.threadPinning === true;
             if (type === "thread.settle" || type === "thread.unsettle")
               return capabilities.threadSettlement === true;
+            if (type === "bank-export.ready") return capabilities.bankExportReady === true;
             return true;
           });
           if (request.command !== undefined && !commands.some((type) => type === request.command))
@@ -218,7 +219,10 @@ export const executeAgentRequest = Effect.fn("executeAgentRequest")(function* (
           return {
             ...context,
             serverVersion: target.descriptor.serverVersion,
-            capabilities: { guardedContinuation: capabilities.guardedContinuation === true },
+            capabilities: {
+              guardedContinuation: capabilities.guardedContinuation === true,
+              ...(capabilities.bankExportReady === true ? { bankExportReady: true } : {}),
+            },
             snapshotSequence: shell.snapshotSequence,
             commands,
             commandSchema: request.command
@@ -337,6 +341,12 @@ export const executeAgentRequest = Effect.fn("executeAgentRequest")(function* (
         if (descriptorNow.environmentId !== action.environmentId)
           return yield* fail("Server identity changed before dispatch.");
         const command = action.command;
+        if (
+          command.type === "bank-export.ready" &&
+          descriptorNow.capabilities.bankExportReady !== true
+        ) {
+          return yield* fail("Server no longer advertises bank export handoff.");
+        }
         if (
           command.type === "message.dispatch" &&
           command.dispatchMode.type === "start_guarded_continuation" &&

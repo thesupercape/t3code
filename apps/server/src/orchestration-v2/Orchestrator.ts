@@ -30,7 +30,7 @@ import {
   isOrchestrationV2WorkActive,
   isProviderNativeSubagentThread,
   MessageId,
-  type NodeId,
+  NodeId,
   type ModelSelection,
   OrchestrationV2Command,
   type OrchestrationV2InternalCommand,
@@ -670,6 +670,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "queued-run.reorder":
     case "queued-run.cancel":
     case "queued-run.edit":
+    case "bank-export.ready":
     case "runtime-request.respond":
     case "runtime-request.delivery.fail":
     case "thread.user-input.dismiss":
@@ -10972,6 +10973,188 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     },
   );
 
+  const dispatchBankExportReady = Effect.fn("Orchestrator.dispatchBankExportReady")(function* (
+    command: Extract<OrchestrationV2Command, { readonly type: "bank-export.ready" }>,
+    events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+  ) {
+    const reject = () =>
+      new OrchestratorCommandRejectedError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: "The bank export no longer matches the original active assignment.",
+      });
+    const parent = yield* getProjectionWithPendingEvents(command.threadId, events);
+    const child =
+      command.sourceThreadId === command.threadId
+        ? parent
+        : yield* getProjectionWithPendingEvents(command.sourceThreadId, events);
+    const source = child.runs.find((run) => run.id === command.sourceRunId);
+    const sourceTaskId =
+      source?.delegatedTaskId ??
+      (source?.ordinal === 1 && child.thread.forkedFrom?.type === "node"
+        ? child.thread.forkedFrom.nodeId
+        : undefined);
+    const task = parent.subagents.find(
+      (task) =>
+        task.origin === "app_owned" &&
+        task.childThreadId === command.sourceThreadId &&
+        task.id === sourceTaskId,
+    );
+    const owner = child === parent ? source : parent.runs.find((run) => run.id === task?.runId);
+    const providerThread = conversationProviderThread(parent);
+    const sourceProviderThread = conversationProviderThread(child);
+    const sourceNativeThreadId = child.attempts.find(
+      (attempt) => attempt.id === source?.activeAttemptId,
+    )?.nativeThreadId;
+    const parentNativeThreadId = parent.attempts.find(
+      (attempt) => attempt.id === owner?.activeAttemptId,
+    )?.nativeThreadId;
+    const parentTurn = owner === undefined ? undefined : providerTurnForRun(parent, owner);
+    const currentHuman = parent.messages.findLast(
+      (message) => message.role === "user" && message.createdBy === "user",
+    );
+    const bankQuestion = (value: string) => /^Bank export \/ Download\. /.test(value);
+    const settings = yield* serverSettings.getSettings.pipe(Effect.orDie);
+    if (
+      !bankQuestion(command.question) ||
+      !/^bank-export:[0-9a-f]{64}$/.test(command.requestId) ||
+      String(command.commandId) !== String(command.requestId) ||
+      parent.thread.providerInstanceId !== ProviderInstanceId.make("codex-christine") ||
+      !resolveProjectProviderInstanceEnabled(
+        settings,
+        parent.thread.projectId,
+        parent.thread.providerInstanceId,
+      ) ||
+      child.thread.providerInstanceId !== parent.thread.providerInstanceId ||
+      parent.thread.lineage.relationshipToParent === "subagent" ||
+      child.thread.archivedAt !== null ||
+      child.thread.deletedAt !== null ||
+      child.thread.paused === true ||
+      sourceProviderThread?.nativeThreadRef?.strength !== "strong" ||
+      sourceProviderThread.nativeThreadRef.driver !== "codex" ||
+      sourceProviderThread.nativeThreadRef.nativeId !== command.sourceNativeThreadId ||
+      sourceNativeThreadId !== command.sourceNativeThreadId ||
+      sourceProviderThread.id !== source?.providerThreadId ||
+      sourceProviderThread.id !== child.thread.activeProviderThreadId ||
+      parent.thread.archivedAt !== null ||
+      parent.thread.deletedAt !== null ||
+      parent.thread.paused === true ||
+      parent.thread.settledOverride === "settled" ||
+      (child !== parent &&
+        (child.thread.lineage.relationshipToParent !== "subagent" ||
+          child.thread.lineage.parentThreadId !== command.threadId ||
+          task === undefined ||
+          task.status !== "running" ||
+          task.completionDelivery?.state === "disposed")) ||
+      source === undefined ||
+      child.runs.at(-1)?.id !== source.id ||
+      !["running", "waiting"].includes(source.status) ||
+      owner === undefined ||
+      owner.rootNodeId === null ||
+      parentTurn === undefined ||
+      !["running", "waiting", "completed"].includes(owner.status) ||
+      owner.userMessageId !== command.expectedLatestUserMessageId ||
+      currentHuman?.id !== command.expectedLatestUserMessageId ||
+      providerThread?.nativeThreadRef?.strength !== "strong" ||
+      providerThread.nativeThreadRef.driver !== "codex" ||
+      parentNativeThreadId !== providerThread.nativeThreadRef.nativeId ||
+      providerThread.id !== owner.providerThreadId ||
+      providerThread.id !== parent.thread.activeProviderThreadId ||
+      (yield* stopReachedRun(command, command.threadId, owner.id)) ||
+      (yield* stopReachedRun(command, command.sourceThreadId, source.id)) ||
+      parent.runtimeRequests.some(
+        (request) => request.status === "pending" || request.id === command.requestId,
+      ) ||
+      parent.turnItems.some(
+        (item) =>
+          item.type === "user_input_request" &&
+          item.runId === owner.id &&
+          item.questions.some(({ question }) => bankQuestion(question)),
+      )
+    ) {
+      return yield* reject();
+    }
+    const now = yield* DateTime.now;
+    const nodeId = NodeId.make(command.requestId + ":node");
+    const providerTurnId = parentTurn.id;
+    const emitEvent = emit(events, command);
+    const position = { threadId: command.threadId, runId: owner.id, nodeId, occurredAt: now };
+    yield* emitEvent({
+      ...position,
+      type: "node.updated",
+      payload: {
+        id: nodeId,
+        threadId: command.threadId,
+        runId: owner.id,
+        parentNodeId: owner.rootNodeId,
+        rootNodeId: owner.rootNodeId,
+        kind: "user_input_request",
+        status: "waiting",
+        countsForRun: false,
+        providerThreadId: owner.providerThreadId,
+        providerTurnId,
+        nativeItemRef: null,
+        runtimeRequestId: command.requestId,
+        checkpointScopeId: null,
+        startedAt: now,
+        completedAt: null,
+      },
+    });
+    yield* emitEvent({
+      ...position,
+      type: "runtime-request.updated",
+      payload: {
+        id: command.requestId,
+        nodeId,
+        providerTurnId,
+        nativeRequestRef: null,
+        kind: "user_input",
+        status: "pending",
+        responseCapability: { type: "message" },
+        createdAt: now,
+        resolvedAt: null,
+        bankExport: {
+          sourceThreadId: command.sourceThreadId,
+          sourceRunId: command.sourceRunId,
+          sourceNativeThreadId: command.sourceNativeThreadId,
+          expectedLatestUserMessageId: command.expectedLatestUserMessageId,
+        },
+      },
+    });
+    yield* emitEvent({
+      ...position,
+      type: "turn-item.updated",
+      payload: {
+        id: TurnItemId.make(command.requestId + ":item"),
+        threadId: command.threadId,
+        runId: owner.id,
+        nodeId,
+        providerThreadId: owner.providerThreadId,
+        providerTurnId,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: yield* nextTurnItemOrdinal(parent),
+        status: "waiting",
+        title: null,
+        startedAt: now,
+        completedAt: null,
+        updatedAt: now,
+        type: "user_input_request",
+        requestId: command.requestId,
+        responseMode: "message",
+        questions: [
+          {
+            id: "download",
+            header: TrimmedNonEmptyString.make("Bank export"),
+            question: command.question,
+            options: [],
+            allowCustomAnswer: true,
+          },
+        ],
+      },
+    });
+  });
+
   const dispatchRuntimeRequestRespond = Effect.fn("Orchestrator.dispatchRuntimeRequestRespond")(
     function* (
       command: Extract<OrchestrationV2Command, { readonly type: "runtime-request.respond" }>,
@@ -15384,6 +15567,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "prepared-run.retry":
         yield* dispatchPreparedRunRetry(command, events);
         break;
+      case "bank-export.ready":
+        yield* dispatchBankExportReady(command, events);
+        break;
       case "runtime-request.respond":
         yield* dispatchRuntimeRequestRespond(command, events, effects);
         break;
@@ -15659,6 +15845,32 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           cause: "This command ID does not identify the requested guarded continuation.",
         });
       }
+    }
+    if (
+      command.type === "bank-export.ready" &&
+      (!storedEvents.some(
+        ({ event }) =>
+          event.type === "runtime-request.updated" &&
+          event.payload.id === command.requestId &&
+          event.payload.bankExport?.sourceThreadId === command.sourceThreadId &&
+          event.payload.bankExport.sourceRunId === command.sourceRunId &&
+          event.payload.bankExport.sourceNativeThreadId === command.sourceNativeThreadId &&
+          event.payload.bankExport.expectedLatestUserMessageId ===
+            command.expectedLatestUserMessageId,
+      ) ||
+        !storedEvents.some(
+          ({ event }) =>
+            event.type === "turn-item.updated" &&
+            event.payload.type === "user_input_request" &&
+            event.payload.requestId === command.requestId &&
+            event.payload.questions[0]?.question === command.question,
+        ))
+    ) {
+      return yield* new OrchestratorCommandRejectedError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: "This command ID does not identify the requested bank export.",
+      });
     }
     if (
       command.type === "queue.resume" ||
@@ -15995,6 +16207,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ),
         ),
       );
+    if (command.type === "bank-export.ready") {
+      if (
+        command.sourceThreadId === command.threadId ||
+        (yield* appOwnedSubagentParentThreadId(command.sourceThreadId).pipe(
+          mapDispatchError(command),
+        )) !== command.threadId
+      ) {
+        return yield* messageIntake.withLock(command.threadId, dispatch);
+      }
+      return yield* messageIntake.withLock(
+        command.threadId,
+        threadDispatch.withLock(
+          command.threadId,
+          threadDispatch.withLock(command.sourceThreadId, dispatchWithReceiptEffect(command)),
+        ),
+      );
+    }
     // Taken before the lineage read, so a message whose read yields keeps its
     // place ahead of later messages to the same thread.
     const message =

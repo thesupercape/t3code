@@ -48,6 +48,7 @@ export const AGENT_COMMAND_TYPES = [
   "message.dispatch",
   "run.interrupt",
   "runtime-request.respond",
+  "bank-export.ready",
 ] as const;
 export type AgentCommandType = (typeof AGENT_COMMAND_TYPES)[number];
 
@@ -298,6 +299,8 @@ export function validateAgentAction(
     capabilities?.threadSettlement !== true
   )
     reject("Server has not advertised thread settlement.");
+  if (command.type === "bank-export.ready" && capabilities?.bankExportReady !== true)
+    reject("Server has not advertised bank export handoff.");
   if (command.type === "project.create") {
     if (shell.projects.some((project) => project.id === command.projectId))
       reject("Project ID already exists.");

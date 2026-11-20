@@ -16,6 +16,7 @@ import {
   ScheduledTaskId,
   ThreadId,
   TurnItemId,
+  TrimmedNonEmptyString,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -55,6 +56,7 @@ const adapter = {
   planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" as const }),
   openSession: () => Effect.die("Runs here never reach a provider"),
 } as ProviderAdapter.ProviderAdapterV2["Service"];
+const bankCodex = ProviderInstanceId.make("codex-christine");
 const layerDatabase = SqlitePersistence.layerMemory;
 const layerTest = ThreadManagementService.layer.pipe(
   Layer.provideMerge(
@@ -65,8 +67,17 @@ const layerTest = ThreadManagementService.layer.pipe(
       EffectOutbox.layer.pipe(Layer.provide(layerDatabase)),
       ProviderReplayHarness.layerWithRegistry(
         { name: "thread-stop" },
-        ProviderAdapterRegistry.layerFromAdapters([adapter]),
-        { databaseLayer: layerDatabase, runEffectWorker: false },
+        ProviderAdapterRegistry.layerFromAdapters([adapter, { ...adapter, instanceId: bankCodex }]),
+        {
+          databaseLayer: layerDatabase,
+          runEffectWorker: false,
+          settingsOverrides: {
+            providerInstances: {
+              [instanceId]: { driver: "codex", enabled: true },
+              [bankCodex]: { driver: "codex", enabled: true },
+            },
+          },
+        },
       ),
     ),
   ),
@@ -404,6 +415,197 @@ it.effect.each([
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect.each([
+  "direct",
+  "delegated",
+  "new user input",
+  "wrong source",
+  "wrong native session",
+  "stopped",
+] as const)("records one original bank question: %s", (scenario) =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const threadId = ThreadId.make("thread:bank-export");
+    const bankModel = { ...modelSelection, instanceId: bankCodex };
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("create:bank-export"),
+      threadId,
+      projectId: ProjectId.make("project:bank-export"),
+      title: "Fictional export",
+      modelSelection: bankModel,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+    });
+    yield* send(threadId, "Fictional export assignment", "start_immediately");
+    const now = yield* DateTime.now;
+    const native = (id: ThreadId) =>
+      id === threadId
+        ? "00000000-0000-0000-0000-000000000000"
+        : "11111111-1111-1111-1111-111111111111";
+    const prepare = (id: ThreadId, status: "running" | "completed") =>
+      Effect.gen(function* () {
+        const projection = yield* orchestrator.getThreadProjection(id);
+        const run = projection.runs[0]!;
+        const attempt = projection.attempts[0]!;
+        const provider = projection.providerThreads[0]!;
+        const nativeId = native(id);
+        const apply = (event: Omit<OrchestrationV2DomainEvent, "id" | "occurredAt" | "threadId">) =>
+          // Each event is individually typed at the call site.
+          projections.apply({
+            id: EventId.make(id + ":" + event.type),
+            threadId: id,
+            occurredAt: now,
+            ...event,
+          } as OrchestrationV2DomainEvent);
+        yield* apply({
+          type: "provider-thread.updated",
+          payload: {
+            ...provider,
+            nativeThreadRef: { driver: adapter.driver, nativeId, strength: "strong" },
+          },
+        });
+        yield* apply({
+          type: "run-attempt.updated",
+          payload: {
+            ...attempt,
+            nativeThreadId: nativeId,
+            status,
+            completedAt: status === "completed" ? now : null,
+          },
+        });
+        yield* apply({
+          type: "provider-turn.updated",
+          payload: {
+            id: ProviderTurnId.make("native-turn:" + id),
+            providerThreadId: provider.id,
+            nodeId: run.rootNodeId!,
+            runAttemptId: attempt.id,
+            nativeTurnRef: { driver: adapter.driver, nativeId: "turn:" + id, strength: "strong" },
+            ordinal: 1,
+            status,
+            startedAt: now,
+            completedAt: status === "completed" ? now : null,
+          },
+        });
+        yield* apply({
+          type: "run.updated",
+          payload: {
+            ...run,
+            status,
+            startedAt: now,
+            completedAt: status === "completed" ? now : null,
+          },
+        });
+        return run;
+      });
+    const owner = yield* prepare(threadId, "running");
+    let sourceThreadId = threadId;
+    let source = owner;
+    if (scenario !== "direct") {
+      yield* orchestrator.dispatch({
+        type: "delegated_task.request",
+        commandId: CommandId.make("delegate:bank-export"),
+        parentThreadId: threadId,
+        parentRunId: owner.id,
+        parentNodeId: owner.rootNodeId!,
+        task: "Fictional browser operation",
+        modelSelection: bankModel,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        completionWake: "always",
+        createdBy: "agent",
+        creationSource: "mcp",
+      });
+      const parent = yield* orchestrator.getThreadProjection(threadId);
+      sourceThreadId = parent.subagents[0]!.childThreadId!;
+      source = yield* prepare(sourceThreadId, "running");
+      yield* projections.apply({
+        id: EventId.make("event:bank:owner-finished"),
+        type: "run.updated",
+        threadId,
+        occurredAt: now,
+        payload: { ...owner, status: "completed", startedAt: now, completedAt: now },
+      });
+    }
+    if (scenario === "new user input")
+      yield* send(threadId, "A newer human assignment", "queue_after_active");
+    if (scenario === "stopped")
+      yield* orchestrator.dispatch({
+        type: "thread.stop",
+        threadId,
+        commandId: CommandId.make("stop:bank"),
+      });
+    const key = "bank-export:" + "0".repeat(64);
+    const command = {
+      type: "bank-export.ready",
+      commandId: CommandId.make(key),
+      requestId: RuntimeRequestId.make(key),
+      threadId,
+      sourceThreadId: scenario === "wrong source" ? threadId : sourceThreadId,
+      sourceRunId: source.id,
+      sourceNativeThreadId:
+        scenario === "wrong native session" ? native(threadId) : native(sourceThreadId),
+      expectedLatestUserMessageId: owner.userMessageId,
+      question: TrimmedNonEmptyString.make(
+        "Bank export / Download. Press Download in the fictional tab.",
+      ),
+    } as const;
+    const result = yield* Effect.result(orchestrator.dispatch(command));
+    const parent = yield* orchestrator.getThreadProjection(threadId);
+    if (scenario !== "direct" && scenario !== "delegated") {
+      assert.equal(result._tag, "Failure");
+      assert.isEmpty(parent.runtimeRequests);
+      return;
+    }
+    assert.equal(result._tag, "Success");
+    assert.equal(parent.runtimeRequests.length, 1);
+    assert.equal(parent.runtimeRequests[0]?.responseCapability.type, "message");
+    assert.equal(parent.runtimeRequests[0]?.status, "pending");
+    assert.deepEqual(parent.runtimeRequests[0]?.bankExport, {
+      sourceThreadId,
+      sourceRunId: source.id,
+      sourceNativeThreadId: native(sourceThreadId),
+      expectedLatestUserMessageId: owner.userMessageId,
+    });
+    const item = parent.turnItems.find((item) => item.type === "user_input_request");
+    assert.equal(item?.runId, owner.id);
+    assert.equal((yield* orchestrator.dispatch(command)).replayed, true);
+    assert.equal(
+      (yield* Effect.result(
+        orchestrator.dispatch({
+          ...command,
+          question: TrimmedNonEmptyString.make(
+            "Bank export / Download. Different fictional scope.",
+          ),
+        }),
+      ))._tag,
+      "Failure",
+    );
+    assert.equal((yield* orchestrator.getThreadProjection(threadId)).runtimeRequests.length, 1);
+    if (scenario === "delegated") {
+      assert.isEmpty((yield* orchestrator.getThreadProjection(sourceThreadId)).runtimeRequests);
+      yield* orchestrator.dispatch({
+        type: "runtime-request.respond",
+        commandId: CommandId.make("respond:bank-export"),
+        threadId,
+        requestId: command.requestId,
+        answers: { download: "The fictional download finished." },
+      });
+      const answered = yield* orchestrator.getThreadProjection(threadId);
+      assert.equal(answered.runtimeRequests[0]?.status, "resolved");
+      const lastMessage = answered.messages.at(-1);
+      assert.equal(lastMessage?.createdBy, "user");
+      assert.include(lastMessage?.text, "The fictional download finished.");
+      assert.isEmpty((yield* orchestrator.getThreadProjection(sourceThreadId)).runtimeRequests);
+    }
+  }).pipe(Effect.provide(layerTest)),
+);
 const delegate = (parentThreadId: ThreadId, task: string) =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
