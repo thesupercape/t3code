@@ -67,6 +67,7 @@ export function SpokenPage(props: {
           : line.state === "skipped"
             ? "Skipped"
             : null;
+      // oxlint-disable-next-line t3code/no-rpc-permission-bypass -- Deck's client field is the bookkeeping client name.
       const { speech_label, client: clientLabel } = line;
       const content = (
         <>
