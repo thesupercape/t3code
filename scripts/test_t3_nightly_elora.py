@@ -1,9 +1,11 @@
 import importlib.util
+import io
+import json
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 HERE = Path(__file__).parent
 spec = importlib.util.spec_from_file_location("host", HERE / "t3-nightly-macos-host.py")
@@ -38,6 +40,58 @@ class EloraNightlyTests(unittest.TestCase):
             host.working_processes(rows, 10, lambda pid: installer)
         self.assertEqual(host.working_processes(rows, 10, lambda pid: installer + " --dry-run"),
                          (0, False))
+
+    def test_quiet_checks_deck_listener_and_fresh_dashboard_capture(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            deck = home / ".codexdeck/deck.db"
+            deck.parent.mkdir()
+            with host.closing(host.sqlite3.connect(deck)) as db:
+                db.execute("CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT)")
+                db.commit()
+            def dashboard(capture, at=990, version="live"):
+                return {"page": "/_deck_restart/dashboard/view", "at": at,
+                        "have": f"{version}:clear-{capture}"}
+            for state, at, pages, flags, error, reason in [
+                ("listening", 990, [dashboard("passive")], {}, None, ""),
+                ("listening", 990, None, {}, None, ""),
+                ("hearing", 990, [], {}, host.QuietHold, "hearing"),
+                ("call", 990, [], {}, host.QuietHold, "call"),
+                ("listening", 990, [], {"hearing": True}, host.QuietHold, "hearing"),
+                ("listening", 990, [], {"call": True}, host.QuietHold, "call"),
+                ("listening", 990, [dashboard("busy")], {}, host.QuietHold, "hearing"),
+                ("listening", 990, [dashboard("busy", at=900), dashboard("busy", version="old")],
+                 {}, None, ""),
+                ("listening", 960, [], {}, host.guard.Hold, "heartbeat"),
+                ("paused", 990, [], {}, host.guard.Hold, "listening"),
+                (None, 990, [], {}, host.guard.Hold, "listener"),
+            ]:
+                with self.subTest(state=state, at=at, pages=pages, flags=flags):
+                    with host.closing(host.sqlite3.connect(deck)) as db:
+                        db.execute("DELETE FROM meta")
+                        if state is not None:
+                            db.execute("INSERT INTO meta VALUES('native_listener',?)",
+                                       (json.dumps(dict(state=state, at=at, **flags)),))
+                        db.commit()
+                    reader = host.read_database
+                    other = MagicMock()
+                    query = other.__enter__.return_value.execute.return_value
+                    query.fetchone.side_effect = [("null", None), (0,), (0,)]
+                    query.fetchall.return_value = []
+                    response = io.BytesIO(json.dumps({"version": "live", "pages": pages}).encode())
+                    with patch.object(Path, "home", return_value=home), \
+                         patch.object(host.time, "time", return_value=1000), \
+                         patch.object(host, "command", side_effect=["Now drawing from 'AC Power'",
+                                      '"HIDIdleTime" = 1300000000000', ""]), \
+                         patch.object(host, "read_database", side_effect=lambda p: reader(p) if p == deck else other), \
+                         patch.object(host.urllib.request, "urlopen", return_value=response,
+                                      side_effect=OSError("unavailable") if pages is None else None):
+                        settings = dict(hostname=host.socket.gethostname(), home=str(home), baseDir=str(home))
+                        if error:
+                            with self.assertRaisesRegex(error, reason):
+                                host.quiet(settings)
+                        else:
+                            self.assertTrue(host.quiet(settings)["admitted"])
 
     def test_capture_uses_a_disposable_source_with_no_installed_packages(self):
         with tempfile.TemporaryDirectory() as tmp:

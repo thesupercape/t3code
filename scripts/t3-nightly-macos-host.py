@@ -2,6 +2,7 @@
 """Fixed no-model host operations for the macOS nightly controller."""
 from contextlib import closing
 import hashlib
+import http.client
 import importlib.util
 import json
 import os
@@ -83,6 +84,42 @@ def read_database(path):
     return closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True))
 
 
+def deck_listener_quiet(home):
+    with read_database(home / ".codexdeck/deck.db") as db:
+        row = db.execute("SELECT value FROM meta WHERE key='native_listener'").fetchone()
+    listener = json.loads(row[0]) if row else None
+    guard.require(isinstance(listener, dict), "Deck listener state unavailable")
+    state = listener.get("state")
+    if state == "call" or listener.get("call") is True:
+        raise QuietHold("a Deck call is in progress")
+    at = listener.get("at")
+    # The Deck expires native listener heartbeats after 35 seconds.
+    guard.require(type(at) in (int, float) and 0 <= time.time() - at <= 35,
+                  "Deck listener heartbeat unavailable or stale")
+    if state == "hearing" or listener.get("hearing") is True:
+        raise QuietHold("the Deck is hearing speech")
+    guard.require(state == "listening", "Deck listener has not confirmed listening")
+
+    # The dashboard can report active capture between native listener heartbeats.
+    try:
+        with urllib.request.urlopen("http://127.0.0.1:8787/versionz?seen=1", timeout=2) as response:
+            observed = json.load(response)
+    except (OSError, ValueError, http.client.HTTPException):
+        return
+    if not isinstance(observed, dict) or not isinstance(observed.get("pages"), list):
+        return
+    version = observed.get("version")
+    if not isinstance(version, str) or not version:
+        return
+    for page in observed["pages"]:
+        if not isinstance(page, dict) or not str(page.get("page")).startswith("/_deck_restart/dashboard/"):
+            continue
+        at = page.get("at")
+        if (type(at) in (int, float) and 0 <= time.time() - at <= 35
+                and page.get("have") in (version + ":clear-busy", version + ":draft-busy")):
+            raise QuietHold("the Deck is hearing speech or recording")
+
+
 def quiet(host):
     guard.require(socket.gethostname() == host["hostname"] and str(Path.home()) == host["home"],
                   "nightly host identity changed")
@@ -103,6 +140,7 @@ def quiet(host):
         raise QuietHold("one background coding agent is running" if agents == 1 else f"{agents} background coding agents are running")
     if audio:
         raise QuietHold("speech playback is in progress")
+    deck_listener_quiet(Path(host["home"]))
     with read_database(Path(host["home"]) / ".codexdeck/spoken-room.db") as db:
         lease_type, until = db.execute("""SELECT json_type(value,'$.lease'),
             json_extract(value,'$.lease.until') FROM control WHERE id=1""").fetchone()

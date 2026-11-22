@@ -35,6 +35,8 @@ Registration retains the 03:30 local schedule and background priority. It refuse
 
 Elora checks power, keyboard and mouse idle time, background agents, T3 work, pending requests, speech playback and other guarded installers. It needs over 20 minutes without keyboard or mouse input. A Mac on battery needs at least 40% charge. The controller checks again before expensive work and the installer rechecks before stopping the running app.
 
+With the Deck's “Listen while I work” setting on, passive listening passes with a fresh listener heartbeat. A reported call, speech or active dashboard recording holds the update. If the Deck cannot confirm listening, the receipt reports a failed check.
+
 The candidate merges the current upstream main. A conflict can start one `gpt-6.2-sol` high resolver in the run's checkout. Its transcript and the exact revisions stay with the run. The controller installs dependencies from the merged lockfile with `vp install --frozen-lockfile`, then runs the required checks, tests and package build in that checkout. The approved sidebar and message-link commit must be an ancestor of the release.
 
 The controller advances the local release branch by fast-forward after the candidate passes its gates and packaging. The installed commit stays reachable if the installer subsequently holds. The guarded macOS installer retains a rollback. Acceptance requires the installed release, health and environment identity, two existing chats' latest messages, checkpoint and served fork assets to match the saved evidence. An interrupted installation retains its swap journal and rollback evidence for reconciliation. A source hash alone cannot accept it.

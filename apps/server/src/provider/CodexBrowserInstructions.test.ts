@@ -5,6 +5,16 @@ import { buildCodexAdditionalContext } from "./CodexDeveloperInstructions.ts";
 const runtime = { model: "gpt-5.6-sol", reasoningEffort: "high" } as const;
 
 describe("Codex browser provider instructions", () => {
+  it.each([false, true])(
+    "includes the mapped client rules once with browser tools %s",
+    (browser) => {
+      const instructions = Object.values(buildCodexAdditionalContext(runtime, browser))
+        .map((entry) => entry.value)
+        .join("\n");
+      expect(instructions.match(/## Mapped client work browsers/g)).toHaveLength(1);
+    },
+  );
+
   it("does not infer a managed browser from the selected mode", () => {
     for (const computerControlMode of ["chrome", "desktop"] as const) {
       const instructions = JSON.stringify(

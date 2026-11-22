@@ -29,6 +29,11 @@ The nightly owns an uncommitted merge of upstream ${upstream} into base ${base}.
 Resolve the conflicts below and any integration problems exposed by focused checks.
 Preserve Christine's fork features: parent wake, gpt-6.2-sol medium defaults,
 no costly model fallback, Mac features, guarded deployment and nightly sync.
+Local refs/archive/nightly-reviewed/${base}/${upstream} can hold an operator-prepared merge.
+If it exists, pin its commit ID and verify its two parents are exactly base then upstream.
+You may restore its tracked files to this merge's worktree only. Inspect the changes and
+run the same checks. With different parents, use older preserved merges only as references,
+comparing both sides' changes before reusing a resolution.
 Use apply_patch to edit tracked source. The controller will stage your edits,
 run all gates and make the merge commit with exactly one trailer:
 Otis-Task: agenda-task:751f84838c97405894f13c970a219c93

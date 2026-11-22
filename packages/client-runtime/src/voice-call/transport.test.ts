@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import { EnvironmentId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Fiber from "effect/Fiber";
 import * as Scope from "effect/Scope";
@@ -346,11 +347,7 @@ describe("voice environment transport", () => {
             return `synthetic-proof-${proofs.length}`;
           }),
       });
-      const remoteAuthorization = RemoteEnvironmentAuthorization.of({
-        rememberCheckedDescriptor: () => Effect.void,
-        renewDpopBeforeExpiry: () => Effect.die("unused"),
-        authorizeBearer: () => Effect.die("unused"),
-        authorizeDpop: () => Effect.die("unused"),
+      const authorizationLayer = Layer.mock(RemoteEnvironmentAuthorization)({
         authorizeDpopHttp: (request) =>
           Effect.succeed({
             environmentId,
@@ -373,7 +370,9 @@ describe("voice environment transport", () => {
           httpAuthorization: { _tag: "Dpop", accessToken: "old", expiresAtEpochMs: 0 },
         },
         signer: Option.some(signer),
-        remoteAuthorization: Option.some(remoteAuthorization),
+        remoteAuthorization: Option.some(
+          yield* RemoteEnvironmentAuthorization.pipe(Effect.provide(authorizationLayer)),
+        ),
         fetcher,
       }).pipe(Effect.provide(layerRemoteHttpClient(fetcher)));
       expect(calls.map((call) => call.url)).toEqual([
