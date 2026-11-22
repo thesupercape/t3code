@@ -13,7 +13,7 @@ import {
   MoreHorizontalIcon,
   PlusIcon,
 } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useSectionLinkStore } from "../../sectionLinkStore";
 import { connectClientForSection, type ConnectClient } from "../../connectLinks";
 import { SeeInConnectButton } from "../ConnectButtons";
@@ -45,8 +45,12 @@ import {
   projectSectionDropId,
   type ProjectSection,
 } from "./projectSections.logic";
-import { SidebarWaitingGroup, WaitingMark } from "./SidebarWaitingGroup";
-import { countWaitingBySection, resolveWaitingOnYou } from "./waitingOnYou.logic";
+import { SidebarWaitingGroup } from "./SidebarWaitingGroup";
+import {
+  countWaitingBySection,
+  resolveWaitingOnYou,
+  type WaitingOnYouEntry,
+} from "./waitingOnYou.logic";
 
 export interface SidebarProjectSectionsProps {
   readonly linkedSection?:
@@ -70,7 +74,11 @@ export interface SidebarProjectSectionsProps {
     unsortedSectionCollapsed?: boolean,
     sectionSortOrder?: ProjectSectionSortOrder,
   ) => Promise<boolean>;
-  readonly renderThread: (thread: EnvironmentThreadShell, parent: string) => ReactNode;
+  readonly renderThread: (
+    thread: EnvironmentThreadShell,
+    parent: string,
+    waiting?: WaitingOnYouEntry,
+  ) => ReactNode;
   readonly onOpenSection: (project: ScopedProjectRef, section: ProjectSection) => void;
   readonly canNest?: (project: ScopedProjectRef) => boolean;
   readonly onNewThread?: (project: ScopedProjectRef, sectionId: string | null) => void;
@@ -111,10 +119,10 @@ function SectionGroup(props: {
   const collapsed = props.collapsed;
   const id = projectSectionDropId(props.project, props.section?.id ?? null);
   const { setNodeRef, isOver } = useDroppable({ id, disabled: !props.canUpdate });
-  const sectionRef = (node: HTMLLIElement | null) => {
-    setNodeRef(node);
-    if (node && props.reveal) node.scrollIntoView({ block: "center" });
-  };
+  const headerRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (props.reveal) headerRef.current?.scrollIntoView({ block: "start" });
+  }, [props.reveal]);
   const {
     setNodeRef: setDragNodeRef,
     transform,
@@ -127,7 +135,7 @@ function SectionGroup(props: {
   });
   return (
     <li
-      ref={sectionRef}
+      ref={setNodeRef}
       style={
         transform
           ? {
@@ -140,7 +148,13 @@ function SectionGroup(props: {
       data-project-section={props.section?.id ?? "unsorted"}
       className={cn("rounded-md pb-1", isOver && "bg-primary/10 ring-1 ring-primary/40")}
     >
-      <div ref={setDragNodeRef} className="flex min-h-8 items-center gap-1 px-1">
+      <div
+        ref={(node) => {
+          headerRef.current = node;
+          setDragNodeRef(node);
+        }}
+        className="flex min-h-8 items-center gap-1 px-1"
+      >
         {props.section ? (
           <Button
             size="icon-xs"
@@ -174,25 +188,30 @@ function SectionGroup(props: {
           className="flex min-w-0 flex-1 items-center gap-1.5 rounded px-1 py-1 text-left text-xs font-medium text-sidebar-muted-foreground outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
         >
           <span className="min-w-0 flex-1 truncate">{name}</span>
-          <span className="text-3xs tabular-nums">{props.count}</span>
-          {props.waiting > 0 ? <WaitingMark count={props.waiting} /> : null}
+          <span
+            data-waiting-mark={props.waiting > 0 || undefined}
+            className={cn(
+              "text-3xs tabular-nums",
+              props.waiting > 0 &&
+                "rounded-sm bg-warning/15 font-semibold text-warning-foreground ring-2 ring-warning/15",
+            )}
+          >
+            {props.waiting || props.count}
+          </span>
         </button>
         {props.section ? (
           <>
             {props.connectClient ? (
               <SeeInConnectButton client={props.connectClient} compact />
             ) : null}
-            {/* The name opens the same panel; a marked header needs the room. */}
-            {props.waiting > 0 ? null : (
-              <Button
-                size="icon-xs"
-                variant="ghost-muted"
-                aria-label={`About ${name} section`}
-                onClick={props.onOpen}
-              >
-                <InfoIcon aria-hidden />
-              </Button>
-            )}
+            <Button
+              size="icon-xs"
+              variant="ghost-muted"
+              aria-label={`About ${name} section`}
+              onClick={props.onOpen}
+            >
+              <InfoIcon aria-hidden />
+            </Button>
             <Menu>
               <MenuTrigger
                 render={
@@ -286,6 +305,27 @@ export function SidebarProjectSections(props: SidebarProjectSectionsProps) {
   const [localWorkExpanded, setLocalWorkExpanded] = useState(false);
   const workExpanded = props.workExpanded ?? localWorkExpanded;
   const waiting = resolveWaitingOnYou(props.projects, props.threads, props.isSettled);
+  const byThread = new Map(waiting.map((entry) => [entry.thread, entry]));
+  const [revealed, setRevealed] = useState<{ id: string } | null>(null);
+  const revealWaiting = (entry: WaitingOnYouEntry) => {
+    const project = props.projects.find(
+      (p) => p.environmentId === entry.thread.environmentId && p.id === entry.thread.projectId,
+    )!;
+    const ref = scopeProjectRef(project.environmentId, project.id);
+    const sections = project.sections ?? [];
+    const parentId = sections.find((section) => section.id === entry.sectionId)?.parentSectionId;
+    const expand = (section: ProjectSection) =>
+      section.collapsed && (section.id === entry.sectionId || section.id === parentId);
+    const unsorted = entry.sectionId === null && project.unsortedSectionCollapsed;
+    if (props.canUpdate(ref) && (unsorted || sections.some(expand))) {
+      void props.onUpdate(
+        ref,
+        sections.map((section) => (expand(section) ? { ...section, collapsed: false } : section)),
+        unsorted ? false : undefined,
+      );
+    }
+    setRevealed({ id: projectSectionDropId(ref, entry.sectionId) });
+  };
   const startEdit = (
     project: EnvironmentProject,
     section: ProjectSection | null,
@@ -348,7 +388,7 @@ export function SidebarProjectSections(props: SidebarProjectSectionsProps) {
   };
   return (
     <>
-      <SidebarWaitingGroup entries={waiting} />
+      <SidebarWaitingGroup entries={waiting} onReveal={revealWaiting} />
       {(props.workThreads?.length ?? 0) > 0 ? (
         <li className="pt-2" data-otis-work-group>
           <Button
@@ -412,6 +452,10 @@ export function SidebarProjectSections(props: SidebarProjectSectionsProps) {
             ((thread: EnvironmentThreadShell) => thread.settledOverride === "settled");
           const settled = group.threads.filter(isSettled);
           const active = group.threads.filter((thread) => !isSettled(thread));
+          const reveal = revealed?.id === parent ? revealed : null;
+          const revealChild = children.some(
+            (child) => projectSectionDropId(projectRef, child.id) === revealed?.id,
+          );
           const showSettled = expandedSettled.has(parent);
           const linked =
             props.linkedSection?.environmentId === project.environmentId &&
@@ -448,9 +492,9 @@ export function SidebarProjectSections(props: SidebarProjectSectionsProps) {
               }
               waiting={waitingBySection.get(group.id) ?? 0}
               reveal={
-                linked && props.linkedSection?.sectionId === group.id ? props.linkedSection : null
+                linked && props.linkedSection?.sectionId === group.id ? props.linkedSection : reveal
               }
-              collapsed={linked ? false : group.collapsed}
+              collapsed={linked || reveal || revealChild ? false : group.collapsed}
               first={siblingIndex === 0}
               last={siblingIndex === siblings.length - 1}
               onOpen={() => {
@@ -475,13 +519,18 @@ export function SidebarProjectSections(props: SidebarProjectSectionsProps) {
                     section
                       ? sections.map((candidate) =>
                           candidate.id === section.id
-                            ? { ...candidate, collapsed: linked ? true : !candidate.collapsed }
+                            ? {
+                                ...candidate,
+                                collapsed:
+                                  linked || reveal || revealChild ? true : !candidate.collapsed,
+                              }
                             : candidate,
                         )
                       : sections,
-                    section ? undefined : !group.collapsed,
+                    section ? undefined : reveal ? true : !group.collapsed,
                   )
                   .then((saved) => {
+                    if (saved && (reveal || revealChild)) setRevealed(null);
                     if (saved && linked) useSectionLinkStore.setState({ target: null });
                   });
               }}
@@ -497,7 +546,12 @@ export function SidebarProjectSections(props: SidebarProjectSectionsProps) {
                   );
               }}
             >
-              {active.map((thread) => props.renderThread(thread, parent))}
+              {active
+                .filter((thread) => byThread.has(thread))
+                .map((thread) => props.renderThread(thread, parent, byThread.get(thread)))}
+              {active
+                .filter((thread) => !byThread.has(thread))
+                .map((thread) => props.renderThread(thread, parent))}
               {settled.length > 0 ? (
                 <li className="px-2">
                   <Button

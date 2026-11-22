@@ -1,3 +1,4 @@
+import type { WaitingOnYouEntry } from "./waitingOnYou.logic";
 import { useAtomMount } from "@effect/atom-react";
 import { asLaunchingThread } from "@t3tools/client-runtime/state/thread-inbox";
 import { ThreadHoverCard, ThreadHoverCardPopup } from "../ThreadHoverCard";
@@ -558,6 +559,7 @@ function TopStatusIcon(props: { icon: keyof typeof TOP_STATUS_ICONS; className: 
 
 type SidebarThreadRowProps = {
   thread: SidebarThreadSummary;
+  waiting?: WaitingOnYouEntry | undefined;
   displayTitle?: string | undefined;
   // "folder" is a one-line row inside a boring sidebar project folder;
   // "folder-multiline" adds the card's branch and PR line under it.
@@ -594,7 +596,11 @@ type SidebarThreadRowProps = {
   projectDisplayName: string | null;
   providerEntryByInstanceId: ReadonlyMap<string, SidebarProviderEntry>;
   timestampFormat: TimestampFormat;
-  onThreadClick: (event: ReactMouseEvent, threadRef: ScopedThreadRef) => void;
+  onThreadClick: (
+    event: ReactMouseEvent,
+    threadRef: ScopedThreadRef,
+    waiting?: WaitingOnYouEntry,
+  ) => void;
   onThreadActivate: (threadRef: ScopedThreadRef) => void;
   onStartRename: (threadRef: ScopedThreadRef, title: string) => void;
   onRenameTitleChange: (title: string) => void;
@@ -904,7 +910,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
   );
 
   const handleClick = (event: ReactMouseEvent) => {
-    onThreadClick(event, threadRef);
+    onThreadClick(event, threadRef, props.waiting);
   };
   const handleAcknowledgeWokeClick = (event: ReactMouseEvent) => {
     event.preventDefault();
@@ -1275,6 +1281,56 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
   if (variant !== "card") {
     const multiline = variant === "folder-multiline";
     const inFolder = variant === "folder" || multiline;
+    if (props.waiting && !isRenaming) {
+      return (
+        <li data-thread-item={threadKey} {...sortableRootProps} {...(fileDropHandlers ?? {})}>
+          <div
+            ref={rowRef}
+            role="button"
+            tabIndex={0}
+            data-sidebar-row={threadKey}
+            data-sidebar-parent={props.navigationParent}
+            aria-label={thread.title}
+            aria-current={accessibility.current}
+            onClick={handleClick}
+            onDoubleClick={handleDoubleClick}
+            onKeyDown={handleKeyDown}
+            onContextMenu={handleContextMenu}
+            className={cn(rowSurfaceClassName, "px-2.5 py-1.5 ps-9")}
+          >
+            <div className="min-w-0 text-start" data-waiting-chat>
+              <div
+                className="wrap-anywhere text-sm font-medium text-foreground"
+                dir={textDirection(thread.title)}
+              >
+                {thread.title}
+              </div>
+              <div className="flex items-end gap-1 text-xs leading-tight text-secondary-label">
+                <span className="max-h-[2lh] overflow-hidden wrap-anywhere">
+                  <span
+                    className={
+                      props.waiting.kind === "approval"
+                        ? "font-medium text-warning-foreground"
+                        : "font-medium text-indigo-600 dark:text-indigo-300"
+                    }
+                  >
+                    {props.waiting.kind === "approval"
+                      ? "Wants your OK"
+                      : thread.source.pendingRuntimeRequest?.text
+                        ? "Asks"
+                        : "Asks you a question"}
+                  </span>{" "}
+                  {thread.source.pendingRuntimeRequest?.text}
+                </span>
+                <span className="shrink-0 whitespace-nowrap">
+                  &middot; <RelativeTimeLabel timestamp={props.waiting.since} />
+                </span>
+              </div>
+            </div>
+          </div>
+        </li>
+      );
+    }
     return (
       <li
         data-thread-item={threadKey}

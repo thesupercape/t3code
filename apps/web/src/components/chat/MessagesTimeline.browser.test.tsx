@@ -10,6 +10,7 @@ import {
   createRoute,
   createRouter,
   RouterProvider,
+  Link,
   useLocation,
 } from "@tanstack/react-router";
 import "../otis/otis.css";
@@ -1411,21 +1412,36 @@ it("opens a waiting chat and lands on its linked message with the waiting group 
     const link = useThreadMessageLink(open ? ref : null);
     return open && <MessagesTimeline {...props} messageLink={link} timelineEntries={entries} />;
   }
-  await using screen = await render(
-    <SidebarProvider>
+  function WaitingSection() {
+    const [expanded, setExpanded] = useState(false);
+    return (
       <ul>
         <SidebarWaitingGroup
           entries={[
             { thread, kind: "input", sectionId: null, sectionName: "Unsorted", since: CREATED_AT },
           ]}
+          onReveal={() => setExpanded(true)}
         />
+        {expanded && (
+          <li>
+            <Link to="/$environmentId/$threadId" params={ref}>
+              {thread.title}
+            </Link>
+          </li>
+        )}
       </ul>
+    );
+  }
+  await using screen = await render(
+    <SidebarProvider>
+      <WaitingSection />
       <main className="flex h-96 flex-1 flex-col">
         <Chat />
       </main>
     </SidebarProvider>,
   );
-  await userEvent.click(screen.getByRole("button", { name: "Unsorted, Input, Receipts" }));
+  await userEvent.click(screen.getByRole("button", { name: "Unsorted 1" }));
+  await userEvent.click(screen.getByRole("link", { name: "Receipts" }));
   await expect.element(screen.getByText("Earlier question")).toBeVisible();
   await screen.router!.navigate({ href: formatThreadMessageLink(ref, target) });
   await vi.waitFor(() => {

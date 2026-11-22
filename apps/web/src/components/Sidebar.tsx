@@ -1,3 +1,4 @@
+import { resolveThreadOpenRoute } from "../lib/sideChatPane";
 import { OTIS_THREAD_ID } from "@t3tools/contracts";
 import { OtisButton } from "./otis/OtisButton";
 import { otisEnabled } from "./otis/otisEnabled";
@@ -182,6 +183,7 @@ import {
   resolveActiveThreadRouteRef,
   resolveThreadRouteTarget,
 } from "../threadRoutes";
+import type { WaitingOnYouEntry } from "./sidebar/waitingOnYou.logic";
 import type { SidebarThreadSummary } from "../types";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { cn } from "~/lib/utils";
@@ -1960,7 +1962,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   };
 
   const readOpensPullRequestsInRightPanel = useStableCallback(() => routeThreadRef !== null);
-  const handleThreadClick = (event: ReactMouseEvent, threadRef: ScopedThreadRef) => {
+  const handleThreadClick = (
+    event: ReactMouseEvent,
+    threadRef: ScopedThreadRef,
+    waiting?: WaitingOnYouEntry,
+  ) => {
     if (isSidebarNestedLinkClick(event.target)) return;
     const isMac = isMacPlatform(navigator.platform);
     const isModClick = isMac ? event.metaKey : event.ctrlKey;
@@ -1978,7 +1984,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     if (isTrailingDoubleClick(event.detail)) {
       return;
     }
-    navigateToThread(threadRef);
+    navigateToThread(
+      waiting ? resolveThreadOpenRoute(threadRef, waiting.thread.source) : threadRef,
+    );
   };
 
   // Snapshot navigation before partition mutation; background parks use a null plan.
@@ -3950,6 +3958,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         // The tree row of the project folder this row sits in.
                         folderRow?: string,
                         nested = false,
+                        waiting?: WaitingOnYouEntry,
                       ): ReactNode => {
                         const threadKey = scopedThreadKey(
                           scopeThreadRef(thread.environmentId, thread.id),
@@ -4005,6 +4014,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               );
                             }}
                             variant={rowVariant}
+                            waiting={waiting}
                             navigationParent={
                               folderRow ??
                               (section === "working" ||
@@ -4075,7 +4085,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             }
                             timestampFormat={timestampFormat}
                             onThreadClick={handleThreadClick}
-                            onThreadActivate={navigateToThread}
+                            onThreadActivate={
+                              waiting
+                                ? (ref) =>
+                                    navigateToThread(
+                                      resolveThreadOpenRoute(ref, waiting.thread.source),
+                                    )
+                                : navigateToThread
+                            }
                             onStartRename={startThreadRename}
                             onRenameTitleChange={setRenamingTitle}
                             onCommitRename={commitThreadRename}
@@ -4173,11 +4190,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                   name: section.name,
                                 });
                             }}
-                            renderThread={(thread, parent) =>
+                            renderThread={(thread, parent, waiting) =>
                               renderThreadRow(
                                 thread,
                                 sectionByThreadKey.get(threadShellKey(thread)) ?? "active",
                                 parent,
+                                false,
+                                waiting,
                               )
                             }
                           />,

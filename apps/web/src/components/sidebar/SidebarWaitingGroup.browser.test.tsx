@@ -53,7 +53,7 @@ const project: EnvironmentProject = {
   sectionSortOrder: "manual",
   sections: [
     { id: "ita", name: "HT ITA IT Ally", collapsed: false, sidebarOrder: 0 },
-    { id: "ita-payroll", name: "HT ITA Payroll", parentSectionId: "ita", collapsed: true },
+    { id: "ita-payroll", name: "HT ITA Payroll", parentSectionId: "ita", collapsed: false },
     { id: "bsl", name: "RSQ BSL Blue Siteworks", collapsed: true, sidebarOrder: 1 },
     { id: "crm", name: "HT CRM Cormorant Dental", collapsed: false, sidebarOrder: 2 },
   ],
@@ -67,9 +67,7 @@ function chat(id: string, sectionId: string | null, extra: Partial<EnvironmentTh
 }
 
 function asking(thread: EnvironmentThreadShell, kind: "approval" | "input", minutesAgo: number) {
-  const createdAt = new Date(
-    Date.parse("2026-11-21T12:00:00.000Z") - minutesAgo * 60_000,
-  ).toISOString();
+  const createdAt = new Date(Date.now() - minutesAgo * 60_000).toISOString();
   return {
     ...thread,
     hasPendingApprovals: kind === "approval",
@@ -79,6 +77,15 @@ function asking(thread: EnvironmentThreadShell, kind: "approval" | "input", minu
       pendingRuntimeRequest: {
         id: RuntimeRequestId.make(`ask-${thread.id}`),
         kind: kind === "input" ? ("user_input" as const) : ("command" as const),
+        ...(thread.id === "AP batch 3"
+          ? {
+              text: "which amount to pay on the two vendor bills that arrived after the books closed last month?",
+            }
+          : thread.id === "QuickBooks check"
+            ? { text: "to reconnect two bank feeds" }
+            : thread.id === "September statements"
+              ? { text: "to run a command: ls statements" }
+              : {}),
         createdAt: DateTime.makeUnsafe(createdAt),
       },
     },
@@ -88,10 +95,10 @@ function asking(thread: EnvironmentThreadShell, kind: "approval" | "input", minu
 function chats(withAsks: boolean) {
   const ask = withAsks ? asking : (thread: EnvironmentThreadShell) => thread;
   return [
-    ask(chat("ita-bank", "ita"), "approval", 12),
+    ask(chat("QuickBooks check", "ita"), "approval", 12),
     chat("ita-quiet", "ita"),
-    ask(chat("ita-payroll-run", "ita-payroll"), "input", 130),
-    ask(chat("bsl-receipts", "bsl"), "approval", 4 * 24 * 60),
+    ask(chat("AP batch 3", "ita"), "input", 130),
+    ask(chat("September statements", "bsl"), "approval", 4 * 24 * 60),
     ask(chat("loose", null), "input", 35),
     ask(chat("crm-settled", "crm", { settledOverride: "settled" }), "approval", 5),
     ask(chat("crm-archived", "crm", { archivedAt: "2026-01-02T00:00:00.000Z" }), "approval", 6),
@@ -152,29 +159,47 @@ function rows(container: HTMLElement) {
 }
 
 describe("waiting on you", () => {
-  it("lists each waiting chat newest first, and its rows equal the header marks", async () => {
+  it("groups by section, oldest ask first, and matches the header counts", async () => {
     await using sidebar = await renderSidebar(chats(true));
     const { container } = sidebar.screen;
-    expect(rows(container).map((row) => row.getAttribute("aria-label"))).toEqual([
-      "HT ITA IT Ally, Approval, ita-bank",
-      "Unsorted, Input, loose",
-      "HT ITA Payroll, Input, ita-payroll-run",
-      "RSQ BSL Blue Siteworks, Approval, bsl-receipts",
+    expect(rows(container).map((row) => row.textContent)).toEqual([
+      "RSQ BSL Blue Siteworks1",
+      "HT ITA IT Ally2",
+      "Unsorted1",
     ]);
-    // A child's ask also counts on its parent, so only top-level headers add up to the rows.
-    const counted = marks(container);
-    expect(counted).toEqual({ ita: 2, "ita-payroll": 1, bsl: 1, unsorted: 1 });
-    expect(counted.ita + counted.bsl + counted.unsorted).toBe(rows(container).length);
-    expect(container.querySelector("[data-waiting-on-you] [data-waiting-mark]")?.textContent).toBe(
-      "4",
+    expect(marks(container)).toEqual({ ita: 2, bsl: 1, unsorted: 1 });
+    const active = container.querySelector('[data-project-section="ita"] > ul')!;
+    const chatsInSection = active.querySelectorAll(":scope > [data-thread-item]");
+    expect([...chatsInSection].map((row) => !!row.querySelector("[data-waiting-chat]"))).toEqual([
+      true,
+      true,
+      false,
+    ]);
+    expect(active.textContent).toContain("Asks which amount");
+    expect(active.textContent).toContain("Wants your OK to reconnect");
+    expect(container.textContent).toContain("Asks you a question");
+    await expect
+      .element(sidebar.screen.getByRole("button", { name: "About HT ITA IT Ally section" }))
+      .toBeInTheDocument();
+  });
+
+  it("rolls a child section up to its parent and shows a bare approval on an older server", async () => {
+    await using sidebar = await renderSidebar([
+      asking(chat("Child payroll", "ita-payroll"), "approval", 4),
+    ]);
+    const { container } = sidebar.screen;
+    expect(rows(container).map((row) => row.textContent)).toEqual(["HT ITA Payroll1"]);
+    expect(marks(container)).toEqual({ ita: 1, "ita-payroll": 1 });
+    expect(container.querySelector("[data-waiting-chat] span.font-medium")?.textContent).toBe(
+      "Wants your OK",
     );
   });
 
   it("never counts settled or archived chats", async () => {
     await using sidebar = await renderSidebar(chats(true));
     const { container } = sidebar.screen;
-    const labels = rows(container).map((row) => row.getAttribute("aria-label"));
-    expect(labels.some((label) => label?.includes("crm-"))).toBe(false);
+    const labels = rows(container).map((row) => row.textContent);
+    expect(labels.some((label) => label?.includes("Cormorant"))).toBe(false);
     expect(marks(container).crm).toBeUndefined();
   });
 
@@ -183,47 +208,42 @@ describe("waiting on you", () => {
     const { container } = sidebar.screen;
     expect(container.querySelector("[data-waiting-on-you]")).toBeNull();
     expect(container.querySelector("[data-waiting-mark]")).toBeNull();
-    for (const name of [
-      "HT ITA IT Ally",
-      "HT ITA Payroll",
-      "RSQ BSL Blue Siteworks",
-      "HT CRM Cormorant Dental",
-    ])
+    for (const name of ["HT ITA IT Ally", "RSQ BSL Blue Siteworks", "HT CRM Cormorant Dental"])
       await expect
         .element(sidebar.screen.getByRole("button", { name: `About ${name} section` }))
         .toBeInTheDocument();
   });
 
-  it("opens the chat a row is waiting in", async () => {
+  it("reveals the collapsed section without navigating, then opens the waiting chat", async () => {
     await using sidebar = await renderSidebar(chats(true));
-    const row = sidebar.screen.getByRole("button", { name: "Unsorted, Input, loose" });
-    row.element().focus();
-    await userEvent.keyboard("{Enter}");
-    await vi.waitFor(() =>
-      expect(sidebar.screen.router!.state.location.pathname).toBe("/environment-test/loose"),
+    const { screen } = sidebar;
+    const path = screen.router!.state.location.pathname;
+    using scroll = vi.spyOn(HTMLElement.prototype, "scrollIntoView");
+    await userEvent.click(screen.getByRole("button", { name: "RSQ BSL Blue Siteworks 1" }));
+    expect(screen.router!.state.location.pathname).toBe(path);
+    expect(scroll.mock.instances).toContain(
+      screen.container.querySelector('[data-project-section="bsl"] > div'),
     );
-    await userEvent.click(
-      sidebar.screen.getByRole("button", {
-        name: "RSQ BSL Blue Siteworks, Approval, bsl-receipts",
-      }),
-    );
+    const chat = screen.getByRole("button", { name: /September statements/i }).first();
+    await expect.element(chat).toBeVisible();
+    await userEvent.click(chat);
     await vi.waitFor(() =>
-      expect(sidebar.screen.router!.state.location.pathname).toBe("/environment-test/bsl-receipts"),
+      expect(decodeURIComponent(screen.router!.state.location.pathname)).toBe(
+        "/environment-test/September statements",
+      ),
     );
   });
 
-  it("keeps marks, pills and times clear of their neighbours at the narrowest width", async () => {
-    await using sidebar = await renderSidebar(
-      [...chats(true), ...Array.from({ length: 140 }, (_, index) => chat(`ita-${index}`, "ita"))],
-      208,
-    );
+  it("wraps waiting titles and keeps counts within the narrow sidebar", async () => {
+    await using sidebar = await renderSidebar(chats(true), 208);
     const { container } = sidebar.screen;
     const separate = (elements: readonly Element[]) => {
       const boxes = elements
         .map((element) => element.getBoundingClientRect())
         .filter((box) => box.width > 0);
       for (let index = 1; index < boxes.length; index++)
-        expect(boxes[index]!.left).toBeGreaterThanOrEqual(boxes[index - 1]!.right - 0.5);
+        if (boxes[index]!.top < boxes[index - 1]!.bottom)
+          expect(boxes[index]!.left).toBeGreaterThanOrEqual(boxes[index - 1]!.right - 0.5);
     };
     for (const section of ["ita", "bsl", "unsorted"]) {
       const header = container.querySelector(`[data-project-section="${section}"] > div`)!;
@@ -237,10 +257,12 @@ describe("waiting on you", () => {
     }
     for (const row of rows(container)) {
       separate([...row.children]);
-      const pill = row.children[1]!.getBoundingClientRect();
-      const time = row.children[2]!.getBoundingClientRect();
-      expect(pill.width).toBeGreaterThan(0);
-      expect(time.right).toBeLessThanOrEqual(row.getBoundingClientRect().right);
+      expect(getComputedStyle(row.firstElementChild!).textOverflow).not.toBe("ellipsis");
+      expect(row.scrollWidth).toBeLessThanOrEqual(row.clientWidth);
+    }
+    for (const row of container.querySelectorAll<HTMLElement>("[data-waiting-chat]")) {
+      expect(getComputedStyle(row.firstElementChild!).textOverflow).not.toBe("ellipsis");
+      expect(row.scrollWidth).toBeLessThanOrEqual(row.clientWidth);
     }
   });
 });

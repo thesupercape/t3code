@@ -27,7 +27,7 @@ function waitingKind(thread: EnvironmentThreadShell): WaitingKind | null {
   }
 }
 
-/** Chats waiting on the user, newest ask first, in the sections the sidebar shows them in. */
+/** Chats waiting on the user, oldest ask first, in the sections the sidebar shows them in. */
 export function resolveWaitingOnYou(
   projects: readonly EnvironmentProject[],
   threads: readonly EnvironmentThreadShell[],
@@ -64,7 +64,7 @@ export function resolveWaitingOnYou(
     });
   }
   return entries.toSorted(
-    (a, b) => Date.parse(b.since) - Date.parse(a.since) || a.thread.id.localeCompare(b.thread.id),
+    (a, b) => Date.parse(a.since) - Date.parse(b.since) || a.thread.id.localeCompare(b.thread.id),
   );
 }
 
