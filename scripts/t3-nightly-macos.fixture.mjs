@@ -1,12 +1,13 @@
 import * as NodeTest from "node:test";
 import * as NodeAssert from "node:assert/strict";
+import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { runMacNightly, validateMacConfig } from "./t3-nightly-macos.mjs";
 import { nightlyPlist } from "./register-t3-nightly-macos.mjs";
 
-const base = "1".repeat(40);
+const fixtureBase = "1".repeat(40);
 const candidate = "2".repeat(40);
 const host = (user) => ({
   home: `/Users/${user}`,
@@ -18,11 +19,14 @@ const host = (user) => ({
   wsRequireFrom: "/ws/package.json",
   nativeSocket: "/native.sock",
   backupRoot: `/Users/${user}/backups`,
-  listenerAddresses: ["127.0.0.1:3773"],
 });
 
-async function scenario(kind) {
+async function scenario(kind, review) {
+  const base = review?.base ?? fixtureBase;
   const directory = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-nightly-fixture-"));
+  const isolated = kind.startsWith("elora-");
+  const workspace = review?.workspace ?? NodePath.join(directory, "candidate");
+  const current = kind === "elora-current" || kind === "elora-reinstalled";
   const config = {
     platform: "darwin",
     repository: "/Users/christinesmith/Developer/t3code",
@@ -34,9 +38,9 @@ async function scenario(kind) {
     stopRoot: "/Users/christinesmith/Codex_Workroom/task_evidence/otis-control",
     focusedTests: ["scripts/deploy-macos-backend.test.ts"],
     ...(kind === "prepare" ? { maintenanceMode: "prepare-only" } : {}),
-    ...(kind === "elora-only"
+    ...(isolated
       ? {
-          repository: "/Users/christinesmith/Developer/t3code-christine-combined",
+          repository: "/Users/christinesmith/Developer/t3code/.git",
           branch: "christine/guarded-continuations-sol",
           deployTarget: "elora",
         }
@@ -44,11 +48,16 @@ async function scenario(kind) {
     elora: host("christinesmith"),
     millie: { ...host("millie"), ssh: "millie-codex" },
   };
+  if (isolated) delete config.elora.sourceRoot;
   validateMacConfig(config);
   const commands = [];
   const priorName = "run-11111111-1111-4111-8111-111111111111";
   let priorPath;
-  if (kind.startsWith("current-crash-")) {
+  if (
+    kind.startsWith("current-crash-") ||
+    current ||
+    ["elora-untouched", "elora-uncertain"].includes(kind)
+  ) {
     const priorDirectory = NodePath.join(directory, "artifacts", priorName);
     NodeFS.mkdirSync(priorDirectory, { recursive: true, mode: 0o700 });
     priorPath = NodePath.join(priorDirectory, "result.json");
@@ -59,6 +68,26 @@ async function scenario(kind) {
         result: "held",
         liveChanges: [],
         swaps: { elora: { phase: "attempting", commit: base } },
+        ...(["elora-untouched", "elora-uncertain"].includes(kind)
+          ? {
+              result: "failed",
+              swaps: {
+                elora: {
+                  phase: "attempting",
+                  protocol: "quiet-v1",
+                  commit: base,
+                },
+              },
+            }
+          : {}),
+        ...(current
+          ? {
+              result: "landed",
+              commit: base,
+              finishedAt: "2026-11-21T08:00:00Z",
+              swaps: { elora: { phase: "accepted", commit: base } },
+            }
+          : {}),
       }),
       { mode: 0o600 },
     );
@@ -69,28 +98,53 @@ async function scenario(kind) {
   let unresolved = false;
   const persistedSwaps = [];
   const installed = { elora: base, millie: kind === "current-partial" ? "0".repeat(40) : base };
-  if (kind === "current-crash-before-install") installed.elora = "0".repeat(40);
+  if (["current-crash-before-install", "elora-untouched", "elora-uncertain"].includes(kind))
+    installed.elora = "0".repeat(40);
   const run = (exe, args, cwd, env) => {
     commands.push([exe, args, cwd, env]);
     const ok = (text = "") => ({ code: 0, text });
     if (exe === "git") {
+      if (
+        review &&
+        !["remote", "fetch"].includes(args[0]) &&
+        !args.includes("--error-unmatch") &&
+        ![
+          "29daa650819f8f1f7ca0f74e8cb3e8abb1f6b3c9",
+          "ea85913573b7349862f6f24904dd0163fc3d7a29",
+        ].includes(args[2])
+      ) {
+        const result = review.run(args);
+        if (args[0] === "commit" && result.code === 0) head = review.git("rev-parse", "HEAD");
+        return result;
+      }
       if (args[0] === "remote")
         return ok(
           args[2] === "nas"
             ? "millie-codex:/Volumes/Photos/Otis_Git_Backups/elora-t3code.git"
             : `https://github.com/${args[2] === "origin" ? "coolnether123" : "pingdotgg"}/t3code.git`,
         );
-      if (args[0] === "branch") return ok(config.branch);
+      if (args[0] === "branch") return ok(isolated ? "" : config.branch);
+      if (args[0] === "worktree") return ok("");
+      if (args[0] === "update-ref" && kind === "elora-moved")
+        return { code: 128, text: "branch advanced" };
+      if (
+        args[0] === "ls-files" &&
+        args.includes("--error-unmatch") &&
+        kind === "elora-missing-suite"
+      )
+        return { code: 1, text: "required test file missing" };
       if (args[0] === "status") return ok("");
       if (args[0] === "rev-parse") {
-        if (args.includes("--show-toplevel")) return ok(config.repository);
+        if (args.includes("--show-toplevel")) return ok(isolated ? workspace : config.repository);
         if (args.includes("MERGE_HEAD"))
           return { code: merging ? 0 : 1, text: merging ? "3".repeat(40) : "" };
         return ok(args.at(-1) === "refs/remotes/upstream/main" ? "3".repeat(40) : head);
       }
       if (args[0] === "merge-base" && args[2] === "ea85913573b7349862f6f24904dd0163fc3d7a29")
         return ok();
-      if (args[0] === "merge-base") return { code: kind.startsWith("current") ? 0 : 1, text: "" };
+      if (isolated && args[0] === "merge-base" && args[2] !== "3".repeat(40)) return ok();
+      if (args[0] === "merge-base")
+        return { code: kind.startsWith("current") || current ? 0 : 1, text: "" };
       if (args[0] === "merge") {
         if (args[1] === "--abort") {
           merging = false;
@@ -125,8 +179,32 @@ async function scenario(kind) {
       }
       return ok();
     }
+    if (exe === "/usr/bin/python3" && args[3] === "idle")
+      return kind === "elora-busy"
+        ? { code: 75, text: "2 active agents" }
+        : ok('{"admitted":true}');
+    if (exe === "/vp" && args[0] === "install" && kind === "elora-deps")
+      return { code: 1, text: "ERR_PNPM_OUTDATED_LOCKFILE" };
     if (exe === "/vp" && args[0] === "check" && ["gate", "conflict-gate"].includes(kind))
       return { code: 1, text: "" };
+    if (exe === "/usr/bin/python3" && args[3] === "unchanged")
+      return ok(JSON.stringify({ unchanged: kind === "elora-untouched" }));
+    if (exe === "/usr/bin/python3" && args[3] === "verify-current" && kind === "elora-reinstalled")
+      return ok('{"superseded":true}');
+    if (exe === "/usr/bin/python3" && args[3] === "verify-current")
+      return ok(
+        JSON.stringify({
+          commitPrefix: base,
+          rollback: "/verified/rollback",
+          recovery: {
+            verified: true,
+            environmentId: "fixture",
+            servedChats: 2,
+            matchingLatestMessages: 4,
+            servedFeatureBundles: ["/assets/test.js"],
+          },
+        }),
+      );
     if (exe === "/usr/bin/python3" && args[3] === "reconcile")
       return ok(
         JSON.stringify({
@@ -147,10 +225,15 @@ async function scenario(kind) {
     ) {
       const name = exe === "/usr/bin/ssh" ? "millie" : "elora";
       const artifactRoot = NodePath.join(directory, "artifacts");
-      const runDirectory = NodeFS.readdirSync(artifactRoot).find((name) => name.startsWith("run-"));
+      const runDirectory = isolated
+        ? NodePath.basename(args[4])
+        : NodeFS.readdirSync(artifactRoot).find((name) => name.startsWith("run-"));
       persistedSwaps.push(
         JSON.parse(
-          NodeFS.readFileSync(NodePath.join(artifactRoot, runDirectory, "result.json"), "utf8"),
+          NodeFS.readFileSync(
+            NodePath.join(artifactRoot, runDirectory, isolated ? "journal.json" : "result.json"),
+            "utf8",
+          ),
         ),
       );
       if (kind === "partial" && name === "millie") return { code: 1, text: "unknown install" };
@@ -162,7 +245,16 @@ async function scenario(kind) {
         JSON.stringify({
           commitPrefix: head,
           maintenanceHold: kind === "retirement",
-          recovery: { verified: kind !== "recovery-unverified", resumed: 1, held: 1 },
+          rollback: kind === "elora-no-rollback" ? undefined : "/verified/rollback",
+          recovery: {
+            verified: kind !== "recovery-unverified",
+            resumed: 1,
+            held: 1,
+            environmentId: "fixture",
+            servedChats: 2,
+            matchingLatestMessages: 4,
+            servedFeatureBundles: ["/assets/test.js"],
+          },
         }),
       );
     }
@@ -195,13 +287,17 @@ async function scenario(kind) {
   try {
     const result = await runMacNightly(config, {
       run,
+      ...(isolated ? { workspace, base } : {}),
       preview: kind === "preview-active",
       artifactRoot: NodePath.join(directory, "artifacts"),
       stopRoot: directory,
       stage: async () => {},
       launchResolver: async () => {
         commands.push(["resolver", []]);
-        return { code: kind === "conflict" ? 1 : 0, safeToRecover: kind !== "conflict-live" };
+        return {
+          code: kind === "conflict" || review ? 1 : 0,
+          safeToRecover: kind !== "conflict-live",
+        };
       },
     });
     return {
@@ -226,7 +322,7 @@ NodeTest.test(
   async () => {
     const { result, commands, head } = await scenario("preview-active");
     NodeAssert.equal(result.result, "previewed");
-    NodeAssert.equal(head, base);
+    NodeAssert.equal(head, fixtureBase);
     NodeAssert.deepEqual(result.liveChanges, []);
     for (const name of ["elora", "millie"])
       NodeAssert.deepEqual(result.admission[name], {
@@ -327,7 +423,7 @@ for (const kind of [
     async () => {
       const { result, commands, head, merging } = await scenario(kind);
       NodeAssert.equal(result.result, "held");
-      NodeAssert.equal(head, base);
+      NodeAssert.equal(head, fixtureBase);
       NodeAssert.equal(merging, false);
       NodeAssert.deepEqual(result.liveChanges, []);
       NodeAssert.equal(
@@ -393,7 +489,7 @@ NodeTest.test(
       const commit = commands.find(([, args]) => args[0] === "commit")[1];
       NodeAssert.equal(commit.at(-1).match(/Otis-Task:/g).length, 1);
       NodeAssert.ok(
-        commands.some(([, args]) => args.includes("check:changed") && args.includes(base)),
+        commands.some(([, args]) => args.includes("check:changed") && args.includes(fixtureBase)),
       );
       NodeAssert.ok(commands.some(([, args]) => args[0] === "--test"));
       NodeAssert.equal(
@@ -438,7 +534,7 @@ NodeTest.test("already-current nightly never merges, builds or deploys", async (
 NodeTest.test("current source resumes only the verified missing Mac", async () => {
   const { result, commands, head } = await scenario("current-partial");
   NodeAssert.equal(result.result, "deployed");
-  NodeAssert.equal(head, base);
+  NodeAssert.equal(head, fixtureBase);
   NodeAssert.deepEqual(result.liveChanges, ["millie"]);
   NodeAssert.equal(
     commands.some(([, args]) => args[0] === "commit"),
@@ -474,7 +570,8 @@ NodeTest.test(
 NodeTest.test("launchd uses the canonical controller at 03:30 without a model or RunAtLoad", () => {
   const text = nightlyPlist(
     {
-      repository: "/Users/christinesmith/Developer/t3code",
+      repository: "/Users/christinesmith/Developer/t3code/.git",
+      branch: "christine/guarded-continuations-sol",
       node: "/node",
       vp: "/vp",
       artifactRoot: "/private",
@@ -482,16 +579,17 @@ NodeTest.test("launchd uses the canonical controller at 03:30 without a model or
     "/private/config.json",
   );
   NodeAssert.match(text, /<integer>3<\/integer>.*<integer>30<\/integer>/s);
-  NodeAssert.match(
-    text,
-    /\/Users\/christinesmith\/Developer\/t3code\/scripts\/t3-nightly-macos-lock\.py/,
-  );
+  NodeAssert.match(text, /refs\/heads\//);
+  NodeAssert.match(text, /scripts\/t3-nightly-macos-lock\.py/);
+  NodeAssert.match(text, /christine\/guarded-continuations-sol<\/string>/);
+  NodeAssert.match(text, /<key>ProcessType<\/key><string>Background<\/string>/);
+  NodeAssert.match(text, /\.cargo\/bin/);
   NodeAssert.doesNotMatch(text, /RunAtLoad|codex exec|claude|speak|say/);
 });
 
 NodeTest.test("Elora builds from the combined branch and installs only on Elora", async () => {
   const { result, commands } = await scenario("elora-only");
-  NodeAssert.equal(result.result, "deployed", result.reason);
+  NodeAssert.equal(result.result, "landed", result.reason);
   NodeAssert.deepEqual(result.liveChanges, ["elora"]);
   const daemonStarts = commands.filter(([exe]) => exe.endsWith("/.local/bin/codex"));
   NodeAssert.equal(daemonStarts.length, 1);
@@ -501,10 +599,7 @@ NodeTest.test("Elora builds from the combined branch and installs only on Elora"
       commands.findIndex(([exe, args]) => exe === "/usr/bin/python3" && args[3] === "capture"),
   );
   NodeAssert.ok(
-    commands.some(
-      ([, args]) =>
-        args.includes("--build-only") && args.includes("christine/guarded-continuations-sol"),
-    ),
+    commands.some(([, args]) => args.includes("--build-only") && args.includes("HEAD")),
   );
   NodeAssert.ok(
     !commands.some(
@@ -514,3 +609,186 @@ NodeTest.test("Elora builds from the combined branch and installs only on Elora"
     ),
   );
 });
+
+NodeTest.test("Elora gates work and power before fetching or resolving", async () => {
+  const { result, commands } = await scenario("elora-busy");
+  NodeAssert.equal(result.result, "held");
+  NodeAssert.match(result.reason, /2 active agents/);
+  NodeAssert.ok(!commands.some(([, args]) => args.includes("fetch") || args.includes("install")));
+});
+NodeTest.test(
+  "a frozen install failure names the cause and cannot advance the release",
+  async () => {
+    const { result, commands } = await scenario("elora-deps");
+    NodeAssert.equal(result.result, "failed");
+    NodeAssert.match(result.reason, /ERR_PNPM_OUTDATED_LOCKFILE/);
+    NodeAssert.ok(
+      !commands.some(([, args]) => args.includes("update-ref") || args.includes("deploy")),
+    );
+  },
+);
+NodeTest.test(
+  "Elora gates and builds in a detached tree and promotes by compare-and-swap before install",
+  async () => {
+    const { result, commands } = await scenario("elora-only");
+    NodeAssert.equal(result.result, "landed", result.reason);
+    const index = (arg) => commands.findIndex(([, args]) => args.includes(arg));
+    NodeAssert.ok(index("--frozen-lockfile") < index("typecheck"));
+    NodeAssert.ok(index("check:changed") < index("--build-only"));
+    NodeAssert.ok(index("--build-only") < index("update-ref"));
+    NodeAssert.ok(index("update-ref") < index("deploy"));
+    NodeAssert.ok(
+      commands
+        .filter(([exe]) => exe === "git" || exe === "/vp")
+        .every(([, , cwd]) => cwd.endsWith("/candidate")),
+    );
+    NodeAssert.ok(
+      commands.some(
+        ([, args]) =>
+          args[0] === "update-ref" && args.includes(fixtureBase) && args.includes(candidate),
+      ),
+    );
+  },
+);
+NodeTest.test("a concurrently advanced branch cannot install a divergent candidate", async () => {
+  const { result, commands } = await scenario("elora-moved");
+  NodeAssert.equal(result.result, "failed");
+  NodeAssert.match(result.reason, /branch advanced/);
+  NodeAssert.ok(!commands.some(([, args]) => args.includes("deploy")));
+});
+
+NodeTest.test("Elora cannot record a landing without a verified rollback", async () => {
+  const { result } = await scenario("elora-no-rollback");
+  NodeAssert.equal(result.result, "failed", result.reason);
+  NodeAssert.match(result.reason, /rollback/);
+  NodeAssert.equal(result.swaps.elora.phase, "attempting");
+});
+
+NodeTest.test(
+  "a release already on Elora rechecks its earlier landing without reinstalling",
+  async () => {
+    const { result, commands } = await scenario("elora-current");
+    NodeAssert.equal(result.result, "landed", result.reason);
+    NodeAssert.equal(result.action, "already-installed");
+    NodeAssert.equal(result.landedAt, "2026-11-21T08:00:00Z");
+    NodeAssert.ok(commands.some(([, args]) => args.includes("verify-current")));
+    NodeAssert.ok(
+      !commands.some(([, args]) => args.includes("--build-only") || args.includes("deploy")),
+    );
+    const later = await scenario("elora-reinstalled");
+    NodeAssert.equal(later.result.result, "landed", later.result.reason);
+    NodeAssert.ok(later.commands.some(([, args]) => args.includes("deploy")));
+  },
+);
+
+NodeTest.test(
+  "a missing focused suite fails the nightly before Vitest can select a subset",
+  async () => {
+    const { result, commands } = await scenario("elora-missing-suite");
+    NodeAssert.equal(result.result, "failed");
+    NodeAssert.match(result.reason, /required test file missing/);
+    NodeAssert.ok(!commands.some(([, args]) => args.includes("--build-only")));
+  },
+);
+
+NodeTest.test(
+  "a proven pre-swap failure can proceed and an uncertain previous installer cannot",
+  async () => {
+    const known = await scenario("elora-untouched");
+    NodeAssert.equal(known.result.result, "landed", known.result.reason);
+    NodeAssert.equal(known.prior.result, "failed");
+    const unknown = await scenario("elora-uncertain");
+    NodeAssert.equal(unknown.result.result, "failed");
+    NodeAssert.ok(!unknown.commands.some(([, args]) => args.includes("deploy")));
+  },
+);
+
+NodeTest.test(
+  "reviewed merge preserves new files and only carries a resolution over clean upstream changes",
+  async (t) => {
+    const workspace = NodeFS.realpathSync(
+      NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "nightly-git-")),
+    );
+    t.after(() => NodeFS.rmSync(workspace, { recursive: true, force: true }));
+    const run = (args) => {
+      const result = NodeChildProcess.spawnSync("git", args, {
+        cwd: workspace,
+        encoding: "utf8",
+        env: { PATH: process.env.PATH, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" },
+      });
+      return { code: result.status, text: (result.stdout || result.stderr).trim() };
+    };
+    const git = (...args) => {
+      const result = run(args);
+      NodeAssert.equal(result.code, 0, result.text);
+      return result.text;
+    };
+    const commitFile = (file, text) => {
+      NodeFS.writeFileSync(NodePath.join(workspace, file), text);
+      git("add", "--", file);
+      git("commit", "-qm", text);
+      return git("rev-parse", "HEAD");
+    };
+    git("init", "-q", "-b", "fork");
+    git("config", "user.name", "Nightly Fixture");
+    git("config", "user.email", "fixture@example.invalid");
+    const common = commitFile("shared", "common");
+    const base = commitFile("shared", "fork");
+    git("checkout", "--detach", common);
+    const original = commitFile("shared", "upstream");
+    const advanced = commitFile("upstream-only", "new upstream file");
+    const conflicting = commitFile("shared", "new upstream edit");
+    git("checkout", "--detach", base);
+    NodeAssert.equal(run(["merge", "--no-commit", original]).code, 1);
+    NodeFS.writeFileSync(NodePath.join(workspace, "shared"), "reviewed");
+    git("add", "shared");
+    const proposal = commitFile("fork-helper", "new tracked helper");
+    const tree = git("rev-parse", "HEAD^{tree}");
+    const reversed = git("commit-tree", tree, "-p", original, "-p", base, "-m", "reversed");
+    const stale = git("commit-tree", tree, "-p", common, "-p", original, "-m", "stale base");
+    const ref = `refs/archive/nightly-reviewed/${base}/${original}`;
+    for (const [name, commit, fetched, usable] of [
+      ["exact", proposal, original, true],
+      ["advanced", proposal, advanced, true],
+      ["conflicting", proposal, conflicting, false],
+      ["reversed", reversed, original, false],
+      ["stale", stale, original, false],
+    ]) {
+      await t.test(name, async () => {
+        git("checkout", "--detach", "--force", base);
+        git("update-ref", "refs/heads/christine/guarded-continuations-sol", base);
+        git("update-ref", "refs/remotes/upstream/main", fetched);
+        git("update-ref", ref, commit);
+        const { result, commands } = await scenario("elora-reviewed", {
+          workspace,
+          base,
+          git,
+          run,
+        });
+        NodeAssert.equal(
+          commands.some(([exe]) => exe === "resolver"),
+          !usable,
+          result.reason,
+        );
+        if (usable) {
+          NodeAssert.equal(result.result, "landed", result.reason);
+          NodeAssert.equal(result.reviewedMerge.commit, commit);
+          NodeAssert.equal(result.reviewedMerge.originalUpstream, original);
+          NodeAssert.equal(result.reviewedMerge.fetchedUpstream, fetched);
+          NodeAssert.equal(git("show", "HEAD:fork-helper"), "new tracked helper");
+          NodeAssert.equal(git("show", "HEAD:shared"), "reviewed");
+          NodeAssert.equal(git("show", "-s", "--format=%P"), `${base} ${fetched}`);
+          if (fetched === advanced)
+            NodeAssert.equal(git("show", "HEAD:upstream-only"), "new upstream file");
+        } else {
+          NodeAssert.equal(
+            commands.some(([, args]) => args[0] === "read-tree"),
+            false,
+          );
+          NodeAssert.ok(git("ls-files", "-u"));
+          NodeAssert.equal(git("rev-parse", "MERGE_HEAD"), fetched);
+        }
+      });
+    }
+  },
+);

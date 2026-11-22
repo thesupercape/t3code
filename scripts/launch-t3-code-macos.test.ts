@@ -433,7 +433,7 @@ describe("launch-t3-code-macos", () => {
           "--source-root",
           sourceRoot,
           "--expected-branch",
-          git(["branch", "--show-current"]),
+          git(["rev-parse", "--abbrev-ref", "HEAD"]),
           "--expected-commit",
           git(["rev-parse", "HEAD"]),
           "--backup-root",

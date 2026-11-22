@@ -1,4 +1,3 @@
-import { T3_CODE_MAPPED_WORK_BROWSER_INSTRUCTIONS } from "@t3tools/provider-core/server/orchestrationInstructions";
 import { type SubagentBackend } from "@t3tools/contracts";
 import {
   type CodexComputerControlMode,
@@ -8,11 +7,9 @@ const T3_CODE_BROWSER_TOOL_INSTRUCTIONS = `
 
 ## T3 Code collaborative browser
 
-You are running inside T3 Code. The \`t3-code\` MCP server is the product-native collaborative browser shared with the user. When no workspace-mapped client browser applies and it exposes \`preview_*\` tools, prefer those tools for browser navigation, inspection, interaction, screenshots, and recordings.
+For browser work without a workspace-mapped client browser, prefer the \`t3-code\` MCP server's \`preview_*\` tools for browser navigation, inspection, interaction, screenshots, and recordings. Once a tab can be automated, use \`preview_navigate\`, \`preview_snapshot\`, and the focused interaction tools.
 
-For browser work without a workspace-mapped client browser, first call \`preview_status\`. If no automation-capable preview is attached, call \`preview_open\` before concluding that the browser is unavailable. Then use \`preview_navigate\`, \`preview_snapshot\`, and the focused interaction tools. Prefer snapshot-provided locators over coordinates.
-
-Do not switch to global browser skills, Chrome, Node REPL browser automation, standalone Playwright, or agent-browser merely because the preview is initially closed or a first call fails. For mapped client work, use the workspace-selected work browser directly without asking. For other work, use an alternative browser system when the T3 preview tools are absent, the user explicitly requests another browser, or \`preview_open\` returns an explicit unsupported/unavailable error. A failed T3 preview tool call should be inspected and retried with corrected arguments when the error is actionable.
+Do not switch to global browser skills, Chrome, Node REPL browser automation, standalone Playwright, or agent-browser merely because the preview is initially closed or a first call fails. Use an alternative browser system if the user explicitly requests another browser or \`preview_open\` returns an explicit unavailable error. A failed T3 preview tool call should be inspected and retried with corrected arguments when the error is actionable.
 `;
 
 const T3_CODE_CHROME_TOOL_INSTRUCTIONS = `
@@ -93,7 +90,6 @@ export function buildCodexControlInstructions(
 ): string {
   const desktopAppTools = runtime.useDesktopAppDaemon && !runtime.computerControlAvailable;
   return [
-    T3_CODE_MAPPED_WORK_BROWSER_INSTRUCTIONS,
     desktopAppTools
       ? CODEX_DESKTOP_APP_INSTRUCTIONS
       : computerControlInstructions(

@@ -1,197 +1,54 @@
-# Christine's macOS nightly
+# Elora's nightly T3 update
 
-The existing `t3-nightly-sync.mjs` controller selects its macOS route when the
-private configuration has `platform: "darwin"`. A verified merge conflict permits
-one `gpt-6.1-sol` high resolver per upstream head. It never sends a message or
-requests speech. Windows behavior is unchanged.
+Read the last outcome in `~/.local/share/t3-nightly/runs/last-status.txt`. A landed line gives the commit and completion time. A held line explains which admission check found work still in progress or low battery. A failed line names the operation or error. Detailed receipts live in `run-*/result.json` beside their command logs. Treat those directories as private because the install checks read existing chats.
 
-Run the installer on Elora after review. Without `--execute` it only reports the
-label, plist and first run. With `--execute` it installs
-`com.christinesmith.t3-nightly-sync` for 03:30 in Elora's verified system timezone,
-`America/New_York`. It does not run immediately. It refuses another T3 nightly or
-upgrade plist, including the obsolete `com.christine.t3-latest-idle-20261104` job.
-Retire that exact old job separately after verifying it is not running, keeping
-its plist recoverably. Do not remove its runtime or data.
+## Run the scheduled job
+
+Elora's background LaunchAgent, `com.christinesmith.t3-nightly-sync`, runs at 03:30 in `America/New_York`, or 02:30 Central. To trigger the registered job once and read its status, use the logged-in user's launchd domain.
 
 ```sh
-node scripts/register-t3-nightly-macos.mjs /absolute/private/nightly.json
-node scripts/register-t3-nightly-macos.mjs /absolute/private/nightly.json --execute
+launchctl kickstart "gui/$(id -u)/com.christinesmith.t3-nightly-sync"
+launchctl print "gui/$(id -u)/com.christinesmith.t3-nightly-sync"
+cat ~/.local/share/t3-nightly/runs/last-status.txt
 ```
 
-The scheduled entry points at the canonical checkout, never a task worktree. Its
-Python wrapper takes an OS-owned advisory lock and replaces itself with Node,
-keeping that lock through exec. A crash releases the lock automatically. To run
-the controller manually without installing the schedule, use the same wrapper:
+Kickstart returns before the job finishes. Check the time on the status line after the job exits. Leave an already-running job in place.
+
+## Source and registration
+
+The scheduled job reads `~/.local/share/t3-nightly/config.json`. Keep it owner-only, mode 0600. Its repository is `~/Developer/t3code/.git`, its branch is `christine/guarded-continuations-sol` and its deployment target is `elora`. Use absolute paths in the file. Preserve the verified machine identity, Node and Vite Plus paths, focused tests and guarded installer backup directory. Each run derives the expected listener from Elora's desktop exposure setting and pins the setting and running process through the pre-stop check. The installer verifies its replacement process against the same setting before accepting the swap.
+
+Launchd reads the wrapper from the release branch's Git object at the start of each invocation. The wrapper checks the same commit under the nightly lock, creates a detached worktree and takes a private copy of its controller scripts before the merge. An update to the release branch takes effect on the next invocation. A dirty checkout or an edit to another branch cannot replace the running controller.
+
+Keep the release branch free of attached worktrees. Develop and test a repair on a separate branch. Before advancing the release branch, confirm the installed source and previous release tip are both ancestors of the tested commit. Under the nightly lock, advance the local ref with its expected previous value. A changed value requires a fresh comparison. This procedure needs no push.
+
+For a fresh registration, run the installer from the tested release source on verified Elora. Inspect its plan before installing.
 
 ```sh
-/usr/bin/python3 scripts/t3-nightly-macos-lock.py /absolute/private/nightly.json
+node scripts/register-t3-nightly-macos.mjs "$HOME/.local/share/t3-nightly/config.json"
+node scripts/register-t3-nightly-macos.mjs "$HOME/.local/share/t3-nightly/config.json" --execute
 ```
 
-Add `--preview` for active-work admission only. It verifies the clean source,
-host identities, native daemon versions and each host's checkpoint snapshot,
-then writes the admission counts to the private `result.json`. It does not fetch,
-merge, build, publish, checkpoint the running backend, restart, resume work or
-write task history. Transferred controls, configuration and proof files stay in
-the run's private directories. `maintenanceMode: "prepare-only"` is different:
-it builds and publishes a candidate without installing it.
+Registration retains the 03:30 local schedule and background priority. It refuses a conflicting schedule or an existing copy of the same plist. If migrating an old registration, retain its plist and confirm that its job has finished before replacing and reloading that exact label. Normal branch updates use the existing registration.
 
-## Private configuration
+## What happens overnight
 
-Keep the config outside Git as an owner-only regular file, mode 0600. Confirm
-hostnames, identities, executable paths, existing source paths, listener addresses
-and environment IDs from the actual running installations. This shape contains
-placeholders, not installation evidence:
+Elora checks power, keyboard and mouse idle time, background agents, T3 work, pending requests, speech playback and other guarded installers. It needs over 20 minutes without keyboard or mouse input. A Mac on battery needs at least 40% charge. The controller checks again before expensive work and the installer rechecks before stopping the running app.
 
-```json
-{
-  "platform": "darwin",
-  "repository": "/Users/christinesmith/Developer/t3code",
-  "branch": "christine/t3-3669-mac-20261028",
-  "artifactRoot": "/Users/christinesmith/.local/share/t3-nightly/runs",
-  "node": "/Users/christinesmith/.local/lib/node-v24.18.0/bin/node",
-  "stagingNode": "/Users/christinesmith/.local/lib/node-v24.18.0/bin/node",
-  "vp": "/Users/christinesmith/.vite-plus/bin/vp",
-  "stopRoot": "/Users/christinesmith/Codex_Workroom/task_evidence/otis-control",
-  "focusedTests": [
-    "scripts/deploy-macos-backend.test.ts",
-    "scripts/launch-t3-code-macos.test.ts",
-    "scripts/stage-macos-backend.test.ts"
-  ],
-  "elora": {
-    "home": "/Users/christinesmith",
-    "hostname": "VERIFY",
-    "environmentId": "VERIFY",
-    "sourceRoot": "/Users/christinesmith/Developer/t3code",
-    "baseDir": "/Users/christinesmith/.t3",
-    "node": "/Users/christinesmith/.local/lib/node-v24.18.0/bin/node",
-    "nativeSocket": "/Users/christinesmith/.codex/app-server-control/app-server-control.sock",
-    "backupRoot": "/Users/christinesmith/.local/share/t3-nightly/rollback",
-    "listenerAddresses": ["*:3773"]
-  },
-  "millie": {
-    "ssh": "millie-codex",
-    "home": "/Users/millie",
-    "hostname": "VERIFY",
-    "environmentId": "VERIFY",
-    "sourceRoot": "/Users/millie/OtisPrivate/t3-release-source-20261022",
-    "baseDir": "/Users/millie/.t3",
-    "node": "/Users/millie/.local/lib/node-v24.18.0/bin/node",
-    "nativeSocket": "/Users/millie/.codex/app-server-control/app-server-control.sock",
-    "backupRoot": "/Users/millie/.local/share/t3-nightly/rollback",
-    "listenerAddresses": ["127.0.0.1:3773"]
-  }
-}
-```
+With the Deck's “Listen while I work” setting on, passive listening passes with a fresh listener heartbeat. A reported call, speech or active dashboard recording holds the update. If the Deck cannot confirm listening, the receipt reports a failed check.
 
-Include the current parent-wake, model-policy and changed-feature Vitest tests in
-`focusedTests`. They are paths only, not arbitrary commands. The controller also
-runs its fixed Node fixtures and Python guard tests. The supported backend stage
-requires the verified Node 24.18.0 runtime on matching arm64 Macs.
+The candidate merges the current upstream main. For a recurring conflict, an operator can save a reviewed two-parent merge at the local ref `refs/archive/nightly-reviewed/<base>/<original-upstream>`. Use full commit IDs. The first parent must be the current release base and the second must be the named upstream commit. The nightly can then stage the complete reviewed tree, including new files. If upstream has advanced, Git must merge those changes cleanly into the reviewed resolution. The run receipt records the proposal and fetched upstream commit.
 
-For a read-only host rehearsal, create a private empty directory outside Git and
-run the host helper's `capture`, then `installed` operations with the config,
-host name and directory as arguments. `capture` writes only private proof files
-and returns counts of active runs, pending approvals, child agents and held work.
-Active work does not require idle admission. Unknown native pagination, source
-identity, schema or daemon versions still holds installation. Never change a
-network setting to make a guard pass. An
-explicit wildcard listener also requires the actual userdata
-`desktop-settings.json` to remain pinned as network-accessible.
+A conflict without a usable proposal can start one `gpt-6.2-sol` high resolver in the run's checkout. Its transcript and the exact revisions stay with the run. The controller installs dependencies from the merged lockfile with `vp install --frozen-lockfile`, then runs the required checks, tests and package build in that checkout. The approved sidebar and message-link commit must be an ancestor of the release.
 
-Native proof scans every active and archived page, including child sources. Its
-bounded read budgets are 30 seconds per RPC and 600 seconds for the full scan,
-with a 610-second outer helper limit. A nonzero exit or outer timeout saves a
-private `native-proof-*.stderr.log` beside the run's baseline. Missing or failed
-proof still holds installation; a timeout never means idle.
+The controller advances the local release branch by fast-forward after the candidate passes its gates and packaging. The installed commit stays reachable if the installer subsequently holds. The guarded macOS installer retains a rollback. Acceptance requires the installed release, health and environment identity, two existing chats' latest messages, checkpoint and served fork assets to match the saved evidence. An interrupted installation retains its swap journal and rollback evidence for reconciliation. A source hash alone cannot accept it.
 
-## Transaction and recovery
+This job installs on Elora. Millie's service, source, credentials and rollback state belong to its own host. Any future deployment there needs a tested target and fresh admission on Millie.
 
-The route requires a clean exact checkout, both Macs' active-work admission, and the normal
-NAS source push preflight. It fetches origin and upstream, merges upstream main
-without committing, installs locked dependencies, runs typecheck, `vp check`,
-focused tests and `check:changed` against the pre-run source pin. Only then does
-it commit. A failed owned merge is aborted. A clean owned candidate is restored
-with `reset --merge` only before any installation attempt. No hard reset,
-clones, additional worktrees or hook bypasses are used.
+## If a run stops
 
-For real conflicts in its own merge, the controller reserves
-`artifactRoot/resolver-heads/<upstream-sha>.json` durably before launching the
-resolver. This is enabled without a configuration switch. It verifies Christine's
-logged-in `gui/<uid>` domain, then runs her exact `~/.local/bin/codex` through
-`launchctl asuser`. No GUI window opens or takes focus. Missing GUI, authentication,
-model availability or launch failure holds the run. There is no alternate model,
-account or route, and no second attempt for that upstream head, even after a crash.
-Do not remove a reservation to retry an unchanged head.
+The Python supervisor owns a non-inherited kernel lock. Every five minutes it compares command and resolver output, changes in the worker process group, disk I/O, page-ins and peak memory. Productive work has no elapsed-time limit. Two successive samples without observable progress trigger termination of that run's group. A silent fixed-memory computation without I/O or child activity can look like a stalled process. The private logs identify the last stage.
 
-The resolver uses `gpt-6.1-sol` with high effort, no user configuration, an ephemeral
-session, noninteractive workspace-write protection and no shell network access.
-It edits tracked source to resolve the merge and integration problems while
-preserving parent wake, Sol-medium defaults without costly fallback, Mac features
-and the existing nightly/deployment guards. It may run relevant focused checks.
-It must not stage, commit, publish, install, change branches, touch live chats or
-userdata, send Deck updates, spawn agents, or control apps/processes. The controller
-stages its edits, verifies the original base and merge identity, and runs every
-normal gate before committing or calling the unchanged guarded install steps.
-The install path remains callable through the normal locked controller for the
-combined maintenance window; the resolver never installs directly.
+The supervisor waits for remaining worker or installer rollback processes before removing its worktree. A separate pipe reader detects supervisor death. It verifies the recorded process group, cleans up the temporary checkout, and writes a failed receipt with the swap evidence. A later launch also checks for an interrupted run after a machine restart. Keep the lock file in place. Its existence does not indicate an active owner.
 
-The resolver's prompt, stdout, stderr, final response and result stay in the run
-folder. A one-hour limit cancels only its owned process group. If that group's
-exit is uncertain, the merge is retained for recovery and no install or automatic
-abort occurs. Partial or running reservation records also hold source recovery.
-One quiet text-only note uses the existing Deck history route when the run ends;
-history delivery failure is recorded without retry or speech.
-
-Both staged artifacts must pass. Controls copied to Millie are refreshed after
-the accepted source commit. Both Macs are rechecked before each guarded install,
-and the deployers recheck their own host immediately before stopping its exact
-processes. The active checkpoint guard records source run identities and fences
-uncertain work before the stop. Eligible continuation identities are durable and
-reused after a crash; the updater never resubmits the original prompt or replays
-confirmed tool writes or sends. Work that cannot be resumed safely receives a
-held note, including approval state that cannot be carried forward live.
-Userdata backups, environment identity and managed Codex daemon
-version equality remain required. Source publication to NAS is required. Origin
-is attempted once; denial is recorded separately and does not authorize another
-account or prevent an otherwise proven installation.
-
-An already-current source is not proof both installations are current. Fresh
-installed markers, listener ownership and health determine which Mac still needs
-the accepted commit. Already-correct installations are not replayed. An
-uncertain attempted deployment retains source, artifacts and recovery evidence.
-A command failing after installed acceptance is reconciled from the actual
-installed marker; retirement holds are separate from installation acceptance.
-The controller durably records each host as `attempting` before invoking its
-deployer, then as `accepted` only after the installed source and checkpoint
-recovery both verify. A source marker alone cannot accept a swap. The pre-stop
-manifest remains separately pinned while a fresh capture records the new
-listener. Missing or duplicate continuation proof retains the run for recovery.
-Before the already-current shortcut, a later nightly reconciles prior
-`attempting` journals. It accepts a prior swap without reinstalling only when the
-current source, actual installed revision and saved checkpoint verification all
-match. A pre-install crash, changed revision or missing recovery proof holds with
-the exact journal and a reconciliation step. It never retries an uncertain swap.
-
-An archive peer may win Millie's cold-backup gap before the installed service
-starts. The controller permits one bounded handoff only after proving the new
-installed service, this attempt's intact cold backups, the exact new peer PID
-and its SSH ownership records. It briefly pauses only Elora's exact idle desktop
-main, not its backend or renderers. A separate identity-pinned watchdog resumes
-that same main after the remote action lease expires, no later than 75 seconds.
-The hosts' clocks and SSH latency must pass a bounded check first. The candidate is never
-reinstalled. Changed identities, in-flight peer startup, active or unknown work,
-missing backup evidence, or failed ownership proof hold the run for recovery.
-
-One active rollback is retained. Superseded receipt-owned originals are first
-APFS-cloned to the owner's private local `rollback-archive`, with a complete
-byte inventory, then retired from the active backup root. They are not exported
-to the NAS or permanently discarded. Archive failure retains the originals and
-a recovery receipt. Archived originals still consume disk space. Only generated
-build leftovers owned by that run are deleted, and uncertain installation
-artifacts stay for recovery.
-
-Each failed run appends one plain text-only note to the existing Deck task. If
-that local history service is unavailable, the run's private result records the
-failed history delivery without retrying or sending elsewhere. Background steps
-honor only `STOP-ALL` and `STOP-t3-nightly-sync` in the configured shared controls
-directory. The full command log and result remain private.
+For a hold, leave the schedule in place for the next quiet window. For a failure, inspect the named operation in that run's log. If the receipt records an attempted swap, preserve the installer state and rollback while checking what is actually installed. Source work for a future run always starts in a new checkout.

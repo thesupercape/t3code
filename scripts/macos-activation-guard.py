@@ -109,6 +109,26 @@ def process_identity(pid):
             "command_sha256": hashlib.sha256(run(["/bin/ps", "-ww", "-p", str(pid), "-o", "command="]).encode()).hexdigest()}
 
 
+def desktop_listener_pins(environment_file, port):
+    setting = pathlib.Path(environment_file).with_name("desktop-settings.json")
+    require(setting.is_absolute() and setting.resolve() == setting, "network settings path is not the actual userdata setting")
+    mode, checksum = "local-only", None
+    try:
+        fd = os.open(setting, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except FileNotFoundError:
+        pass  # Desktop defaults to local-only until settings are written.
+    else:
+        with os.fdopen(fd, "rb") as stream:
+            info = os.fstat(stream.fileno())
+            require(stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid(), "network settings ownership changed")
+            data = stream.read()
+        mode = json.loads(data).get("serverExposureMode", "local-only")
+        require(mode in ("local-only", "network-accessible"), "unknown desktop exposure setting")
+        checksum = hashlib.sha256(data).hexdigest()
+    address = "*" if mode == "network-accessible" else "127.0.0.1"
+    return {"listener_addresses": [address + ":" + port], "network_config": {"path": str(setting), "sha256": checksum}}
+
+
 def check_listener_identity(m, listeners, port):
     pids, addresses = set(), []
     for line in listeners.splitlines():
@@ -120,17 +140,11 @@ def check_listener_identity(m, listeners, port):
     require(isinstance(expected, list) and bool(expected) and len(expected) == len(set(expected))
             and all(a in ("127.0.0.1:" + port, "*:" + port) for a in expected),
             "listener address pins are invalid")
-    if "*:" + port in expected:
-        proof = m.get("network_config")
-        require(isinstance(proof, dict), "wildcard listener requires pinned network settings")
-        setting = pathlib.Path(proof["path"])
-        require(setting == pathlib.Path(m["environment_file"]).with_name("desktop-settings.json")
-                and setting.resolve() == setting, "network settings path is not the actual userdata setting")
-        require(setting.is_absolute() and setting.is_file() and not setting.is_symlink()
-                and setting.stat().st_uid == os.getuid(), "network settings ownership changed")
-        require(file_digest(setting) == proof["sha256"]
-                and json.loads(setting.read_text()).get("serverExposureMode") == "network-accessible",
-                "existing network-accessible setting changed")
+    if m.get("network_config") is not None or "*:" + port in expected:
+        require(isinstance(m.get("network_config"), dict), "wildcard listener requires pinned network settings")
+        pins = desktop_listener_pins(m["environment_file"], port)
+        require(m["network_config"] == pins["network_config"] and expected == pins["listener_addresses"],
+                "desktop exposure settings differ from listener pins")
     require(pids == {m["listener_pid"]} and set(addresses) == set(expected),
             "pinned listener identity changed")
 
