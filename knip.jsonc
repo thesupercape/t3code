@@ -38,6 +38,7 @@
         "t3-nightly-task-links.mjs",
         // Installed interactively once, then launchd loads the existing sync controller.
         "register-t3-nightly-macos.mjs",
+        "t3-nightly-web-proof.cjs",
         "t3-*.fixture.mjs",
         "import-codex-history.mjs",
         "otis-call-acceptance.mjs",

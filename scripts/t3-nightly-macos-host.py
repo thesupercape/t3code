@@ -162,6 +162,13 @@ def capture(host, folder):
     else:
         websocket = [ROOT / "node_modules/ws/package.json"] if (ROOT / "node_modules/ws/package.json").is_file() else list((source / "node_modules/.pnpm").glob("ws@8*/node_modules/ws/package.json"))
         guard.require(len(websocket) == 1, "one supported native websocket dependency is required")
+    commit = command(["git", "-C", str(source), "rev-parse", "HEAD"])
+    path = folder / "current-manifest.json"
+    if source != Path(host["sourceRoot"]) and path.exists():
+        prior = guard.load_manifest(str(path))
+        if (prior["commit"] == commit and prior["source_root"] == str(source) and
+                prior["listener_pid"] == pid and prior["expires_at"] > time.time()):
+            return guard.admit(prior)
     manifest = dict(version=1, task="T-Z9T3", active_checkpoint=True, hostname=host["hostname"],
                     user=Path.home().name, home=host["home"], expires_at=time.time() + 7200,
                     environment_id=host["environmentId"], endpoint=endpoint,
@@ -169,7 +176,7 @@ def capture(host, folder):
                     environment_file=str(Path(host["baseDir"]) / "userdata/environment-id"),
                     processes=[guard.process_identity(pid)], listener_pid=pid,
                     listener_addresses=host["listenerAddresses"], source_root=str(source),
-                    commit=command(["git", "-C", str(source), "rev-parse", "HEAD"]),
+                    commit=commit,
                     candidate_identity_file=identity, candidate_identity_sha256=guard.file_digest(identity),
                     allocation_bytes=1024 * 1024, baseline_file=str(folder / ("baseline-" + uuid.uuid4().hex + ".json")),
                     node=host["node"], ws_require_from=str(websocket[0]), native_socket=host["nativeSocket"])
@@ -337,23 +344,10 @@ def verify_web_and_chats(host, baseline, after):
     return dict(servedChats=len(expected), matchingLatestMessages=served, environmentId=env["environmentId"])
 
 
-def built_features(source):
-    dist = Path(source) / "apps/web/dist"
-    entry = re.findall(r'<script\b[^>]*\bsrc="(/assets/[\w.-]+\.js)"', (dist / "index.html").read_text())
-    guard.require(len(entry) == 1, "built web entry is uncertain")
-    needed = {b"data-waiting-on-you", b"See in Connect", b"Scheduled tasks", b"Copy prompt link"}
-    assets = {}
-    for file in sorted((dist / "assets").glob("*.js")):
-        body = file.read_bytes()
-        includes = {marker for marker in needed if marker in body}
-        if not includes:
-            continue
-        assets["/assets/" + file.name] = hashlib.sha256(body).hexdigest()
-        needed -= includes
-        if not needed:
-            break
-    guard.require(not needed, f"built web assets lack fork features: {sorted(needed)}")
-    return {"assets": assets, "entry": entry[0]}
+def built_features(host, app):
+    return json.loads(command([host["node"], str(ROOT / "t3-nightly-web-proof.cjs"),
+                               str(source_root(host) / "scripts/package.json"),
+                               str(Path(app) / "Contents/Resources/app.asar")]))
 
 
 def before_install(host, folder, commit, app):
@@ -363,10 +357,10 @@ def before_install(host, folder, commit, app):
     before = installed(host, "elora", folder)["commitPrefix"]
     source = CONFIGURATION["candidateRepository"]
     command(["git", "-C", source, "merge-base", "--is-ancestor", before, commit])
-    command(["git", "-C", source, "merge-base", "--is-ancestor", "29daa650819", commit])
+    command(["git", "-C", source, "merge-base", "--is-ancestor", "29daa650819f8f1f7ca0f74e8cb3e8abb1f6b3c9", commit])
     baseline = dict(commit=commit, previous=before, previousAsar=guard.file_digest(desktop_asar(host)),
                     candidateAsar=guard.file_digest(Path(app) / "Contents/Resources/app.asar"),
-                    pendingDigest=state["pendingDigest"], chats=latest_messages(host), **built_features(source))
+                    pendingDigest=state["pendingDigest"], chats=latest_messages(host), **built_features(host, app))
     verify_web_and_chats(host, baseline, after=False)
     with (folder / "quiet-baseline.json").open("x") as handle:
         os.fchmod(handle.fileno(), 0o600)
