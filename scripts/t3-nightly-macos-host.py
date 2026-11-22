@@ -14,6 +14,7 @@ import socket
 import sqlite3
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.request
 import uuid
@@ -417,15 +418,62 @@ def retained_rollback(host, folder):
     return str(backup)
 
 
-def verify_current(host, folder, prior_name, commit):
+def prior_receipt(folder, prior_name, commit):
     guard.require(re.fullmatch(r"run-[a-f0-9-]{36}", prior_name) and re.fullmatch(r"[a-f0-9]{40}", commit),
                   "prior installed release identity is invalid")
     prior = folder.parent / prior_name
     guard.require(prior.is_dir() and not prior.is_symlink() and prior.stat().st_uid == os.getuid()
                   and not prior.stat().st_mode & 0o077, "prior release evidence directory changed")
     result = json.loads(guard.private_file(prior / "result.json").read_text())
-    swap = result.get("swaps", {}).get("elora", {})
-    guard.require(result.get("runId") == prior_name[4:] and result.get("result") == "landed" and
+    guard.require(result.get("runId") == prior_name[4:], "prior receipt does not belong to its directory")
+    return prior, result, result.get("swaps", {}).get("elora", {})
+
+
+def mark_install_started(folder, commit):
+    target = folder / "install-started.json"
+    with tempfile.NamedTemporaryFile(mode="w", dir=folder) as pending:
+        json.dump({"commit": commit, "directory": folder.name, "protocol": "quiet-v1"}, pending)
+        pending.flush()
+        os.fsync(pending.fileno())
+        os.link(pending.name, target)
+        directory = os.open(folder, os.O_RDONLY)
+        try:
+            os.fsync(directory)
+        finally:
+            os.close(directory)
+
+
+def unchanged(host, folder, prior_name, commit):
+    prior, result, swap = prior_receipt(folder, prior_name, commit)
+    guard.require(result.get("result") == "failed" and swap.get("phase") == "attempting" and
+                  swap.get("protocol") == "quiet-v1" and swap.get("commit") == commit,
+                  "prior attempt does not have the strict installer handoff protocol")
+    marker = prior / "install-started.json"
+    if not os.path.lexists(marker):
+        return {"unchanged": True}
+    guard.require(json.loads(guard.private_file(marker).read_text()) ==
+                  {"commit": commit, "directory": prior_name, "protocol": "quiet-v1"},
+                  "prior installer handoff identity changed")
+    baseline = json.loads(guard.private_file(prior / "quiet-baseline.json").read_text())
+    quiet(host)
+    state = Path(host["backupRoot"]) / ".t3code-macos-deployment-state"
+    if os.path.lexists(state):
+        fields = dict(line.split("=", 1) for line in guard.private_file(state).read_text().splitlines())
+        guard.require(fields.get("phase") == "accepted" and
+                      fields.get("app_path") == str(desktop_asar(host).parents[2]) and
+                      Path(fields.get("run_dir", "")).parent == Path(host["backupRoot"]),
+                      "unfinished deployment state requires installer reconciliation")
+    proof = installed(host, "elora", folder)
+    guard.require(baseline["commit"] == commit and baseline["previous"] == proof["commitPrefix"] and
+                  not commit.startswith(proof["commitPrefix"]) and
+                  guard.file_digest(desktop_asar(host)) == baseline["previousAsar"],
+                  "the previous installed bundle could not be verified")
+    return {"unchanged": True}
+
+
+def verify_current(host, folder, prior_name, commit):
+    prior, result, swap = prior_receipt(folder, prior_name, commit)
+    guard.require(result.get("result") == "landed" and
                   result.get("commit") == commit and swap.get("phase") == "accepted" and
                   swap.get("commit") == commit and swap.get("rollback"),
                   "prior nightly lacks an accepted release and rollback")
@@ -466,6 +514,7 @@ def deploy(host, name, folder, commit, app=None):
         args = ["/bin/bash", str(ROOT / "launch-t3-code-macos.sh"), "--source-root", CONFIGURATION["candidateRepository"],
                 "--expected-branch", "HEAD", "--expected-commit", commit, "--backup-root", host["backupRoot"],
                 "--artifact-dir", str(folder / "activation"), "--arch", "arm64", "--skip-build"]
+        mark_install_started(folder, commit)
         try:
             command(args, env)
         except subprocess.CalledProcessError:
@@ -608,6 +657,8 @@ if __name__ == "__main__":
                 prepare(host, folder, sys.argv[5])
             elif operation == "installed":
                 print(json.dumps(installed(host, name, folder)))
+            elif operation == "unchanged":
+                print(json.dumps(unchanged(host, folder, sys.argv[5], sys.argv[6])))
             elif operation == "verify-current":
                 print(json.dumps(verify_current(host, folder, sys.argv[5], sys.argv[6])))
             elif operation == "reconcile":
@@ -628,7 +679,7 @@ if __name__ == "__main__":
                 shutil.rmtree(candidate)
             else:
                 raise guard.Hold("unknown nightly host operation")
-        if sys.argv[1:] in (["--gate-only"], ["--verify-installed"]) or operation not in ("idle", "capture", "installed", "verify-current", "reconcile", "deploy", "accept-recovered"):
+        if sys.argv[1:] in (["--gate-only"], ["--verify-installed"]) or operation not in ("idle", "capture", "installed", "unchanged", "verify-current", "reconcile", "deploy", "accept-recovered"):
             print("nightly host step passed")
     except QuietHold as error:
         print(str(error), file=sys.stderr)

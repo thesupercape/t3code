@@ -78,10 +78,12 @@ class EloraNightlyTests(unittest.TestCase):
             proof = folder / "installed-proof.json"
             proof.write_text('{"verified":true}')
             proof.chmod(0o600)
+            def launched(argv, env):
+                self.assertEqual(host.json.loads((folder / "install-started.json").read_text())["commit"], commit)
             with patch.object(host, "CONFIGURATION", {"candidateRepository": "/candidate"}, create=True), \
                  patch.object(host, "CONFIG", "/config", create=True), patch.object(host, "gate"), \
                  patch.object(host, "preserve_checkpoint"), patch.object(host, "before_install"), \
-                 patch.object(host, "command") as run, patch.object(host, "capture"), \
+                 patch.object(host, "command", side_effect=launched) as run, patch.object(host, "capture"), \
                  patch.object(host, "installed", return_value={"commitPrefix": commit[:12]}), \
                  patch.object(host, "retained_rollback", return_value="/verified/rollback"):
                 result = host.deploy({"sourceRoot": "/live", "backupRoot": "/backups", "node": "/node",
@@ -94,6 +96,48 @@ class EloraNightlyTests(unittest.TestCase):
             self.assertNotIn("T3CODE_GUARD_MANIFEST", env)
             self.assertTrue(result["recovery"]["verified"])
             self.assertEqual(result["rollback"], "/verified/rollback")
+
+    def test_interrupted_quiet_install_distinguishes_preflight_from_a_handoff(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            prior = root / "run-aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+            prior.mkdir(mode=0o700)
+            folder = root / "run-current"
+            folder.mkdir()
+            commit = "a" * 40
+            previous = "b" * 12
+            swap = {"phase": "attempting", "commit": commit}
+            def write(name, value):
+                path = prior / name
+                path.write_text(host.json.dumps(value))
+                path.chmod(0o600)
+            def receipt():
+                write("result.json", {"runId": prior.name[4:], "result": "failed", "commit": commit,
+                                      "swaps": {"elora": swap}})
+            receipt()
+            settings = {"backupRoot": str(root), "appPath": str(root / "T3.app")}
+            with self.assertRaisesRegex(host.guard.Hold, "protocol"):
+                host.unchanged(settings, folder, prior.name, commit)
+            swap["protocol"] = "quiet-v1"
+            receipt()
+            self.assertEqual(host.unchanged(settings, folder, prior.name, commit), {"unchanged": True})
+            host.mark_install_started(prior, commit)
+            write("quiet-baseline.json", {"commit": commit, "previous": previous, "previousAsar": "old-digest"})
+            with patch.object(host, "quiet") as quiet, \
+                 patch.object(host, "installed", return_value={"commitPrefix": previous}) as installed, \
+                 patch.object(host.guard, "file_digest", return_value="old-digest") as digest:
+                self.assertEqual(host.unchanged(settings, folder, prior.name, commit), {"unchanged": True})
+                quiet.assert_called_once_with(settings)
+                installed.assert_called_once_with(settings, "elora", folder)
+                digest.return_value = "changed"
+                with self.assertRaisesRegex(host.guard.Hold, "previous"):
+                    host.unchanged(settings, folder, prior.name, commit)
+                digest.return_value = "old-digest"
+                state = root / ".t3code-macos-deployment-state"
+                state.write_text("phase=old-moved")
+                state.chmod(0o600)
+                with self.assertRaisesRegex(host.guard.Hold, "unfinished"):
+                    host.unchanged(settings, folder, prior.name, commit)
 
     def test_rechecks_current_chats_and_previous_release_artifact_without_an_install(self):
         with tempfile.TemporaryDirectory() as tmp:
