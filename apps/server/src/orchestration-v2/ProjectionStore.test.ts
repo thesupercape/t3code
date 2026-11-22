@@ -6143,7 +6143,9 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         ProjectionStore.threadShellFromProjection(projection).pendingRuntimeRequest?.text,
         "Continue?",
       );
-      const item = projection.turnItems.find((candidate) => candidate.id === itemId)!;
+      const item = projection.turnItems.find(
+        (candidate) => candidate.type === "user_input_request",
+      )!;
       for (const [fields, expected] of [
         [{ reason: "to verify two receipts", prompt: "ls receipts" }, "to verify two receipts"],
         [{ prompt: "cat receipt one two three four" }, "to run a command: cat receipt one two"],

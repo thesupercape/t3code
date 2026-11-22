@@ -1311,7 +1311,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                     className={
                       props.waiting.kind === "approval"
                         ? "font-medium text-warning-foreground"
-                        : "font-medium text-indigo-600 dark:text-indigo-300"
+                        : "font-medium text-info-foreground"
                     }
                   >
                     {props.waiting.kind === "approval"

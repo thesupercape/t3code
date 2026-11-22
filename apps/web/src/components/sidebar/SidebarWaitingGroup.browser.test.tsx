@@ -67,7 +67,7 @@ function chat(id: string, sectionId: string | null, extra: Partial<EnvironmentTh
 }
 
 function asking(thread: EnvironmentThreadShell, kind: "approval" | "input", minutesAgo: number) {
-  const createdAt = new Date(Date.now() - minutesAgo * 60_000).toISOString();
+  const createdAt = new Date(Date.UTC(2026, 10, 22, 12) - minutesAgo * 60_000).toISOString();
   return {
     ...thread,
     hasPendingApprovals: kind === "approval",
@@ -235,7 +235,11 @@ describe("waiting on you", () => {
   });
 
   it("wraps waiting titles and keeps counts within the narrow sidebar", async () => {
-    await using sidebar = await renderSidebar(chats(true), 208);
+    const longTitle = "September statements for the outstanding client accounts";
+    await using sidebar = await renderSidebar(
+      [...chats(true), asking(chat(longTitle, "ita"), "input", 5)],
+      208,
+    );
     const { container } = sidebar.screen;
     const separate = (elements: readonly Element[]) => {
       const boxes = elements
@@ -260,6 +264,10 @@ describe("waiting on you", () => {
       expect(getComputedStyle(row.firstElementChild!).textOverflow).not.toBe("ellipsis");
       expect(row.scrollWidth).toBeLessThanOrEqual(row.clientWidth);
     }
+    const title = sidebar.screen.getByText(longTitle, { exact: true }).element();
+    expect(title.getBoundingClientRect().height).toBeGreaterThan(
+      Number.parseFloat(getComputedStyle(title).lineHeight),
+    );
     for (const row of container.querySelectorAll<HTMLElement>("[data-waiting-chat]")) {
       expect(getComputedStyle(row.firstElementChild!).textOverflow).not.toBe("ellipsis");
       expect(row.scrollWidth).toBeLessThanOrEqual(row.clientWidth);

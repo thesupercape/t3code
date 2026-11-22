@@ -114,15 +114,17 @@ function SectionGroup(props: {
   readonly first: boolean;
   readonly last: boolean;
   readonly reveal?: object | null | undefined;
+  readonly waitingReveal: object | null;
 }) {
   const name = props.section?.name ?? "Unsorted";
   const collapsed = props.collapsed;
   const id = projectSectionDropId(props.project, props.section?.id ?? null);
   const { setNodeRef, isOver } = useDroppable({ id, disabled: !props.canUpdate });
   const headerRef = useRef<HTMLDivElement>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Scroll the mounted header after expanding its section.
   useLayoutEffect(() => {
-    if (props.reveal) headerRef.current?.scrollIntoView({ block: "start" });
-  }, [props.reveal]);
+    if (props.waitingReveal) headerRef.current?.scrollIntoView({ block: "start" });
+  }, [props.waitingReveal]);
   const {
     setNodeRef: setDragNodeRef,
     transform,
@@ -135,7 +137,10 @@ function SectionGroup(props: {
   });
   return (
     <li
-      ref={setNodeRef}
+      ref={(node) => {
+        setNodeRef(node);
+        if (node && props.reveal) node.scrollIntoView({ block: "center" });
+      }}
       style={
         transform
           ? {
@@ -492,8 +497,9 @@ export function SidebarProjectSections(props: SidebarProjectSectionsProps) {
               }
               waiting={waitingBySection.get(group.id) ?? 0}
               reveal={
-                linked && props.linkedSection?.sectionId === group.id ? props.linkedSection : reveal
+                linked && props.linkedSection?.sectionId === group.id ? props.linkedSection : null
               }
+              waitingReveal={reveal}
               collapsed={linked || reveal || revealChild ? false : group.collapsed}
               first={siblingIndex === 0}
               last={siblingIndex === siblings.length - 1}
