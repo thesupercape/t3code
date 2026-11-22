@@ -21,10 +21,10 @@ function save(fd, value) {
   NodeFS.fsyncSync(fd);
 }
 
-function resolverPrompt({ config, base, upstream, conflicts }) {
+function resolverPrompt({ config, repository, base, upstream, conflicts }) {
   return `You are Christine's one-shot nightly merge resolver on Elora.
-Read ${config.repository}/AGENTS.md and /Users/christinesmith/Codex_Workroom/AGENTS.md.
-Your only writable project is ${config.repository}, branch ${config.branch}.
+Read ${repository}/AGENTS.md and /Users/christinesmith/Codex_Workroom/AGENTS.md.
+Your only writable project is the disposable checkout at ${repository}.
 The nightly owns an uncommitted merge of upstream ${upstream} into base ${base}.
 Resolve the conflicts below and any integration problems exposed by focused checks.
 Preserve Christine's fork features: parent wake, gpt-6.2-sol medium defaults,
@@ -32,12 +32,15 @@ no costly model fallback, Mac features, guarded deployment and nightly sync.
 Use apply_patch to edit tracked source. The controller will stage your edits,
 run all gates and make the merge commit with exactly one trailer:
 Otis-Task: agenda-task:751f84838c97405894f13c970a219c93
-Do not commit, publish, deploy, install, stage, reset, abort or start another merge.
+Do not commit, publish, deploy, stage, reset, abort or start another merge.
 Do not change branches, fetch another upstream head, create worktrees, start agents,
 weaken checks, change credentials/configuration, or bypass hooks.
 No real chats, messages, Deck calls, speech, focus/mouse/AppleScript, app restarts,
 process kills, live userdata writes, or changes outside this repository.
-If a focused check is necessary, run only its relevant test, not repo-wide checks.
+After resolving the lockfile, install from this checkout with vp install --frozen-lockfile --offline.
+If the local package store lacks an entry, report the missing package and leave verification
+to the controller. It installs from the merged lockfile and runs all mandatory checks.
+If the offline install succeeds, use these local dependencies for the affected typechecks and tests.
 The configured focused test files are ${JSON.stringify(config.focusedTests ?? [])}.
 Repair integration failures found by those checks during this same resolver run.
 Do not wait for a chat, approval or user session. If repair is not safe, stop and
@@ -49,65 +52,43 @@ Conflicts: ${JSON.stringify(conflicts)}
 export async function launchResolver({ exe, args, prompt, directory, repository, env, onSpawn }) {
   const stdout = NodeFS.openSync(NodePath.join(directory, "resolver-stdout.jsonl"), "wx", 0o600);
   const stderr = NodeFS.openSync(NodePath.join(directory, "resolver-stderr.log"), "wx", 0o600);
-  let child;
-  let timer;
-  let hardTimer;
-  let timedOut = false;
-  let recordingFailed = false;
   try {
-    child = NodeChildProcess.spawn(exe, args, {
+    const child = NodeChildProcess.spawn(exe, args, {
       cwd: repository,
       env,
-      detached: true,
       stdio: ["pipe", stdout, stderr],
     });
-    const signalOwnedGroup = (signal) => {
-      if (!child.pid) return;
-      try {
-        process.kill(-child.pid, signal);
-      } catch {
-        /* Failed cancellation keeps recovery held until group exit is proven. */
-      }
-    };
-    const result = await new Promise((resolve) => {
+    return await new Promise((resolve) => {
+      let recordingFailed = false;
       child.once("spawn", () => {
         try {
           onSpawn(child.pid);
         } catch {
           recordingFailed = true;
-          signalOwnedGroup("SIGKILL");
-          return;
+          child.kill("SIGKILL");
         }
-        timer = setTimeout(() => {
-          timedOut = true;
-          signalOwnedGroup("SIGTERM");
-          hardTimer = setTimeout(() => signalOwnedGroup("SIGKILL"), 10000);
-        }, 3_600_000);
       });
       child.once("error", () => resolve({ code: 1, safeToRecover: !child.pid }));
       child.once("close", (code) => {
-        if (timedOut) signalOwnedGroup("SIGKILL");
-        // A CLI exit is not proof its owned subprocess group has also exited.
-        let safeToRecover = false;
-        try {
-          process.kill(-child.pid, 0);
-        } catch (error) {
-          safeToRecover = error.code === "ESRCH";
-        }
-        resolve({
-          code: timedOut || recordingFailed ? 1 : (code ?? 1),
-          safeToRecover,
-          pid: child.pid,
-          timedOut,
+        // Any leftover member of the controller's group could still edit the checkout.
+        const ps = NodeChildProcess.spawnSync("/bin/ps", ["-A", "-o", "pgid=,pid="], {
+          encoding: "utf8",
         });
+        const safeToRecover =
+          ps.status === 0 &&
+          !ps.stdout
+            .trim()
+            .split("\n")
+            .some((line) => {
+              const [group, pid] = line.trim().split(/\s+/).map(Number);
+              return group === process.pid && pid !== process.pid && pid !== ps.pid;
+            });
+        resolve({ code: recordingFailed ? 1 : (code ?? 1), safeToRecover, pid: child.pid });
       });
       child.stdin.on("error", () => {});
       child.stdin.end(prompt);
     });
-    return result;
   } finally {
-    clearTimeout(timer);
-    clearTimeout(hardTimer);
     NodeFS.closeSync(stdout);
     NodeFS.closeSync(stderr);
   }
@@ -125,10 +106,29 @@ export async function resolveNightlyConflict(input, io = {}) {
       NodeOS.userInfo().username !== "christinesmith")
   )
     throw Error("The resolver only runs as Christine on Elora.");
-  const ledgerRoot = NodePath.join(root, "resolver-heads");
+  const repository = input.repository ?? input.env?.T3_NIGHTLY_WORKTREE ?? config.repository;
+  if (repository === config.repository && (config.deployTarget === "elora" || !io.launch))
+    throw Error("The resolver needs a disposable checkout.");
+  if (io.run && !io.launch) throw Error("A resolver fixture requires its own launcher.");
+  if (!io.launch) {
+    if (repository !== process.env.T3_NIGHTLY_WORKTREE || base !== process.env.T3_NIGHTLY_BASE)
+      throw Error("The resolver checkout does not match the supervised run.");
+    const git = (...args) =>
+      NodeChildProcess.spawnSync("/usr/bin/git", args, {
+        cwd: repository,
+        encoding: "utf8",
+      });
+    const merge = git("rev-parse", "--show-toplevel", "HEAD", "MERGE_HEAD");
+    if (
+      git("symbolic-ref", "--quiet", "HEAD").status !== 1 ||
+      merge.status !== 0 ||
+      merge.stdout.trim() !== [NodeFS.realpathSync(repository), base, upstream].join("\n")
+    )
+      throw Error("The disposable checkout does not contain the expected detached merge.");
+  }
   privateDirectory(root);
-  privateDirectory(ledgerRoot);
-  const claim = NodePath.join(ledgerRoot, `${upstream}.json`);
+  privateDirectory(directory);
+  const claim = NodePath.join(directory, "resolver-claim.json");
   let fd;
   try {
     fd = NodeFS.openSync(claim, "wx", 0o600);
@@ -167,7 +167,7 @@ export async function resolveNightlyConflict(input, io = {}) {
     reservedAt: new Date().toISOString(),
   };
   save(fd, record);
-  const parent = NodeFS.openSync(ledgerRoot, "r");
+  const parent = NodeFS.openSync(directory, "r");
   try {
     NodeFS.fsyncSync(parent);
   } finally {
@@ -176,14 +176,14 @@ export async function resolveNightlyConflict(input, io = {}) {
   const run =
     io.run ??
     ((exe, args) => {
-      const result = NodeChildProcess.spawnSync(exe, args, { encoding: "utf8", timeout: 15000 });
-      return { code: result.status ?? 1, text: result.stdout?.trim() ?? "" };
+      const result = NodeChildProcess.spawnSync(exe, args, { stdio: "ignore" });
+      return { code: result.status ?? 1 };
     });
   try {
     const uid = String(process.getuid());
     if (run("/bin/launchctl", ["print", `gui/${uid}`]).code !== 0)
       throw Error("Christine's logged-in GUI session is unavailable.");
-    const prompt = resolverPrompt(input);
+    const prompt = resolverPrompt({ ...input, repository });
     NodeFS.writeFileSync(NodePath.join(directory, "resolver-prompt.txt"), prompt, {
       mode: 0o600,
       flag: "wx",
@@ -208,7 +208,7 @@ export async function resolveNightlyConflict(input, io = {}) {
       "-c",
       "features.multi_agent=false",
       "--cd",
-      config.repository,
+      repository,
       "--json",
       "--output-last-message",
       NodePath.join(directory, "resolver-final.txt"),
@@ -224,7 +224,7 @@ export async function resolveNightlyConflict(input, io = {}) {
       args,
       prompt,
       directory,
-      repository: config.repository,
+      repository,
       env: input.env ?? process.env,
       onSpawn: (pid) => {
         record.pid = pid;

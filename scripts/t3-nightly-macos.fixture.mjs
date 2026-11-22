@@ -23,6 +23,8 @@ const host = (user) => ({
 
 async function scenario(kind) {
   const directory = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-nightly-fixture-"));
+  const isolated = kind.startsWith("elora-");
+  const workspace = NodePath.join(directory, "candidate");
   const config = {
     platform: "darwin",
     repository: "/Users/christinesmith/Developer/t3code",
@@ -34,7 +36,7 @@ async function scenario(kind) {
     stopRoot: "/Users/christinesmith/Codex_Workroom/task_evidence/otis-control",
     focusedTests: ["scripts/deploy-macos-backend.test.ts"],
     ...(kind === "prepare" ? { maintenanceMode: "prepare-only" } : {}),
-    ...(kind === "elora-only"
+    ...(isolated
       ? {
           repository: "/Users/christinesmith/Developer/t3code-christine-combined",
           branch: "christine/guarded-continuations-sol",
@@ -80,16 +82,20 @@ async function scenario(kind) {
             ? "millie-codex:/Volumes/Photos/Otis_Git_Backups/elora-t3code.git"
             : `https://github.com/${args[2] === "origin" ? "coolnether123" : "pingdotgg"}/t3code.git`,
         );
-      if (args[0] === "branch") return ok(config.branch);
+      if (args[0] === "branch") return ok(isolated ? "" : config.branch);
+      if (args[0] === "worktree") return ok("");
+      if (args[0] === "update-ref" && kind === "elora-moved")
+        return { code: 128, text: "branch advanced" };
       if (args[0] === "status") return ok("");
       if (args[0] === "rev-parse") {
-        if (args.includes("--show-toplevel")) return ok(config.repository);
+        if (args.includes("--show-toplevel")) return ok(isolated ? workspace : config.repository);
         if (args.includes("MERGE_HEAD"))
           return { code: merging ? 0 : 1, text: merging ? "3".repeat(40) : "" };
         return ok(args.at(-1) === "refs/remotes/upstream/main" ? "3".repeat(40) : head);
       }
       if (args[0] === "merge-base" && args[2] === "ea85913573b7349862f6f24904dd0163fc3d7a29")
         return ok();
+      if (isolated && args[0] === "merge-base" && args[2] !== "3".repeat(40)) return ok();
       if (args[0] === "merge-base") return { code: kind.startsWith("current") ? 0 : 1, text: "" };
       if (args[0] === "merge") {
         if (args[1] === "--abort") {
@@ -125,6 +131,12 @@ async function scenario(kind) {
       }
       return ok();
     }
+    if (exe === "/usr/bin/python3" && args[3] === "idle")
+      return kind === "elora-busy"
+        ? { code: 75, text: "2 active agents" }
+        : ok('{"admitted":true}');
+    if (exe === "/vp" && args[0] === "install" && kind === "elora-deps")
+      return { code: 1, text: "ERR_PNPM_OUTDATED_LOCKFILE" };
     if (exe === "/vp" && args[0] === "check" && ["gate", "conflict-gate"].includes(kind))
       return { code: 1, text: "" };
     if (exe === "/usr/bin/python3" && args[3] === "reconcile")
@@ -150,7 +162,10 @@ async function scenario(kind) {
       const runDirectory = NodeFS.readdirSync(artifactRoot).find((name) => name.startsWith("run-"));
       persistedSwaps.push(
         JSON.parse(
-          NodeFS.readFileSync(NodePath.join(artifactRoot, runDirectory, "result.json"), "utf8"),
+          NodeFS.readFileSync(
+            NodePath.join(artifactRoot, runDirectory, isolated ? "journal.json" : "result.json"),
+            "utf8",
+          ),
         ),
       );
       if (kind === "partial" && name === "millie") return { code: 1, text: "unknown install" };
@@ -195,6 +210,7 @@ async function scenario(kind) {
   try {
     const result = await runMacNightly(config, {
       run,
+      ...(isolated ? { workspace, base } : {}),
       preview: kind === "preview-active",
       artifactRoot: NodePath.join(directory, "artifacts"),
       stopRoot: directory,
@@ -474,7 +490,8 @@ NodeTest.test(
 NodeTest.test("launchd uses the canonical controller at 03:30 without a model or RunAtLoad", () => {
   const text = nightlyPlist(
     {
-      repository: "/Users/christinesmith/Developer/t3code",
+      repository: "/Users/christinesmith/Developer/t3code-christine-combined",
+      branch: "christine/guarded-continuations-sol",
       node: "/node",
       vp: "/vp",
       artifactRoot: "/private",
@@ -482,16 +499,17 @@ NodeTest.test("launchd uses the canonical controller at 03:30 without a model or
     "/private/config.json",
   );
   NodeAssert.match(text, /<integer>3<\/integer>.*<integer>30<\/integer>/s);
-  NodeAssert.match(
-    text,
-    /\/Users\/christinesmith\/Developer\/t3code\/scripts\/t3-nightly-macos-lock\.py/,
-  );
+  NodeAssert.match(text, /refs\/heads\//);
+  NodeAssert.match(text, /scripts\/t3-nightly-macos-lock\.py/);
+  NodeAssert.match(text, /christine\/guarded-continuations-sol<\/string>/);
+  NodeAssert.match(text, /<key>ProcessType<\/key><string>Background<\/string>/);
+  NodeAssert.match(text, /\.cargo\/bin/);
   NodeAssert.doesNotMatch(text, /RunAtLoad|codex exec|claude|speak|say/);
 });
 
 NodeTest.test("Elora builds from the combined branch and installs only on Elora", async () => {
   const { result, commands } = await scenario("elora-only");
-  NodeAssert.equal(result.result, "deployed", result.reason);
+  NodeAssert.equal(result.result, "landed", result.reason);
   NodeAssert.deepEqual(result.liveChanges, ["elora"]);
   const daemonStarts = commands.filter(([exe]) => exe.endsWith("/.local/bin/codex"));
   NodeAssert.equal(daemonStarts.length, 1);
@@ -501,10 +519,7 @@ NodeTest.test("Elora builds from the combined branch and installs only on Elora"
       commands.findIndex(([exe, args]) => exe === "/usr/bin/python3" && args[3] === "capture"),
   );
   NodeAssert.ok(
-    commands.some(
-      ([, args]) =>
-        args.includes("--build-only") && args.includes("christine/guarded-continuations-sol"),
-    ),
+    commands.some(([, args]) => args.includes("--build-only") && args.includes("HEAD")),
   );
   NodeAssert.ok(
     !commands.some(
@@ -513,4 +528,50 @@ NodeTest.test("Elora builds from the combined branch and installs only on Elora"
         (exe === "git" && args[0] === "push"),
     ),
   );
+});
+
+NodeTest.test("Elora gates work and power before fetching or resolving", async () => {
+  const { result, commands } = await scenario("elora-busy");
+  NodeAssert.equal(result.result, "held");
+  NodeAssert.match(result.reason, /2 active agents/);
+  NodeAssert.ok(!commands.some(([, args]) => args.includes("fetch") || args.includes("install")));
+});
+NodeTest.test(
+  "a frozen install failure names the cause and cannot advance the release",
+  async () => {
+    const { result, commands } = await scenario("elora-deps");
+    NodeAssert.equal(result.result, "failed");
+    NodeAssert.match(result.reason, /ERR_PNPM_OUTDATED_LOCKFILE/);
+    NodeAssert.ok(
+      !commands.some(([, args]) => args.includes("update-ref") || args.includes("deploy")),
+    );
+  },
+);
+NodeTest.test(
+  "Elora gates and builds in a detached tree and promotes by compare-and-swap before install",
+  async () => {
+    const { result, commands } = await scenario("elora-only");
+    NodeAssert.equal(result.result, "landed", result.reason);
+    const index = (arg) => commands.findIndex(([, args]) => args.includes(arg));
+    NodeAssert.ok(index("--frozen-lockfile") < index("typecheck"));
+    NodeAssert.ok(index("check:changed") < index("--build-only"));
+    NodeAssert.ok(index("--build-only") < index("update-ref"));
+    NodeAssert.ok(index("update-ref") < index("deploy"));
+    NodeAssert.ok(
+      commands
+        .filter(([exe]) => exe === "git" || exe === "/vp")
+        .every(([, , cwd]) => cwd.endsWith("/candidate")),
+    );
+    NodeAssert.ok(
+      commands.some(
+        ([, args]) => args[0] === "update-ref" && args.includes(base) && args.includes(candidate),
+      ),
+    );
+  },
+);
+NodeTest.test("a concurrently advanced branch cannot install a divergent candidate", async () => {
+  const { result, commands } = await scenario("elora-moved");
+  NodeAssert.equal(result.result, "failed");
+  NodeAssert.match(result.reason, /branch advanced/);
+  NodeAssert.ok(!commands.some(([, args]) => args.includes("deploy")));
 });

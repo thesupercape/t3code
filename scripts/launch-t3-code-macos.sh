@@ -127,7 +127,7 @@ validate() {
   real_file "$SOURCE_ROOT/pnpm-workspace.yaml" "workspace manifest"; real_file "$SOURCE_ROOT/scripts/build-desktop-artifact.ts" "artifact builder"
   local git_root; git_root="$(git_text rev-parse --show-toplevel)"
   [[ "$(cd "$git_root" && pwd -P)" == "$SOURCE_ROOT" ]] || fail "source is not Git root"
-  [[ "$(git_text branch --show-current)" == "$EXPECTED_BRANCH" ]] || fail "source branch is not $EXPECTED_BRANCH"
+  [[ "$(git_text rev-parse --abbrev-ref HEAD)" == "$EXPECTED_BRANCH" ]] || fail "source branch is not $EXPECTED_BRANCH"
   local actual al el; actual="$(git_text rev-parse HEAD)"; al="$(printf '%s' "$actual"|tr A-Z a-z)"; el="$(printf '%s' "$EXPECTED_COMMIT"|tr A-Z a-z)"
   [[ "$al" == "$el" ]] || fail "source commit is $actual, expected $EXPECTED_COMMIT"
   [[ -z "$(git -C "$SOURCE_ROOT" status --porcelain --untracked-files=normal)" ]] || fail "source checkout has uncommitted changes"
@@ -616,6 +616,9 @@ deploy() {
   mv "$APP_PATH" "$PREVIOUS_APP"; write_state old-moved; mv "$STAGED_APP" "$APP_PATH"; write_state new-installed
   local first_mode=""; [[ "$FIRST_V2_START" == 1 ]] && first_mode=first-start
   if ! launch_verify "$first_mode"; then printf 'new app health failed; rolling back\n' >&2; fail "candidate health failed; restoring backup"; fi
+  if [[ -n "${T3CODE_POSTINSTALL_GUARD:-}" ]]; then
+    /usr/bin/python3 "$T3CODE_POSTINSTALL_GUARD" --verify-installed || fail "installed readback failed; restoring backup"
+  fi
   write_state accepted; ROLLBACK_REQUIRED=0; LIVE_HEALTH_DEADLINE=0
   verify_backup
   storage retire "$RUN_DIR" "$PREVIOUS_APP" --app "$APP_PATH" >>"$LOG_PATH" 2>&1 || fail "accepted rollback retirement failed; current rollback retained"

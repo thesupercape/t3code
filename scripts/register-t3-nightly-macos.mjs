@@ -11,18 +11,56 @@ const escape = (value) =>
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;");
 
+// launchd reads committed bytes before the candidate can change any source file.
+const loader = String.raw`import datetime, json, os, pathlib, subprocess, sys, uuid
+
+os.umask(0o077)
+config, root, repo, branch = sys.argv[1:5]
+
+def git(*args):
+    return subprocess.check_output(["/usr/bin/git", "-C", repo, *args], stderr=subprocess.PIPE)
+
+try:
+    base = git("rev-parse", "--verify", "refs/heads/" + branch).decode().strip()
+    script = "scripts/t3-nightly-macos-lock.py"
+    wrapper = compile(git("show", base + ":" + script), script, "exec")
+except Exception as error:
+    stamp = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
+    detail = error.stderr.decode().strip() if isinstance(error, subprocess.CalledProcessError) else str(error)
+    reason = "cannot load the nightly from " + branch + ": " + detail
+    run = str(uuid.uuid4())
+    folder = pathlib.Path(root) / ("run-" + run)
+    folder.mkdir(mode=0o700)
+    receipt = dict(runId=run, result="failed", reason=reason, finishedAt=stamp)
+    (folder / "result.json").write_text(json.dumps(receipt))
+    line = folder / "status.tmp"
+    line.write_text(stamp + " T3 nightly failed. " + " ".join(reason.split()) + "\n")
+    line.replace(folder.parent / "last-status.txt")
+    sys.exit(1)
+
+sys.argv.insert(5, base)
+exec(wrapper, {"__name__": "__main__"})`;
+
 export function nightlyPlist(config, configPath) {
-  const script = NodePath.join(config.repository, "scripts/t3-nightly-macos-lock.py");
+  const args = [
+    "/usr/bin/python3",
+    "-c",
+    loader,
+    configPath,
+    config.artifactRoot,
+    config.repository,
+    config.branch,
+  ];
   const log = NodePath.join(config.artifactRoot, "launchd.log");
   return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
 <key>Label</key><string>${nightlyLabel}</string>
-<key>ProgramArguments</key><array>${["/usr/bin/python3", script, configPath].map((arg) => `<string>${escape(arg)}</string>`).join("")}</array>
-<key>WorkingDirectory</key><string>${escape(config.repository)}</string>
+<key>ProgramArguments</key><array>${args.map((arg) => `<string>${escape(arg)}</string>`).join("")}</array>
+<key>WorkingDirectory</key><string>${escape(config.elora?.home ?? NodeOS.homedir())}</string>
 <key>StartCalendarInterval</key><dict><key>Hour</key><integer>3</integer><key>Minute</key><integer>30</integer></dict>
 <key>ProcessType</key><string>Background</string>
-<key>EnvironmentVariables</key><dict><key>PATH</key><string>${escape(`${NodePath.dirname(config.node)}:${NodePath.dirname(config.vp)}:/usr/bin:/bin:/usr/sbin:/sbin`)}</string></dict>
+<key>EnvironmentVariables</key><dict><key>PATH</key><string>${escape(`${NodePath.dirname(config.node)}:${NodePath.dirname(config.vp)}:${NodePath.join(config.elora?.home ?? NodeOS.homedir(), ".cargo/bin")}:/usr/bin:/bin:/usr/sbin:/sbin`)}</string></dict>
 <key>StandardOutPath</key><string>${escape(log)}</string>
 <key>StandardErrorPath</key><string>${escape(log)}</string>
 </dict></plist>\n`;
@@ -34,6 +72,8 @@ export function installMacNightly(configPath, execute = false) {
   if (info.isSymbolicLink() || !info.isFile() || info.uid !== process.getuid() || info.mode & 0o077)
     throw Error("The config must be an owner-only regular file.");
   const config = validateMacConfig(JSON.parse(NodeFS.readFileSync(configPath, "utf8")));
+  if (config.branch !== "christine/guarded-continuations-sol" || config.deployTarget !== "elora")
+    throw Error("Elora's nightly schedule must use its combined branch and Elora-only installer.");
   // oxlint-disable-next-line t3code/no-global-process-runtime -- This standalone installer must reject a different real host before loading launchd.
   const platform = process.platform;
   if (
