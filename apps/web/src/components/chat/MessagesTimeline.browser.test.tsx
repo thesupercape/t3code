@@ -1,5 +1,7 @@
 import { OtisChrome } from "../otis/OtisChrome";
 import { SidebarProvider } from "../ui/sidebar";
+import { SidebarWaitingGroup } from "../sidebar/SidebarWaitingGroup";
+import { useLocation } from "@tanstack/react-router";
 import "../otis/otis.css";
 import { injectHtmlRenderBootstrap } from "@t3tools/shared/htmlRender";
 import { HtmlRenderDocument } from "../files/BrowserDocumentFrame";
@@ -45,7 +47,7 @@ import { ChangedFilesCard } from "./ChangedFilesTree";
 import { MessagesTimeline } from "./MessagesTimeline";
 import { createWorkspaceFocusController, workspaceAreaProps } from "../../lib/workspaceFocus";
 import { resolveTimelineIsAtEnd } from "./MessagesTimeline.logic";
-import { makeStreamingTimelineFixture } from "../../test-fixtures";
+import { makeStreamingTimelineFixture, makeThreadFixture } from "../../test-fixtures";
 import {
   type PendingApproval,
   deriveTimelineEntriesFromVisibleTurnItems,
@@ -1273,6 +1275,48 @@ it("opens a message outside the rendered window and consumes the link", async ()
   });
   await vi.waitFor(() => expect(screen.router!.state.location.href).toBe(path));
   expect(toast).not.toHaveBeenCalled();
+});
+
+it("opens a waiting chat and lands on its linked message with the waiting group visible", async () => {
+  const thread = makeThreadFixture({ environmentId: ENVIRONMENT_ID, title: "Receipts" });
+  const ref = { environmentId: ENVIRONMENT_ID, threadId: thread.id };
+  const path = `/${ENVIRONMENT_ID}/${thread.id}`;
+  const target = MessageId.make("receipt");
+  const props = baseProps();
+  const entries = [message("Earlier question"), message("Check this receipt", {}, target)];
+  using _projection = vi.spyOn(environmentThreadDetails, "quietThreadAtom").mockReturnValue(
+    Atom.make({
+      projection: { visibleTurnItems: [v2Item("user_message", { messageId: target })] },
+    }) as never,
+  );
+  function Chat() {
+    const open = useLocation({ select: (location) => location.pathname === path });
+    const link = useThreadMessageLink(open ? ref : null);
+    return open && <MessagesTimeline {...props} messageLink={link} timelineEntries={entries} />;
+  }
+  await using screen = await render(
+    <SidebarProvider>
+      <ul>
+        <SidebarWaitingGroup
+          entries={[
+            { thread, kind: "input", sectionId: null, sectionName: "Unsorted", since: CREATED_AT },
+          ]}
+        />
+      </ul>
+      <main className="flex h-96 flex-1 flex-col">
+        <Chat />
+      </main>
+    </SidebarProvider>,
+  );
+  await userEvent.click(screen.getByRole("button", { name: "Unsorted, Input, Receipts" }));
+  await expect.element(screen.getByText("Earlier question")).toBeVisible();
+  await screen.router!.navigate({ href: formatThreadMessageLink(ref, target) });
+  await vi.waitFor(() => {
+    const row = screen.container.querySelector("[data-message-link-highlighted]");
+    expect(row?.getAttribute("data-message-id")).toBe(target);
+    expect(row).toBeVisible();
+  });
+  await expect.element(screen.getByRole("list", { name: "Waiting on you" })).toBeVisible();
 });
 
 const CITATION_REQUEST = {
