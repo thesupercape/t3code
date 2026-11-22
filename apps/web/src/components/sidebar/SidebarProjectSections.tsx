@@ -1,3 +1,4 @@
+import { useSpokenWaiting } from "../../state/spoken";
 import { useDraggable, useDroppable } from "@dnd-kit/core";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import type {
@@ -53,6 +54,7 @@ import {
 } from "./waitingOnYou.logic";
 
 export interface SidebarProjectSectionsProps {
+  readonly onOpenSpoken?: (() => void) | undefined;
   readonly linkedSection?:
     | (ScopedProjectRef & {
         readonly sectionId: string;
@@ -302,6 +304,7 @@ type Editor = {
 };
 
 export function SidebarProjectSections(props: SidebarProjectSectionsProps) {
+  const available = Boolean(props.onOpenSpoken);
   const [editor, setEditor] = useState<Editor | null>(null);
   const [name, setName] = useState("");
   const [saving, setSaving] = useState(false);
@@ -310,6 +313,14 @@ export function SidebarProjectSections(props: SidebarProjectSectionsProps) {
   const [localWorkExpanded, setLocalWorkExpanded] = useState(false);
   const workExpanded = props.workExpanded ?? localWorkExpanded;
   const waiting = resolveWaitingOnYou(props.projects, props.threads, props.isSettled);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the Spoken route reads this sidebar's filtered waiting list.
+  useLayoutEffect(() => {
+    if (!available) return;
+    useSpokenWaiting.setState({ entries: waiting });
+    return () => {
+      useSpokenWaiting.setState({ entries: [] });
+    };
+  }, [available, waiting]);
   const byThread = new Map(waiting.map((entry) => [entry.thread, entry]));
   const [revealed, setRevealed] = useState<{ id: string } | null>(null);
   const revealWaiting = (entry: WaitingOnYouEntry) => {
@@ -393,7 +404,11 @@ export function SidebarProjectSections(props: SidebarProjectSectionsProps) {
   };
   return (
     <>
-      <SidebarWaitingGroup entries={waiting} onReveal={revealWaiting} />
+      <SidebarWaitingGroup
+        onOpenSpoken={props.onOpenSpoken}
+        entries={waiting}
+        onReveal={revealWaiting}
+      />
       {(props.workThreads?.length ?? 0) > 0 ? (
         <li className="pt-2" data-otis-work-group>
           <Button

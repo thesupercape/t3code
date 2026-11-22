@@ -1306,7 +1306,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                 {thread.title}
               </div>
               <div className="flex items-end gap-1 text-xs leading-tight text-secondary-label">
-                <span className="max-h-[2lh] overflow-hidden wrap-anywhere">
+                <span className="line-clamp-2 wrap-anywhere">
                   <span
                     className={
                       props.waiting.kind === "approval"

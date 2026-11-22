@@ -1,3 +1,4 @@
+import { SpokenRoomView, SpokenRoomRequest, SpokenCommand } from "./spoken.ts";
 import { UsageReportInput, UsageReport } from "./usage.ts";
 import {
   MessageFeedback,
@@ -539,6 +540,8 @@ export const WS_METHODS = {
   deviceAction: "device.action",
 
   serverProbe: "server.probe",
+  spokenRoom: "spoken.room",
+  spokenCommand: "spoken.command",
   serverGetConfig: "server.getConfig",
   serverGetNpmRelease: "server.getNpmRelease",
   serverRefreshProviders: "server.refreshProviders",
@@ -2233,6 +2236,12 @@ export const WsRpcGroup = RpcGroup.make(
 
   WsGuestShareCreateRpc,
   WsServerProbeRpc,
+  Rpc.make(WS_METHODS.spokenRoom, {
+    payload: SpokenRoomRequest,
+    success: SpokenRoomView,
+    stream: true,
+  }),
+  Rpc.make(WS_METHODS.spokenCommand, { payload: SpokenCommand, success: Schema.Boolean }),
   WsServerGetConfigRpc,
   WsServerRefreshProvidersRpc,
   WsServerUpdateProviderRpc,

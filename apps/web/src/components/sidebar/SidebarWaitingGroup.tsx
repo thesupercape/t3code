@@ -12,10 +12,11 @@ function WaitingMark(props: { readonly count: number }) {
 }
 
 export function SidebarWaitingGroup(props: {
+  readonly onOpenSpoken?: (() => void) | undefined;
   readonly entries: readonly WaitingOnYouEntry[];
   readonly onReveal: (entry: WaitingOnYouEntry) => void;
 }) {
-  if (props.entries.length === 0) return null;
+  if (props.entries.length === 0 && !props.onOpenSpoken) return null;
   const sections = new Map<string, { entry: WaitingOnYouEntry; count: number }>();
   for (const entry of props.entries) {
     const key = projectSectionDropId(
@@ -28,7 +29,17 @@ export function SidebarWaitingGroup(props: {
   }
   return (
     <li data-waiting-on-you className="border-b border-sidebar-border py-2">
-      <div className="px-2 pb-1 text-sm font-medium text-sidebar-foreground">Waiting on you</div>
+      {props.onOpenSpoken ? (
+        <button
+          type="button"
+          onClick={props.onOpenSpoken}
+          className="flex min-h-8 w-full items-center justify-between rounded px-2 text-sm font-medium hover:bg-sidebar-row-hover"
+        >
+          Waiting on you <span className="text-muted-foreground">Spoken &rsaquo;</span>
+        </button>
+      ) : (
+        <div className="px-2 pb-1 text-sm font-medium text-sidebar-foreground">Waiting on you</div>
+      )}
       <ul aria-label="Waiting on you" className="flex flex-col gap-px">
         {Array.from(sections, ([key, { entry, count }]) => (
           <li key={key}>

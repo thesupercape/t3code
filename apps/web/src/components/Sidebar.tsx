@@ -300,6 +300,8 @@ import {
   SidebarSectionHeader,
   SidebarSectionPlaceholder,
 } from "./sidebar/SidebarListMarkers";
+import { useSpokenAvailable } from "../state/spoken";
+import { SidebarWaitingGroup } from "./sidebar/SidebarWaitingGroup";
 import { SidebarProjectSections } from "./sidebar/SidebarProjectSections";
 import { SectionPanel } from "./sections/SectionPanel";
 import { useSectionLinkStore } from "../sectionLinkStore";
@@ -1022,6 +1024,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const delegatedUnderParent = useDelegatedUnderParent();
   const router = useRouter();
   const { isMobile, setOpenMobile, setOpen } = useSidebar();
+  const spokenAvailable = useSpokenAvailable();
+  const openSpoken = () => {
+    if (isMobile) setOpenMobile(false);
+    void router.navigate({ to: "/spoken" });
+  };
   const linkedSection = useSectionLinkStore((state) => state.target);
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const confirmThreadDelete = useClientSettings((s) => s.confirmThreadDelete);
@@ -4144,6 +4151,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         items.push(
                           <SidebarProjectSections
                             key="project-sections"
+                            onOpenSpoken={spokenAvailable ? openSpoken : undefined}
                             linkedSection={linkedSection}
                             projects={sectionProjects}
                             threads={searchableThreads.filter(
@@ -4226,6 +4234,16 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           );
                         }
                         return items;
+                      }
+                      if (spokenAvailable) {
+                        items.push(
+                          <SidebarWaitingGroup
+                            key="spoken"
+                            entries={[]}
+                            onReveal={openSpoken}
+                            onOpenSpoken={openSpoken}
+                          />,
+                        );
                       }
                       for (const item of sidebarListItems) {
                         if (item.kind === "thread") {
