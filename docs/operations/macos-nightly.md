@@ -16,7 +16,7 @@ Kickstart returns before the job finishes. Check the time on the status line aft
 
 ## Source and registration
 
-The scheduled job reads `~/.local/share/t3-nightly/config.json`. Keep it owner-only, mode 0600. Its repository is `~/Developer/t3code/.git`, its branch is `christine/guarded-continuations-sol` and its deployment target is `elora`. Use absolute paths in the file. Preserve the verified machine identity, listener, Node and Vite Plus paths, focused tests and guarded installer backup directory.
+The scheduled job reads `~/.local/share/t3-nightly/config.json`. Keep it owner-only, mode 0600. Its repository is `~/Developer/t3code/.git`, its branch is `christine/guarded-continuations-sol` and its deployment target is `elora`. Use absolute paths in the file. Preserve the verified machine identity, Node and Vite Plus paths, focused tests and guarded installer backup directory. Each run derives the expected listener from Elora's desktop exposure setting and pins the setting and running process through the pre-stop check. The installer verifies its replacement process against the same setting before accepting the swap.
 
 Launchd reads the wrapper from the release branch's Git object at the start of each invocation. The wrapper checks the same commit under the nightly lock, creates a detached worktree and takes a private copy of its controller scripts before the merge. An update to the release branch takes effect on the next invocation. A dirty checkout or an edit to another branch cannot replace the running controller.
 

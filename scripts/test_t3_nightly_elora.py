@@ -93,37 +93,61 @@ class EloraNightlyTests(unittest.TestCase):
                         else:
                             self.assertTrue(host.quiet(settings)["admitted"])
 
-    def test_capture_uses_a_disposable_source_with_no_installed_packages(self):
+    def test_capture_pins_desktop_settings_and_process_across_candidate_changes(self):
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp).resolve()
             candidate = folder / "candidate"
             anchor = candidate / "apps/server/package.json"
             anchor.parent.mkdir(parents=True)
             anchor.write_text("{}")
+            (candidate / "package.json").write_text("{}")
+            userdata = folder / "userdata"
+            userdata.mkdir()
+            setting = userdata / "desktop-settings.json"
+            setting.write_text('{"serverExposureMode":"network-accessible"}')
             settings = dict(sourceRoot="/unavailable/long-lived-source", home=str(Path.home()),
-                            hostname=host.socket.gethostname(), baseDir="/base", listenerAddresses=["127.0.0.1:3773"],
-                            node="/node", nativeSocket="/unused", environmentId="fixture")
+                            hostname=host.socket.gethostname(), baseDir=str(folder),
+                            listenerAddresses=["127.0.0.1:3773"], node="/node",
+                            nativeSocket="/unused", environmentId="fixture")
             config = {"deployTarget": "elora", "candidateRepository": str(candidate)}
+            pid, address, started = 21, "*:3773", "start A"
+            def command(argv):
+                if argv[0] == "/usr/sbin/lsof":
+                    return f"p{pid}\nn{address}"
+                self.assertEqual(argv, ["git", "-C", str(candidate), "rev-parse", "HEAD"])
+                return "a" * 40
+            def admit(manifest, capture=False):
+                host.guard.check_listener_identity(manifest, f"p{pid}\nn{address}", "3773")
+                return manifest
             with patch.object(host, "CONFIGURATION", config, create=True), patch.object(host, "versions"), \
-                 patch.object(host, "command", side_effect=["p21", "a" * 40]) as run, \
-                 patch.object(host.guard, "file_digest", return_value="hash"), \
-                 patch.object(host.guard, "process_identity", return_value={"pid": 21}), \
-                 patch.object(host.guard, "load_manifest", return_value={}), \
-                 patch.object(host.guard, "admit", return_value={}):
-                host.capture(settings, folder)
-            manifest = host.json.loads((folder / "current-manifest.json").read_text())
-            self.assertEqual(manifest["source_root"], str(candidate))
-            self.assertEqual(manifest["ws_require_from"], str(anchor))
-            run.assert_called_with(["git", "-C", str(candidate), "rev-parse", "HEAD"])
-            manifest["candidate_identity_sha256"] = "before-merge"
-            with patch.object(host, "CONFIGURATION", config, create=True), patch.object(host, "versions"), \
-                 patch.object(host, "command", side_effect=["p21", "a" * 40]), \
-                 patch.object(host.guard, "file_digest", return_value="merged-lockfile"), \
-                 patch.object(host.guard, "process_identity", return_value={"pid": 21}), \
-                 patch.object(host.guard, "load_manifest", return_value=manifest), \
-                 patch.object(host.guard, "admit", return_value={}) as admit:
-                host.capture(settings, folder)
-            self.assertTrue(admit.call_args.kwargs.get("capture"), "uncommitted merge changed the pinned package")
+                 patch.object(host, "command", side_effect=command), \
+                 patch.object(host.guard, "process_identity", side_effect=lambda pid: {"pid": pid, "started": started}), \
+                 patch.object(host.guard, "admit", side_effect=admit):
+                first = host.capture(settings, folder)
+                self.assertEqual(first["source_root"], str(candidate))
+                self.assertEqual(first["ws_require_from"], str(anchor))
+                self.assertEqual(first["network_config"]["sha256"], host.guard.file_digest(setting))
+                (candidate / "package.json").write_text('{"merged":true}')
+                self.assertNotEqual(host.capture(settings, folder)["baseline_file"], first["baseline_file"])
+                for pid, started in [(22, "start B"), (21, "start C")]:
+                    with self.subTest(pid=pid), self.assertRaises(host.guard.Hold):
+                        host.capture(settings, folder)
+                installed = host.capture(settings, folder, after_install=True)
+                self.assertEqual(installed["processes"], [{"pid": pid, "started": started}])
+                self.assertEqual(installed["network_config"], first["network_config"])
+                setting.write_text('{"serverExposureMode":"local-only"}')
+                address = "127.0.0.1:3773"
+                with self.assertRaises(host.guard.Hold):
+                    host.capture(settings, folder)
+                with self.assertRaises(host.guard.Hold):
+                    host.capture(settings, folder, after_install=True)
+                later = folder / "next-run"
+                later.mkdir()
+                del settings["listenerAddresses"]
+                pid, started = 77, "start D"
+                second = host.capture(settings, later)
+                self.assertEqual(second["processes"], [{"pid": 77, "started": "start D"}])
+                self.assertEqual(second["listener_addresses"], [address])
 
     def test_strict_installer_runs_from_pinned_controls_and_requires_proof_and_rollback(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -214,12 +238,17 @@ class EloraNightlyTests(unittest.TestCase):
                  patch.object(host.guard, "file_digest", return_value="release"), \
                  patch.object(host, "latest_messages", return_value=current), \
                  patch.object(host, "verify_web_and_chats", return_value={"servedChats": 2}) as read, \
-                 patch.object(host, "retained_rollback", return_value="backup"):
+                 patch.object(host, "retained_rollback", return_value="backup") as retained:
                 proof = host.verify_current({}, folder, prior.name, commit)
                 self.assertEqual(read.call_args.args[1]["chats"], current)
                 self.assertEqual(read.call_args.args[1]["assets"], {"asset": "digest"})
                 self.assertTrue(proof["recovery"]["verified"])
                 self.assertEqual(proof["rollback"], "backup")
+                retained.return_value = None
+                self.assertEqual(host.verify_current({}, folder, prior.name, commit), {"superseded": True})
+                read.assert_called_once()
+                with patch.object(host.guard, "file_digest", return_value="rebuilt"):
+                    self.assertEqual(host.verify_current({}, folder, prior.name, commit), {"superseded": True})
             write("result.json", {"runId": prior.name[4:], "commit": commit, "result": "failed"})
             with self.assertRaisesRegex(host.guard.Hold, "accepted"):
                 host.verify_current({}, folder, prior.name, commit)

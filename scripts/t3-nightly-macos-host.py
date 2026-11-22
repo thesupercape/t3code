@@ -179,12 +179,12 @@ def versions(host):
 
 def source_root(host):
     config = globals().get("CONFIGURATION", {})
-    if config.get("deployTarget") == "elora" and config.get("candidateRepository"):
+    if config.get("deployTarget") == "elora":
         return Path(config["candidateRepository"])
     return Path(host["sourceRoot"])
 
 
-def capture(host, folder):
+def capture(host, folder, name="elora", *, after_install=False):
     guard.require(socket.gethostname() == host["hostname"] and str(Path.home()) == host["home"],
                   "nightly host identity changed")
     versions(host)
@@ -194,8 +194,9 @@ def capture(host, folder):
     guard.require(len(pids) == 1, "one exact listener required")
     pid = next(iter(pids))
     source = source_root(host)
-    identity = host.get("identityFile", str(source / "package.json"))
-    if source != Path(host["sourceRoot"]):
+    isolated = globals().get("CONFIGURATION", {}).get("deployTarget") == "elora"
+    identity = str(source / "package.json") if isolated else host.get("identityFile", str(source / "package.json"))
+    if isolated:
         # Active checkpoint admission reads the database and does not open a native websocket.
         websocket = [source / "apps/server/package.json"]
     else:
@@ -204,27 +205,28 @@ def capture(host, folder):
     commit = command(["git", "-C", str(source), "rev-parse", "HEAD"])
     identity_digest = guard.file_digest(identity)
     path = folder / "current-manifest.json"
-    if source != Path(host["sourceRoot"]) and path.exists():
+    environment_file = str(Path(host["baseDir"]) / "userdata/environment-id")
+    pins = (guard.desktop_listener_pins(environment_file, "3773") if name == "elora"
+            else {"listener_addresses": ["127.0.0.1:3773"]})
+    processes = [guard.process_identity(pid)]
+    if path.exists() or after_install:
         prior = guard.load_manifest(str(path))
-        if (prior["commit"] == commit and prior["source_root"] == str(source) and
-                prior["listener_pid"] == pid and prior["candidate_identity_sha256"] == identity_digest and
-                prior["expires_at"] > time.time()):
+        guard.require(all(prior.get(key) == value for key, value in pins.items()),
+                      "listener settings changed during the run")
+        guard.require(after_install or processes == prior["processes"], "listener process changed during the run")
+        if (isolated and not after_install and prior["commit"] == commit and prior["source_root"] == str(source)
+                and prior["candidate_identity_sha256"] == identity_digest and prior["expires_at"] > time.time()):
             return guard.admit(prior)
     manifest = dict(version=1, task="T-Z9T3", active_checkpoint=True, hostname=host["hostname"],
                     user=Path.home().name, home=host["home"], expires_at=time.time() + 7200,
                     environment_id=host["environmentId"], endpoint=endpoint,
                     database=str(Path(host["baseDir"]) / "userdata/state.sqlite"),
-                    environment_file=str(Path(host["baseDir"]) / "userdata/environment-id"),
-                    processes=[guard.process_identity(pid)], listener_pid=pid,
-                    listener_addresses=host["listenerAddresses"], source_root=str(source),
+                    environment_file=environment_file, processes=processes, listener_pid=pid,
+                    **pins, source_root=str(source),
                     commit=commit,
                     candidate_identity_file=identity, candidate_identity_sha256=identity_digest,
                     allocation_bytes=1024 * 1024, baseline_file=str(folder / ("baseline-" + uuid.uuid4().hex + ".json")),
                     node=host["node"], ws_require_from=str(websocket[0]), native_socket=host["nativeSocket"])
-    if "*:3773" in host["listenerAddresses"]:
-        setting = Path(host["baseDir"]) / "userdata/desktop-settings.json"
-        manifest["network_config"] = dict(path=str(setting), sha256=guard.file_digest(setting))
-    path = folder / "current-manifest.json"
     path.write_text(json.dumps(manifest))
     path.chmod(0o600)
     state = guard.admit(guard.load_manifest(str(path)), capture=True)
@@ -441,15 +443,20 @@ def installation_readback(host, folder):
     return dict(result, **proof, servedFeatureBundles=list(baseline["assets"]))
 
 
-def retained_rollback(host, folder):
+def retained_rollback(host, folder, *, expected=None):
     baseline = json.loads(guard.private_file(folder / "quiet-baseline.json").read_text())
     root = Path(host["backupRoot"])
-    marker = json.loads(guard.private_file(root / "latest-apfs-rollback.json").read_text())
+    path = root / "latest-apfs-rollback.json"
+    if expected and not os.path.lexists(path):
+        return None
+    marker = json.loads(guard.private_file(path).read_text())
     backup, app = Path(marker["directory"]), Path(marker["previous_app"])
     live = desktop_asar(host).parents[2]
     guard.require(marker.get("marker") == "t3-desktop-apfs-v1" and backup.resolve().parent == root
-                  and re.fullmatch(r"\d{8}-\d{6}-\d+", backup.name)
-                  and not app.is_symlink() and app == live.parent / ("." + live.stem + ".previous." + backup.name + ".app")
+                  and re.fullmatch(r"\d{8}-\d{6}-\d+", backup.name), "rollback marker identity differs")
+    if expected and str(backup) != expected:
+        return None
+    guard.require(not app.is_symlink() and app == live.parent / ("." + live.stem + ".previous." + backup.name + ".app")
                   and guard.file_digest(app / "Contents/Resources/app.asar") == baseline["previousAsar"]
                   and (backup / "t3-home/userdata/statev2.sqlite").is_file(),
                   "rollback marker or saved previous bundle differs")
@@ -517,13 +524,15 @@ def verify_current(host, folder, prior_name, commit):
                   "prior nightly lacks an accepted release and rollback")
     baseline = json.loads(guard.private_file(prior / "quiet-baseline.json").read_text())
     proof = installed(host, "elora", folder)
-    guard.require(baseline["commit"] == commit and commit.startswith(proof["commitPrefix"]) and
-                  guard.file_digest(desktop_asar(host)) == baseline["candidateAsar"],
-                  "current bundle differs from the accepted release")
+    guard.require(baseline["commit"] == commit and commit.startswith(proof["commitPrefix"]),
+                  "installed source differs from the accepted release")
+    if guard.file_digest(desktop_asar(host)) != baseline["candidateAsar"]:
+        return {"superseded": True}
+    rollback = retained_rollback(host, prior, expected=swap["rollback"])
+    if rollback is None:
+        return {"superseded": True}
     baseline["chats"] = latest_messages(host)
     recovery = verify_web_and_chats(host, baseline, after=True)
-    rollback = retained_rollback(host, prior)
-    guard.require(rollback == swap["rollback"], "the accepted release's rollback changed")
     return dict(proof, recovery=dict(recovery, verified=True, servedFeatureBundles=list(baseline["assets"])),
                 rollback=rollback)
 
@@ -565,7 +574,6 @@ def deploy(host, name, folder, commit, app=None):
                               "the previous installed bundle changed during a quiet refusal")
                 raise QuietHold(guard.private_file(refusal).read_text())
             raise
-        capture(host, folder)
         proof = installed(host, name, folder)
         guard.require(commit.startswith(proof["commitPrefix"]), "installed commit differs")
         recovery = json.loads(guard.private_file(folder / "installed-proof.json").read_text())
@@ -584,7 +592,7 @@ def deploy(host, name, folder, commit, app=None):
         command(args, env)
     except subprocess.CalledProcessError:
         maintenance_hold = True
-    capture(host, folder)
+    capture(host, folder, name, after_install=True)
     try:
         proof = installed(host, name, folder)
     except guard.Hold:
@@ -599,7 +607,7 @@ def deploy(host, name, folder, commit, app=None):
 
 
 def accept_recovered(host, folder, commit):
-    capture(host, folder)
+    capture(host, folder, "millie", after_install=True)
     proof = installed(host, "millie", folder)
     guard.require(commit == proof["commitPrefix"], "recovered installed source differs")
     pending = json.loads(guard.private_file(folder / "peer-recovery.json").read_text())
@@ -666,6 +674,9 @@ if __name__ == "__main__":
             name = os.environ["T3_NIGHTLY_HOST"]
             host, folder = CONFIGURATION[name], Path(os.environ["T3_NIGHTLY_FOLDER"])
             if sys.argv[1:] == ["--verify-installed"]:
+                capture(host, folder, name, after_install=True)
+                expected = json.loads(guard.private_file(folder / "quiet-baseline.json").read_text())["commit"]
+                guard.require(expected.startswith(installed(host, name, folder)["commitPrefix"]), "installed commit differs")
                 proof = installation_readback(host, folder)
                 with (folder / "installed-proof.json").open("x") as handle:
                     os.fchmod(handle.fileno(), 0o600)
@@ -690,7 +701,7 @@ if __name__ == "__main__":
             elif operation == "idle":
                 print(json.dumps(quiet(host)))
             elif operation == "capture":
-                print(json.dumps(admission_summary(capture(host, folder))))
+                print(json.dumps(admission_summary(capture(host, folder, name))))
             elif operation == "prepare":
                 prepare(host, folder, sys.argv[5])
             elif operation == "installed":

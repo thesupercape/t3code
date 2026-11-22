@@ -65,6 +65,22 @@ class GuardTests(unittest.TestCase):
         with self.assertRaises(guard.Hold):
             guard.check_listener_identity({"listener_pid": 123}, "p123\nn*:3773", "3773")
 
+    def test_desktop_loopback_requires_matching_settings_and_unchanged_bytes(self):
+        setting = self.root / "desktop-settings.json"
+        setting.write_text("{}")
+        manifest = {"listener_pid": 123, "listener_addresses": ["127.0.0.1:3773"],
+                    "environment_file": str(self.root / "environment-id"),
+                    "network_config": {"path": str(setting), "sha256": guard.file_digest(setting)}}
+        loopback = "p123\nn127.0.0.1:3773"
+        guard.check_listener_identity(manifest, loopback, "3773")
+        for mode in ("local-only", "network-accessible"):
+            setting.write_text(json.dumps({"serverExposureMode": mode}))
+            with self.subTest(mode=mode), self.assertRaises(guard.Hold):
+                guard.check_listener_identity(manifest, loopback, "3773")
+        manifest["network_config"]["sha256"] = guard.file_digest(setting)
+        with self.assertRaises(guard.Hold):
+            guard.check_listener_identity(manifest, loopback, "3773")
+
     def test_separate_current_database_blocks_idle_legacy_database(self):
         current = self.root / "statev2.sqlite"
         with closing(sqlite3.connect(current)) as db, db:

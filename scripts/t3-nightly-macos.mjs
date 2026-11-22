@@ -139,11 +139,11 @@ export function validateMacConfig(config) {
     const item = config[host];
     if (item?.home !== `/Users/${user}` || !item.environmentId || !item.hostname)
       throw Error(`Verified ${host} host, user and environment identity are required.`);
-    for (const key of ["sourceRoot", "baseDir", "node", "nativeSocket", "backupRoot"])
+    const paths = ["baseDir", "node", "nativeSocket", "backupRoot"];
+    if (host !== "elora" || config.deployTarget !== "elora") paths.push("sourceRoot");
+    for (const key of paths)
       if (!NodePath.isAbsolute(item[key] ?? ""))
         throw Error(`An absolute ${host}.${key} is required.`);
-    if (!Array.isArray(item.listenerAddresses) || !item.listenerAddresses.length)
-      throw Error(`The observed ${host} listener addresses are required.`);
   }
   return config;
 }
@@ -480,9 +480,14 @@ export async function runMacNightly(input, io = {}) {
           prior.runId === name.slice(4) &&
           prior.commit === base &&
           prior.swaps?.elora?.phase === "accepted" &&
-          prior.finishedAt
+          prior.finishedAt &&
+          (!previousLanding || prior.finishedAt > previousLanding.finishedAt)
         ) {
-          previousLanding = { name, landedAt: prior.landedAt ?? prior.finishedAt };
+          previousLanding = {
+            name,
+            landedAt: prior.landedAt ?? prior.finishedAt,
+            finishedAt: prior.finishedAt,
+          };
         }
         const reconciledPath = NodePath.join(priorDirectory, "swap-reconciled.json");
         for (const [hostName, swap] of Object.entries(prior.swaps ?? {})) {
@@ -659,16 +664,18 @@ export async function runMacNightly(input, io = {}) {
       reconcilePrior();
       if (integrated && base.startsWith(commitPrefix) && previousLanding) {
         const proof = JSON.parse(host("elora", "verify-current", previousLanding.name, base));
-        verifyEloraLanding(proof, base, config.elora.environmentId);
-        Object.assign(ledger, {
-          result: "landed",
-          action: "already-installed",
-          commit: base,
-          landedAt: previousLanding.landedAt,
-          previousRun: previousLanding.name,
-          verification: proof,
-        });
-        return ledger;
+        if (proof.superseded !== true) {
+          verifyEloraLanding(proof, base, config.elora.environmentId);
+          Object.assign(ledger, {
+            result: "landed",
+            action: "already-installed",
+            commit: base,
+            landedAt: previousLanding.landedAt,
+            previousRun: previousLanding.name,
+            verification: proof,
+          });
+          return ledger;
+        }
       }
     }
     run(config.vp, ["run", "typecheck"]);

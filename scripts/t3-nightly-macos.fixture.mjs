@@ -19,7 +19,6 @@ const host = (user) => ({
   wsRequireFrom: "/ws/package.json",
   nativeSocket: "/native.sock",
   backupRoot: `/Users/${user}/backups`,
-  listenerAddresses: ["127.0.0.1:3773"],
 });
 
 async function scenario(kind, review) {
@@ -27,6 +26,7 @@ async function scenario(kind, review) {
   const directory = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-nightly-fixture-"));
   const isolated = kind.startsWith("elora-");
   const workspace = review?.workspace ?? NodePath.join(directory, "candidate");
+  const current = kind === "elora-current" || kind === "elora-reinstalled";
   const config = {
     platform: "darwin",
     repository: "/Users/christinesmith/Developer/t3code",
@@ -48,13 +48,15 @@ async function scenario(kind, review) {
     elora: host("christinesmith"),
     millie: { ...host("millie"), ssh: "millie-codex" },
   };
+  if (isolated) delete config.elora.sourceRoot;
   validateMacConfig(config);
   const commands = [];
   const priorName = "run-11111111-1111-4111-8111-111111111111";
   let priorPath;
   if (
     kind.startsWith("current-crash-") ||
-    ["elora-current", "elora-untouched", "elora-uncertain"].includes(kind)
+    current ||
+    ["elora-untouched", "elora-uncertain"].includes(kind)
   ) {
     const priorDirectory = NodePath.join(directory, "artifacts", priorName);
     NodeFS.mkdirSync(priorDirectory, { recursive: true, mode: 0o700 });
@@ -78,7 +80,7 @@ async function scenario(kind, review) {
               },
             }
           : {}),
-        ...(kind === "elora-current"
+        ...(current
           ? {
               result: "landed",
               commit: base,
@@ -142,7 +144,7 @@ async function scenario(kind, review) {
         return ok();
       if (isolated && args[0] === "merge-base" && args[2] !== "3".repeat(40)) return ok();
       if (args[0] === "merge-base")
-        return { code: kind.startsWith("current") || kind === "elora-current" ? 0 : 1, text: "" };
+        return { code: kind.startsWith("current") || current ? 0 : 1, text: "" };
       if (args[0] === "merge") {
         if (args[1] === "--abort") {
           merging = false;
@@ -187,6 +189,8 @@ async function scenario(kind, review) {
       return { code: 1, text: "" };
     if (exe === "/usr/bin/python3" && args[3] === "unchanged")
       return ok(JSON.stringify({ unchanged: kind === "elora-untouched" }));
+    if (exe === "/usr/bin/python3" && args[3] === "verify-current" && kind === "elora-reinstalled")
+      return ok('{"superseded":true}');
     if (exe === "/usr/bin/python3" && args[3] === "verify-current")
       return ok(
         JSON.stringify({
@@ -671,6 +675,9 @@ NodeTest.test(
     NodeAssert.ok(
       !commands.some(([, args]) => args.includes("--build-only") || args.includes("deploy")),
     );
+    const later = await scenario("elora-reinstalled");
+    NodeAssert.equal(later.result.result, "landed", later.result.reason);
+    NodeAssert.ok(later.commands.some(([, args]) => args.includes("deploy")));
   },
 );
 
