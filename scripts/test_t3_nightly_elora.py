@@ -61,6 +61,15 @@ class EloraNightlyTests(unittest.TestCase):
             self.assertEqual(manifest["source_root"], str(candidate))
             self.assertEqual(manifest["ws_require_from"], str(anchor))
             run.assert_called_with(["git", "-C", str(candidate), "rev-parse", "HEAD"])
+            manifest["candidate_identity_sha256"] = "before-merge"
+            with patch.object(host, "CONFIGURATION", config, create=True), patch.object(host, "versions"), \
+                 patch.object(host, "command", side_effect=["p21", "a" * 40]), \
+                 patch.object(host.guard, "file_digest", return_value="merged-lockfile"), \
+                 patch.object(host.guard, "process_identity", return_value={"pid": 21}), \
+                 patch.object(host.guard, "load_manifest", return_value=manifest), \
+                 patch.object(host.guard, "admit", return_value={}) as admit:
+                host.capture(settings, folder)
+            self.assertTrue(admit.call_args.kwargs.get("capture"), "uncommitted merge changed the pinned package")
 
     def test_strict_installer_runs_from_pinned_controls_and_requires_proof_and_rollback(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -85,6 +94,37 @@ class EloraNightlyTests(unittest.TestCase):
             self.assertNotIn("T3CODE_GUARD_MANIFEST", env)
             self.assertTrue(result["recovery"]["verified"])
             self.assertEqual(result["rollback"], "/verified/rollback")
+
+    def test_rechecks_current_chats_and_previous_release_artifact_without_an_install(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            folder = root / "run-today"
+            prior = root / "run-aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+            folder.mkdir()
+            prior.mkdir(mode=0o700)
+            commit = "1" * 40
+            def write(name, data):
+                file = prior / name
+                file.write_text(host.json.dumps(data))
+                file.chmod(0o600)
+            write("result.json", {"runId": prior.name[4:], "result": "landed", "commit": commit,
+                                  "swaps": {"elora": {"phase": "accepted", "commit": commit, "rollback": "backup"}}})
+            write("quiet-baseline.json", {"commit": commit, "candidateAsar": "release", "assets": {"asset": "digest"},
+                                          "entry": "asset", "chats": {"old": {}}})
+            current = {"today-a": {"m1": "new"}, "today-b": {"m2": "digest"}}
+            with patch.object(host, "installed", return_value={"commitPrefix": commit[:12]}), \
+                 patch.object(host.guard, "file_digest", return_value="release"), \
+                 patch.object(host, "latest_messages", return_value=current), \
+                 patch.object(host, "verify_web_and_chats", return_value={"servedChats": 2}) as read, \
+                 patch.object(host, "retained_rollback", return_value="backup"):
+                proof = host.verify_current({}, folder, prior.name, commit)
+                self.assertEqual(read.call_args.args[1]["chats"], current)
+                self.assertEqual(read.call_args.args[1]["assets"], {"asset": "digest"})
+                self.assertTrue(proof["recovery"]["verified"])
+                self.assertEqual(proof["rollback"], "backup")
+            write("result.json", {"runId": prior.name[4:], "commit": commit, "result": "failed"})
+            with self.assertRaisesRegex(host.guard.Hold, "accepted"):
+                host.verify_current({}, folder, prior.name, commit)
 
     def test_latest_message_digests_must_match_before_and_after(self):
         expected = {"t": {"m": host.guard.digest("old")}}

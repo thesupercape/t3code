@@ -99,7 +99,7 @@ def quiet(host):
 
     agents, audio = working_processes(rows, os.getpgrp(), arguments)
     if agents:
-        raise QuietHold(f"{agents} background coding agent job(s) running")
+        raise QuietHold("one background coding agent is running" if agents == 1 else f"{agents} background coding agents are running")
     if audio:
         raise QuietHold("speech playback is in progress")
     with read_database(Path(host["home"]) / ".codexdeck/spoken-room.db") as db:
@@ -163,11 +163,13 @@ def capture(host, folder):
         websocket = [ROOT / "node_modules/ws/package.json"] if (ROOT / "node_modules/ws/package.json").is_file() else list((source / "node_modules/.pnpm").glob("ws@8*/node_modules/ws/package.json"))
         guard.require(len(websocket) == 1, "one supported native websocket dependency is required")
     commit = command(["git", "-C", str(source), "rev-parse", "HEAD"])
+    identity_digest = guard.file_digest(identity)
     path = folder / "current-manifest.json"
     if source != Path(host["sourceRoot"]) and path.exists():
         prior = guard.load_manifest(str(path))
         if (prior["commit"] == commit and prior["source_root"] == str(source) and
-                prior["listener_pid"] == pid and prior["expires_at"] > time.time()):
+                prior["listener_pid"] == pid and prior["candidate_identity_sha256"] == identity_digest and
+                prior["expires_at"] > time.time()):
             return guard.admit(prior)
     manifest = dict(version=1, task="T-Z9T3", active_checkpoint=True, hostname=host["hostname"],
                     user=Path.home().name, home=host["home"], expires_at=time.time() + 7200,
@@ -177,7 +179,7 @@ def capture(host, folder):
                     processes=[guard.process_identity(pid)], listener_pid=pid,
                     listener_addresses=host["listenerAddresses"], source_root=str(source),
                     commit=commit,
-                    candidate_identity_file=identity, candidate_identity_sha256=guard.file_digest(identity),
+                    candidate_identity_file=identity, candidate_identity_sha256=identity_digest,
                     allocation_bytes=1024 * 1024, baseline_file=str(folder / ("baseline-" + uuid.uuid4().hex + ".json")),
                     node=host["node"], ws_require_from=str(websocket[0]), native_socket=host["nativeSocket"])
     if "*:3773" in host["listenerAddresses"]:
@@ -415,6 +417,31 @@ def retained_rollback(host, folder):
     return str(backup)
 
 
+def verify_current(host, folder, prior_name, commit):
+    guard.require(re.fullmatch(r"run-[a-f0-9-]{36}", prior_name) and re.fullmatch(r"[a-f0-9]{40}", commit),
+                  "prior installed release identity is invalid")
+    prior = folder.parent / prior_name
+    guard.require(prior.is_dir() and not prior.is_symlink() and prior.stat().st_uid == os.getuid()
+                  and not prior.stat().st_mode & 0o077, "prior release evidence directory changed")
+    result = json.loads(guard.private_file(prior / "result.json").read_text())
+    swap = result.get("swaps", {}).get("elora", {})
+    guard.require(result.get("runId") == prior_name[4:] and result.get("result") == "landed" and
+                  result.get("commit") == commit and swap.get("phase") == "accepted" and
+                  swap.get("commit") == commit and swap.get("rollback"),
+                  "prior nightly lacks an accepted release and rollback")
+    baseline = json.loads(guard.private_file(prior / "quiet-baseline.json").read_text())
+    proof = installed(host, "elora", folder)
+    guard.require(baseline["commit"] == commit and commit.startswith(proof["commitPrefix"]) and
+                  guard.file_digest(desktop_asar(host)) == baseline["candidateAsar"],
+                  "current bundle differs from the accepted release")
+    baseline["chats"] = latest_messages(host)
+    recovery = verify_web_and_chats(host, baseline, after=True)
+    rollback = retained_rollback(host, prior)
+    guard.require(rollback == swap["rollback"], "the accepted release's rollback changed")
+    return dict(proof, recovery=dict(recovery, verified=True, servedFeatureBundles=list(baseline["assets"])),
+                rollback=rollback)
+
+
 def prepare(host, folder, commit):
     guard.require((folder / "candidate/.t3-source-commit").read_text().strip() == commit, "candidate commit differs")
     node = Path(host["node"])
@@ -581,6 +608,8 @@ if __name__ == "__main__":
                 prepare(host, folder, sys.argv[5])
             elif operation == "installed":
                 print(json.dumps(installed(host, name, folder)))
+            elif operation == "verify-current":
+                print(json.dumps(verify_current(host, folder, sys.argv[5], sys.argv[6])))
             elif operation == "reconcile":
                 print(json.dumps(reconcile(host, name, folder, sys.argv[5], sys.argv[6])))
             elif operation == "maintenance":
@@ -599,7 +628,7 @@ if __name__ == "__main__":
                 shutil.rmtree(candidate)
             else:
                 raise guard.Hold("unknown nightly host operation")
-        if sys.argv[1:] in (["--gate-only"], ["--verify-installed"]) or operation not in ("idle", "capture", "installed", "reconcile", "deploy", "accept-recovered"):
+        if sys.argv[1:] in (["--gate-only"], ["--verify-installed"]) or operation not in ("idle", "capture", "installed", "verify-current", "reconcile", "deploy", "accept-recovered"):
             print("nightly host step passed")
     except QuietHold as error:
         print(str(error), file=sys.stderr)
