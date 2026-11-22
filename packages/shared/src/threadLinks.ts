@@ -37,8 +37,8 @@ export function formatThreadMessageLink(
   return `${path}?message=${encodeURIComponent(messageId)}`;
 }
 
-function parseMessageId(value: string | null): MessageId | undefined {
-  return value && validLinkId(value) ? MessageId.make(value) : undefined;
+function parseMessageId(value: string): MessageId | undefined {
+  return value.length > 0 && value === value.trim() ? MessageId.make(value) : undefined;
 }
 
 export function threadMessageFromLocation(href: string, thread: ScopedThreadRef) {
@@ -70,7 +70,7 @@ export function parseDesktopChatLink(href: string): DesktopChatLink | null {
     const id = decodeURIComponent(match[2]!);
     if (!validLinkId(id)) return null;
     if (match[3] !== undefined) {
-      const messageId = parseMessageId(decodeURIComponent(match[3]));
+      const messageId = parseMessageId(decodeURIComponent(match[3].replaceAll("+", " ")));
       return match[1] !== "section" && messageId
         ? { kind: "thread", threadId: ThreadId.make(id), messageId }
         : null;

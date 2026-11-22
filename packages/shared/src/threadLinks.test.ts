@@ -73,6 +73,10 @@ describe("thread links", () => {
       cleanHref: "/environment-local/mcp%3Aone%2Fpart?other=a#b",
     });
     expect(threadMessageFromLocation(path.split("?")[0]!, thread)).toBeNull();
+    expect(threadMessageFromLocation(path + "&message=other", thread)).toEqual({
+      messageId: undefined,
+      cleanHref: "/environment-local/mcp%3Aone%2Fpart",
+    });
     expect(threadMessageFromLocation(path, ref("other"))).toBeNull();
     const desktop = formatThreadMessageLink(thread.threadId, id);
     expect(desktop).toBe("t3code://thread/mcp%3Aone%2Fpart?message=response%3A42");
@@ -91,6 +95,15 @@ describe("thread links", () => {
     ])
       expect(parseDesktopChatLink("t3code://thread/one?" + query)).toBeNull();
     expect(parseDesktopChatLink("t3code://section/client?message=a")).toBeNull();
+    const opaqueId = MessageId.make("reply:invoice #4 + 100% & paid");
+    expect(
+      threadMessageFromLocation(formatThreadMessageLink(thread, opaqueId), thread)?.messageId,
+    ).toBe(opaqueId);
+    expect(parseDesktopChatLink(formatThreadMessageLink(thread.threadId, opaqueId))).toEqual({
+      kind: "thread",
+      threadId: thread.threadId,
+      messageId: opaqueId,
+    });
   });
 
   it("parses only bounded desktop chat and section destinations", () => {
