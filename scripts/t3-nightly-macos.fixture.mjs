@@ -1,12 +1,13 @@
 import * as NodeTest from "node:test";
 import * as NodeAssert from "node:assert/strict";
+import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { runMacNightly, validateMacConfig } from "./t3-nightly-macos.mjs";
 import { nightlyPlist } from "./register-t3-nightly-macos.mjs";
 
-const base = "1".repeat(40);
+const fixtureBase = "1".repeat(40);
 const candidate = "2".repeat(40);
 const host = (user) => ({
   home: `/Users/${user}`,
@@ -21,10 +22,11 @@ const host = (user) => ({
   listenerAddresses: ["127.0.0.1:3773"],
 });
 
-async function scenario(kind) {
+async function scenario(kind, review) {
+  const base = review?.base ?? fixtureBase;
   const directory = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-nightly-fixture-"));
   const isolated = kind.startsWith("elora-");
-  const workspace = NodePath.join(directory, "candidate");
+  const workspace = review?.workspace ?? NodePath.join(directory, "candidate");
   const config = {
     platform: "darwin",
     repository: "/Users/christinesmith/Developer/t3code",
@@ -100,6 +102,19 @@ async function scenario(kind) {
     commands.push([exe, args, cwd, env]);
     const ok = (text = "") => ({ code: 0, text });
     if (exe === "git") {
+      if (
+        review &&
+        !["remote", "fetch"].includes(args[0]) &&
+        !args.includes("--error-unmatch") &&
+        ![
+          "29daa650819f8f1f7ca0f74e8cb3e8abb1f6b3c9",
+          "ea85913573b7349862f6f24904dd0163fc3d7a29",
+        ].includes(args[2])
+      ) {
+        const result = review.run(args);
+        if (args[0] === "commit" && result.code === 0) head = review.git("rev-parse", "HEAD");
+        return result;
+      }
       if (args[0] === "remote")
         return ok(
           args[2] === "nas"
@@ -275,7 +290,10 @@ async function scenario(kind) {
       stage: async () => {},
       launchResolver: async () => {
         commands.push(["resolver", []]);
-        return { code: kind === "conflict" ? 1 : 0, safeToRecover: kind !== "conflict-live" };
+        return {
+          code: kind === "conflict" || review ? 1 : 0,
+          safeToRecover: kind !== "conflict-live",
+        };
       },
     });
     return {
@@ -300,7 +318,7 @@ NodeTest.test(
   async () => {
     const { result, commands, head } = await scenario("preview-active");
     NodeAssert.equal(result.result, "previewed");
-    NodeAssert.equal(head, base);
+    NodeAssert.equal(head, fixtureBase);
     NodeAssert.deepEqual(result.liveChanges, []);
     for (const name of ["elora", "millie"])
       NodeAssert.deepEqual(result.admission[name], {
@@ -401,7 +419,7 @@ for (const kind of [
     async () => {
       const { result, commands, head, merging } = await scenario(kind);
       NodeAssert.equal(result.result, "held");
-      NodeAssert.equal(head, base);
+      NodeAssert.equal(head, fixtureBase);
       NodeAssert.equal(merging, false);
       NodeAssert.deepEqual(result.liveChanges, []);
       NodeAssert.equal(
@@ -467,7 +485,7 @@ NodeTest.test(
       const commit = commands.find(([, args]) => args[0] === "commit")[1];
       NodeAssert.equal(commit.at(-1).match(/Otis-Task:/g).length, 1);
       NodeAssert.ok(
-        commands.some(([, args]) => args.includes("check:changed") && args.includes(base)),
+        commands.some(([, args]) => args.includes("check:changed") && args.includes(fixtureBase)),
       );
       NodeAssert.ok(commands.some(([, args]) => args[0] === "--test"));
       NodeAssert.equal(
@@ -512,7 +530,7 @@ NodeTest.test("already-current nightly never merges, builds or deploys", async (
 NodeTest.test("current source resumes only the verified missing Mac", async () => {
   const { result, commands, head } = await scenario("current-partial");
   NodeAssert.equal(result.result, "deployed");
-  NodeAssert.equal(head, base);
+  NodeAssert.equal(head, fixtureBase);
   NodeAssert.deepEqual(result.liveChanges, ["millie"]);
   NodeAssert.equal(
     commands.some(([, args]) => args[0] === "commit"),
@@ -622,7 +640,8 @@ NodeTest.test(
     );
     NodeAssert.ok(
       commands.some(
-        ([, args]) => args[0] === "update-ref" && args.includes(base) && args.includes(candidate),
+        ([, args]) =>
+          args[0] === "update-ref" && args.includes(fixtureBase) && args.includes(candidate),
       ),
     );
   },
@@ -674,5 +693,95 @@ NodeTest.test(
     const unknown = await scenario("elora-uncertain");
     NodeAssert.equal(unknown.result.result, "failed");
     NodeAssert.ok(!unknown.commands.some(([, args]) => args.includes("deploy")));
+  },
+);
+
+NodeTest.test(
+  "reviewed merge preserves new files and only carries a resolution over clean upstream changes",
+  async (t) => {
+    const workspace = NodeFS.realpathSync(
+      NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "nightly-git-")),
+    );
+    t.after(() => NodeFS.rmSync(workspace, { recursive: true, force: true }));
+    const run = (args) => {
+      const result = NodeChildProcess.spawnSync("git", args, {
+        cwd: workspace,
+        encoding: "utf8",
+        env: { PATH: process.env.PATH, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" },
+      });
+      return { code: result.status, text: (result.stdout || result.stderr).trim() };
+    };
+    const git = (...args) => {
+      const result = run(args);
+      NodeAssert.equal(result.code, 0, result.text);
+      return result.text;
+    };
+    const commitFile = (file, text) => {
+      NodeFS.writeFileSync(NodePath.join(workspace, file), text);
+      git("add", "--", file);
+      git("commit", "-qm", text);
+      return git("rev-parse", "HEAD");
+    };
+    git("init", "-q", "-b", "fork");
+    git("config", "user.name", "Nightly Fixture");
+    git("config", "user.email", "fixture@example.invalid");
+    const common = commitFile("shared", "common");
+    const base = commitFile("shared", "fork");
+    git("checkout", "--detach", common);
+    const original = commitFile("shared", "upstream");
+    const advanced = commitFile("upstream-only", "new upstream file");
+    const conflicting = commitFile("shared", "new upstream edit");
+    git("checkout", "--detach", base);
+    NodeAssert.equal(run(["merge", "--no-commit", original]).code, 1);
+    NodeFS.writeFileSync(NodePath.join(workspace, "shared"), "reviewed");
+    git("add", "shared");
+    const proposal = commitFile("fork-helper", "new tracked helper");
+    const tree = git("rev-parse", "HEAD^{tree}");
+    const reversed = git("commit-tree", tree, "-p", original, "-p", base, "-m", "reversed");
+    const stale = git("commit-tree", tree, "-p", common, "-p", original, "-m", "stale base");
+    const ref = `refs/archive/nightly-reviewed/${base}/${original}`;
+    for (const [name, commit, fetched, usable] of [
+      ["exact", proposal, original, true],
+      ["advanced", proposal, advanced, true],
+      ["conflicting", proposal, conflicting, false],
+      ["reversed", reversed, original, false],
+      ["stale", stale, original, false],
+    ]) {
+      await t.test(name, async () => {
+        git("checkout", "--detach", "--force", base);
+        git("update-ref", "refs/heads/christine/guarded-continuations-sol", base);
+        git("update-ref", "refs/remotes/upstream/main", fetched);
+        git("update-ref", ref, commit);
+        const { result, commands } = await scenario("elora-reviewed", {
+          workspace,
+          base,
+          git,
+          run,
+        });
+        NodeAssert.equal(
+          commands.some(([exe]) => exe === "resolver"),
+          !usable,
+          result.reason,
+        );
+        if (usable) {
+          NodeAssert.equal(result.result, "landed", result.reason);
+          NodeAssert.equal(result.reviewedMerge.commit, commit);
+          NodeAssert.equal(result.reviewedMerge.originalUpstream, original);
+          NodeAssert.equal(result.reviewedMerge.fetchedUpstream, fetched);
+          NodeAssert.equal(git("show", "HEAD:fork-helper"), "new tracked helper");
+          NodeAssert.equal(git("show", "HEAD:shared"), "reviewed");
+          NodeAssert.equal(git("show", "-s", "--format=%P"), `${base} ${fetched}`);
+          if (fetched === advanced)
+            NodeAssert.equal(git("show", "HEAD:upstream-only"), "new upstream file");
+        } else {
+          NodeAssert.equal(
+            commands.some(([, args]) => args[0] === "read-tree"),
+            false,
+          );
+          NodeAssert.ok(git("ls-files", "-u"));
+          NodeAssert.equal(git("rev-parse", "MERGE_HEAD"), fetched);
+        }
+      });
+    }
   },
 );

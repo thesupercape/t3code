@@ -49,6 +49,42 @@ function savePrivateJson(path, value) {
   }
 }
 
+function findReviewedMerge(base, fetchedUpstream, execute) {
+  const prefix = `refs/archive/nightly-reviewed/${base}/`;
+  const listed = execute("git", [
+    "for-each-ref",
+    "--sort=-committerdate",
+    "--format=%(refname) %(objectname) %(objecttype) %(tree) %(parent) %(symref)",
+    prefix,
+  ]);
+  if (listed.code !== 0) return;
+  const oid = /^[a-f0-9]{40}$/;
+  let earlier;
+  for (const line of listed.text.split("\n")) {
+    const [ref, commit, type, tree, first, originalUpstream, ...extra] = line.trimEnd().split(" ");
+    if (
+      extra.length ||
+      type !== "commit" ||
+      !oid.test(commit) ||
+      !oid.test(tree) ||
+      first !== base ||
+      !oid.test(originalUpstream) ||
+      ref !== prefix + originalUpstream
+    )
+      continue;
+    const proposal = { ref, commit, tree, originalUpstream, fetchedUpstream };
+    if (originalUpstream === fetchedUpstream) return proposal;
+    if (
+      !earlier &&
+      execute("git", ["merge-base", "--is-ancestor", originalUpstream, fetchedUpstream]).code === 0
+    )
+      earlier = proposal;
+  }
+  if (!earlier) return;
+  const merged = execute("git", ["merge-tree", "--write-tree", earlier.commit, fetchedUpstream]);
+  return { ...earlier, tree: merged.code === 0 && oid.test(merged.text) ? merged.text : null };
+}
+
 function verifyEloraLanding(receipt, commit, environmentId) {
   const proof = receipt?.recovery;
   if (
@@ -559,27 +595,46 @@ export async function runMacNightly(input, io = {}) {
           throw Error("The owned merge failed without verified conflicts.");
         if (workspace) host("elora", "idle");
         captureHosts();
-        resolverMayBeRunning = true;
-        setStep("resolve upstream merge conflicts");
-        ledger.resolver = await resolveNightlyConflict(
-          {
-            config,
-            repository: workspace,
-            root,
-            directory,
-            upstream,
-            base,
-            conflicts,
-            env,
-          },
-          { run: io.run ? execute : undefined, launch: io.launchResolver },
-        );
-        resolverMayBeRunning = !ledger.resolver.safeToRecover;
-        if (ledger.resolver.status !== "resolved")
-          throw Error(
-            ledger.resolver.reason ??
-              `The merge resolver ${ledger.resolver.status} (exit ${ledger.resolver.code ?? "unknown"}).`,
+        const reviewed = eloraOnly && workspace && findReviewedMerge(base, upstream, execute);
+        if (reviewed) {
+          ledger.reviewedMerge = reviewed;
+          saveLedger();
+        }
+        if (reviewed?.tree) {
+          if (
+            git("rev-parse", "--show-toplevel") !== workspace ||
+            git("branch", "--show-current") !== "" ||
+            git("rev-parse", "HEAD") !== base ||
+            git("rev-parse", "MERGE_HEAD") !== upstream ||
+            git("ls-files", "--others", "--exclude-standard")
+          )
+            throw Error("The reviewed merge no longer owns the expected detached checkout.");
+          git("read-tree", "--reset", "-u", reviewed.tree);
+          if (git("write-tree") !== reviewed.tree)
+            throw Error("The restored index differs from the reviewed merge tree.");
+        } else {
+          resolverMayBeRunning = true;
+          setStep("resolve upstream merge conflicts");
+          ledger.resolver = await resolveNightlyConflict(
+            {
+              config,
+              repository: workspace,
+              root,
+              directory,
+              upstream,
+              base,
+              conflicts,
+              env,
+            },
+            { run: io.run ? execute : undefined, launch: io.launchResolver },
           );
+          resolverMayBeRunning = !ledger.resolver.safeToRecover;
+          if (ledger.resolver.status !== "resolved")
+            throw Error(
+              ledger.resolver.reason ??
+                `The merge resolver ${ledger.resolver.status} (exit ${ledger.resolver.code ?? "unknown"}).`,
+            );
+        }
         if (
           git("rev-parse", "HEAD") !== base ||
           git("branch", "--show-current") !== expectedBranch ||
@@ -587,7 +642,7 @@ export async function runMacNightly(input, io = {}) {
           git("ls-files", "--others", "--exclude-standard")
         )
           throw Error("The conflict resolver changed source ownership or left untracked files.");
-        git("add", "--update");
+        if (!reviewed?.tree) git("add", "--update");
         if (git("diff", "--name-only", "--diff-filter=U") || git("diff", "--name-only"))
           throw Error("The conflict resolver left unresolved or unstaged changes.");
       }
