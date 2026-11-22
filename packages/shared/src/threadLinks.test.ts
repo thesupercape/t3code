@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from "vite-plus/test";
-import { EnvironmentId, ThreadId, type ScopedThreadRef } from "@t3tools/contracts";
+import { EnvironmentId, MessageId, ThreadId, type ScopedThreadRef } from "@t3tools/contracts";
 
 import {
+  formatThreadMessageLink,
+  threadMessageFromLocation,
   formatHostedThreadLink,
   formatThreadLink,
   guessThreadLinkRef,
@@ -61,6 +63,36 @@ describe("thread link destinations", () => {
 });
 
 describe("thread links", () => {
+  it("round trips one message on the scoped route and both desktop aliases", () => {
+    const thread = ref("environment-local", "mcp:one/part");
+    const id = MessageId.make("response:42");
+    const path = formatThreadMessageLink(thread, id);
+    expect(path).toBe("/environment-local/mcp%3Aone%2Fpart?message=response%3A42");
+    expect(threadMessageFromLocation(path + "&other=a#b", thread)).toEqual({
+      messageId: id,
+      cleanHref: "/environment-local/mcp%3Aone%2Fpart?other=a#b",
+    });
+    expect(threadMessageFromLocation(path.split("?")[0]!, thread)).toBeNull();
+    expect(threadMessageFromLocation(path, ref("other"))).toBeNull();
+    const desktop = formatThreadMessageLink(thread.threadId, id);
+    expect(desktop).toBe("t3code://thread/mcp%3Aone%2Fpart?message=response%3A42");
+    for (const href of [desktop, desktop.replace("//thread/", "//chat/")])
+      expect(parseDesktopChatLink(href)).toEqual({
+        kind: "thread",
+        threadId: thread.threadId,
+        messageId: id,
+      });
+    for (const query of [
+      "message=",
+      "message=%ZZ",
+      "message=a&message=b",
+      "message=a%0A",
+      "message=a#b",
+    ])
+      expect(parseDesktopChatLink("t3code://thread/one?" + query)).toBeNull();
+    expect(parseDesktopChatLink("t3code://section/client?message=a")).toBeNull();
+  });
+
   it("parses only bounded desktop chat and section destinations", () => {
     expect(desktopThreadLink(ThreadId.make("mcp:one/part"))).toBe(
       "t3code://thread/mcp%3Aone%2Fpart",

@@ -1,4 +1,4 @@
-import { EnvironmentId, ThreadId, type ScopedThreadRef } from "@t3tools/contracts";
+import { EnvironmentId, MessageId, ThreadId, type ScopedThreadRef } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
@@ -19,19 +19,62 @@ const validLinkId = (id: string) => {
 };
 
 export type DesktopChatLink =
-  | { readonly kind: "thread"; readonly threadId: ThreadId }
+  | { readonly kind: "thread"; readonly threadId: ThreadId; readonly messageId?: MessageId }
   | { readonly kind: "section"; readonly sectionId: string };
 
 export function desktopThreadLink(threadId: ThreadId): string {
   return `t3code://thread/${hostedSegment(threadId)}`;
 }
 
+export function formatThreadMessageLink(
+  thread: ScopedThreadRef | ThreadId,
+  messageId: MessageId,
+): string {
+  const path =
+    typeof thread === "string"
+      ? desktopThreadLink(thread)
+      : `/${hostedSegment(thread.environmentId)}/${hostedSegment(thread.threadId)}`;
+  return `${path}?message=${encodeURIComponent(messageId)}`;
+}
+
+function parseMessageId(value: string | null): MessageId | undefined {
+  return value && validLinkId(value) ? MessageId.make(value) : undefined;
+}
+
+export function threadMessageFromLocation(href: string, thread: ScopedThreadRef) {
+  const url = new URL(href, DEFAULT_HOSTED_APP_URL);
+  const parts = url.pathname.split("/");
+  try {
+    if (
+      parts.length !== 3 ||
+      decodeURIComponent(parts[1]!) !== thread.environmentId ||
+      decodeURIComponent(parts[2]!) !== thread.threadId ||
+      !url.searchParams.has("message")
+    )
+      return null;
+    const values = url.searchParams.getAll("message");
+    url.searchParams.delete("message");
+    return {
+      messageId: values.length === 1 ? parseMessageId(values[0]!) : undefined,
+      cleanHref: url.pathname + url.search + url.hash,
+    };
+  } catch {
+    return null;
+  }
+}
+
 export function parseDesktopChatLink(href: string): DesktopChatLink | null {
-  const match = /^t3code:\/\/(thread|chat|section)\/([^/?#]+)$/.exec(href);
+  const match = /^t3code:\/\/(thread|chat|section)\/([^/?#]+)(?:\?message=([^&#?]+))?$/.exec(href);
   if (!match) return null;
   try {
     const id = decodeURIComponent(match[2]!);
     if (!validLinkId(id)) return null;
+    if (match[3] !== undefined) {
+      const messageId = parseMessageId(decodeURIComponent(match[3]));
+      return match[1] !== "section" && messageId
+        ? { kind: "thread", threadId: ThreadId.make(id), messageId }
+        : null;
+    }
     return match[1] === "section"
       ? { kind: "section", sectionId: id }
       : { kind: "thread", threadId: ThreadId.make(id) };
