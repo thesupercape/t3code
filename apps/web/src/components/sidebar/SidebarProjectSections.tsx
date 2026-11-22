@@ -45,6 +45,8 @@ import {
   projectSectionDropId,
   type ProjectSection,
 } from "./projectSections.logic";
+import { SidebarWaitingGroup, WaitingMark } from "./SidebarWaitingGroup";
+import { countWaitingBySection, resolveWaitingOnYou } from "./waitingOnYou.logic";
 
 export interface SidebarProjectSectionsProps {
   readonly linkedSection?:
@@ -88,6 +90,7 @@ function SectionGroup(props: {
   readonly connectClient?: ConnectClient | null;
   readonly canUpdate: boolean;
   readonly count: number;
+  readonly waiting: number;
   readonly collapsed: boolean;
   readonly children: ReactNode;
   readonly onToggle: () => void;
@@ -172,20 +175,24 @@ function SectionGroup(props: {
         >
           <span className="min-w-0 flex-1 truncate">{name}</span>
           <span className="text-3xs tabular-nums">{props.count}</span>
+          {props.waiting > 0 ? <WaitingMark count={props.waiting} /> : null}
         </button>
         {props.section ? (
           <>
             {props.connectClient ? (
               <SeeInConnectButton client={props.connectClient} compact />
             ) : null}
-            <Button
-              size="icon-xs"
-              variant="ghost-muted"
-              aria-label={`About ${name} section`}
-              onClick={props.onOpen}
-            >
-              <InfoIcon aria-hidden />
-            </Button>
+            {/* The name opens the same panel; a marked header needs the room. */}
+            {props.waiting > 0 ? null : (
+              <Button
+                size="icon-xs"
+                variant="ghost-muted"
+                aria-label={`About ${name} section`}
+                onClick={props.onOpen}
+              >
+                <InfoIcon aria-hidden />
+              </Button>
+            )}
             <Menu>
               <MenuTrigger
                 render={
@@ -278,6 +285,7 @@ export function SidebarProjectSections(props: SidebarProjectSectionsProps) {
   const [expandedSettled, setExpandedSettled] = useState<ReadonlySet<string>>(new Set());
   const [localWorkExpanded, setLocalWorkExpanded] = useState(false);
   const workExpanded = props.workExpanded ?? localWorkExpanded;
+  const waiting = resolveWaitingOnYou(props.projects, props.threads, props.isSettled);
   const startEdit = (
     project: EnvironmentProject,
     section: ProjectSection | null,
@@ -340,6 +348,7 @@ export function SidebarProjectSections(props: SidebarProjectSectionsProps) {
   };
   return (
     <>
+      <SidebarWaitingGroup entries={waiting} />
       {(props.workThreads?.length ?? 0) > 0 ? (
         <li className="pt-2" data-otis-work-group>
           <Button
@@ -380,6 +389,7 @@ export function SidebarProjectSections(props: SidebarProjectSectionsProps) {
           props.nativeSourceOnly ?? false,
         );
         const canUpdate = props.canUpdate(projectRef);
+        const waitingBySection = countWaitingBySection(project, waiting);
         const renderGroup = (group: (typeof groups)[number]): ReactNode => {
           if (group.name === "Otis work") return null;
           const section =
@@ -436,6 +446,7 @@ export function SidebarProjectSections(props: SidebarProjectSectionsProps) {
                   0,
                 )
               }
+              waiting={waitingBySection.get(group.id) ?? 0}
               reveal={
                 linked && props.linkedSection?.sectionId === group.id ? props.linkedSection : null
               }
