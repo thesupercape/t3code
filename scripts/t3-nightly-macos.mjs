@@ -457,7 +457,7 @@ export async function runMacNightly(input, io = {}) {
               saved.runId === prior.runId &&
               saved.host === hostName &&
               saved.commit === swap.commit &&
-              saved.recovery?.verified === true
+              (saved.recovery?.verified === true || saved.unchanged === true)
             )
               continue;
             throw Error(`Prior reconciliation evidence differs for ${name}.`);
@@ -467,10 +467,24 @@ export async function runMacNightly(input, io = {}) {
             !hosts.includes(hostName) ||
             prior.runId !== name.slice(4) ||
             !/^[a-f0-9]{40}$/.test(swap.commit ?? "") ||
-            base !== swap.commit ||
-            !base.startsWith(installed[hostName] ?? "!")
+            (!workspace && base !== swap.commit)
           )
             throw Error(held);
+          if (!swap.commit.startsWith(installed[hostName] ?? "!")) {
+            if (
+              !workspace ||
+              swap.protocol !== "quiet-v1" ||
+              JSON.parse(host(hostName, "unchanged", name, swap.commit))?.unchanged !== true
+            )
+              throw Error(held);
+            savePrivateJson(reconciledPath, {
+              runId: prior.runId,
+              host: hostName,
+              commit: swap.commit,
+              unchanged: true,
+            });
+            continue;
+          }
           let accepted;
           try {
             accepted = JSON.parse(host(hostName, "reconcile", name, swap.commit));
@@ -478,7 +492,7 @@ export async function runMacNightly(input, io = {}) {
             throw Error(held);
           }
           if (
-            !base.startsWith(accepted.commitPrefix ?? "!") ||
+            !swap.commit.startsWith(accepted.commitPrefix ?? "!") ||
             accepted.recovery?.verified !== true
           )
             throw Error(held);
@@ -604,7 +618,9 @@ export async function runMacNightly(input, io = {}) {
     }
     run(config.vp, ["run", "typecheck"]);
     run(config.vp, ["check"]);
-    run(config.vp, ["test", "run", ...config.focusedTests]);
+    const suites = [...new Set([...config.focusedTests, "scripts/t3-nightly-controller.test.mjs"])];
+    git("ls-files", "--error-unmatch", "--", ...suites);
+    run(config.vp, ["test", "run", ...suites]);
     run(config.node, [
       "--test",
       NodePath.join(repository, "scripts/t3-nightly-macos.fixture.mjs"),
@@ -772,7 +788,11 @@ export async function runMacNightly(input, io = {}) {
       if (!workspace && committed.startsWith(installed[name])) continue;
       if (!eloraOnly) captureHosts();
       deploymentAttempted = true;
-      ledger.swaps[name] = { phase: "attempting", commit: committed };
+      ledger.swaps[name] = {
+        phase: "attempting",
+        commit: committed,
+        ...(workspace ? { protocol: "quiet-v1" } : {}),
+      };
       saveLedger();
       let accepted = JSON.parse(
         host(name, "deploy", committed, ...(name === "elora" ? [ledger.app ?? "fixture-app"] : [])),

@@ -50,7 +50,10 @@ async function scenario(kind) {
   const commands = [];
   const priorName = "run-11111111-1111-4111-8111-111111111111";
   let priorPath;
-  if (kind.startsWith("current-crash-") || kind === "elora-current") {
+  if (
+    kind.startsWith("current-crash-") ||
+    ["elora-current", "elora-untouched", "elora-uncertain"].includes(kind)
+  ) {
     const priorDirectory = NodePath.join(directory, "artifacts", priorName);
     NodeFS.mkdirSync(priorDirectory, { recursive: true, mode: 0o700 });
     priorPath = NodePath.join(priorDirectory, "result.json");
@@ -61,6 +64,18 @@ async function scenario(kind) {
         result: "held",
         liveChanges: [],
         swaps: { elora: { phase: "attempting", commit: base } },
+        ...(["elora-untouched", "elora-uncertain"].includes(kind)
+          ? {
+              result: "failed",
+              swaps: {
+                elora: {
+                  phase: "attempting",
+                  protocol: "quiet-v1",
+                  commit: base,
+                },
+              },
+            }
+          : {}),
         ...(kind === "elora-current"
           ? {
               result: "landed",
@@ -79,7 +94,8 @@ async function scenario(kind) {
   let unresolved = false;
   const persistedSwaps = [];
   const installed = { elora: base, millie: kind === "current-partial" ? "0".repeat(40) : base };
-  if (kind === "current-crash-before-install") installed.elora = "0".repeat(40);
+  if (["current-crash-before-install", "elora-untouched", "elora-uncertain"].includes(kind))
+    installed.elora = "0".repeat(40);
   const run = (exe, args, cwd, env) => {
     commands.push([exe, args, cwd, env]);
     const ok = (text = "") => ({ code: 0, text });
@@ -94,6 +110,12 @@ async function scenario(kind) {
       if (args[0] === "worktree") return ok("");
       if (args[0] === "update-ref" && kind === "elora-moved")
         return { code: 128, text: "branch advanced" };
+      if (
+        args[0] === "ls-files" &&
+        args.includes("--error-unmatch") &&
+        kind === "elora-missing-suite"
+      )
+        return { code: 1, text: "required test file missing" };
       if (args[0] === "status") return ok("");
       if (args[0] === "rev-parse") {
         if (args.includes("--show-toplevel")) return ok(isolated ? workspace : config.repository);
@@ -148,6 +170,8 @@ async function scenario(kind) {
       return { code: 1, text: "ERR_PNPM_OUTDATED_LOCKFILE" };
     if (exe === "/vp" && args[0] === "check" && ["gate", "conflict-gate"].includes(kind))
       return { code: 1, text: "" };
+    if (exe === "/usr/bin/python3" && args[3] === "unchanged")
+      return ok(JSON.stringify({ unchanged: kind === "elora-untouched" }));
     if (exe === "/usr/bin/python3" && args[3] === "verify-current")
       return ok(
         JSON.stringify({
@@ -182,7 +206,9 @@ async function scenario(kind) {
     ) {
       const name = exe === "/usr/bin/ssh" ? "millie" : "elora";
       const artifactRoot = NodePath.join(directory, "artifacts");
-      const runDirectory = NodeFS.readdirSync(artifactRoot).find((name) => name.startsWith("run-"));
+      const runDirectory = isolated
+        ? NodePath.basename(args[4])
+        : NodeFS.readdirSync(artifactRoot).find((name) => name.startsWith("run-"));
       persistedSwaps.push(
         JSON.parse(
           NodeFS.readFileSync(
@@ -626,5 +652,27 @@ NodeTest.test(
     NodeAssert.ok(
       !commands.some(([, args]) => args.includes("--build-only") || args.includes("deploy")),
     );
+  },
+);
+
+NodeTest.test(
+  "a missing focused suite fails the nightly before Vitest can select a subset",
+  async () => {
+    const { result, commands } = await scenario("elora-missing-suite");
+    NodeAssert.equal(result.result, "failed");
+    NodeAssert.match(result.reason, /required test file missing/);
+    NodeAssert.ok(!commands.some(([, args]) => args.includes("--build-only")));
+  },
+);
+
+NodeTest.test(
+  "a proven pre-swap failure can proceed and an uncertain previous installer cannot",
+  async () => {
+    const known = await scenario("elora-untouched");
+    NodeAssert.equal(known.result.result, "landed", known.result.reason);
+    NodeAssert.equal(known.prior.result, "failed");
+    const unknown = await scenario("elora-uncertain");
+    NodeAssert.equal(unknown.result.result, "failed");
+    NodeAssert.ok(!unknown.commands.some(([, args]) => args.includes("deploy")));
   },
 );
