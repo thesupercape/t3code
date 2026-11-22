@@ -1,7 +1,17 @@
+import { BearerConnectionTarget } from "@t3tools/client-runtime/connection";
+import { useThreadRouteRef } from "../../hooks/useThreadRouteTarget";
+import { DesktopWebLinkCoordinator } from "../desktop/DesktopWebLinkCoordinator";
 import { OtisChrome } from "../otis/OtisChrome";
 import { SidebarProvider } from "../ui/sidebar";
 import { SidebarWaitingGroup } from "../sidebar/SidebarWaitingGroup";
-import { useLocation } from "@tanstack/react-router";
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+  RouterProvider,
+  useLocation,
+} from "@tanstack/react-router";
 import "../otis/otis.css";
 import { injectHtmlRenderBootstrap } from "@t3tools/shared/htmlRender";
 import { HtmlRenderDocument } from "../files/BrowserDocumentFrame";
@@ -1275,6 +1285,113 @@ it("opens a message outside the rendered window and consumes the link", async ()
   });
   await vi.waitFor(() => expect(screen.router!.state.location.href).toBe(path));
   expect(toast).not.toHaveBeenCalled();
+});
+
+it.each(["desktop", "web"])("lands the Deck %s link in the second environment", async (entry) => {
+  const id = MessageId.make("spoken:turn/70");
+  const threadId = ThreadId.make("chat-1");
+  const secondary = EnvironmentId.make("second-mac");
+  const targets = [ENVIRONMENT_ID, secondary].map(
+    (environmentId) =>
+      new BearerConnectionTarget({
+        environmentId,
+        connectionId: environmentId,
+        label: environmentId,
+      }),
+  );
+  const desktop = "t3code://threads/second-mac/chat-1?message=spoken%3Aturn%2F70";
+  const web = new URL(
+    "https://elora-1.taila26515.ts.net:3774/second-mac/chat-1?message=spoken%3Aturn%2F70",
+  );
+  const props = baseProps();
+  const entries = Array.from({ length: 160 }, (_, i) =>
+    message(`Question ${i}`, {}, i === 70 ? id : `message-${i}`),
+  );
+  using projection = vi.spyOn(environmentThreadDetails, "quietThreadAtom").mockReturnValue(
+    Atom.make({
+      projection: { visibleTurnItems: [v2Item("user_message", { messageId: id })] },
+    }) as never,
+  );
+  let receive: ((url: string) => void) | undefined;
+  const setReady = vi.fn(async (_listening: boolean) => {});
+  using _bridge = stubGlobal(
+    "desktopBridge",
+    entry === "desktop"
+      ? {
+          getLocalEnvironmentEnabled: () => false,
+          getClientSettings: async () => null,
+          webLinks: {
+            onOpen: (listener: (url: string) => void) => {
+              receive = listener;
+              return () => {
+                receive = undefined;
+              };
+            },
+            setReady,
+          },
+        }
+      : undefined,
+  );
+  function Chat() {
+    const ref = useThreadRouteRef();
+    const environmentId = targets.find(
+      (target) => target.environmentId === ref?.environmentId,
+    )?.environmentId;
+    const link = useThreadMessageLink(ref);
+    return (
+      <>
+        {entry === "desktop" && <DesktopWebLinkCoordinator />}
+        {environmentId && (
+          <MessagesTimeline
+            key={environmentId}
+            {...props}
+            activeThreadEnvironmentId={environmentId}
+            messageLink={link}
+            timelineEntries={environmentId === secondary ? entries : []}
+          />
+        )}
+      </>
+    );
+  }
+  const container = document.createElement("div");
+  container.style.cssText = "height:500px;width:900px;display:flex;flex-direction:column";
+  const root = createRootRoute();
+  const chat = createRoute({
+    getParentRoute: () => root,
+    path: "/$environmentId/$threadId",
+    component: Chat,
+  });
+  const router = createRouter({
+    routeTree: root.addChildren([chat]),
+    history: createMemoryHistory({
+      initialEntries: [
+        entry === "desktop" ? `/${ENVIRONMENT_ID}/chat-1` : web.pathname + web.search,
+      ],
+    }),
+  });
+  await using _screen = await render(<RouterProvider router={router} />, {
+    container,
+    // The thread route supplies the same scoped params as the application.
+    router: false,
+  });
+  if (entry === "desktop") {
+    await vi.waitFor(() => expect(setReady).toHaveBeenCalledWith(true));
+    receive!(desktop);
+  }
+  await vi.waitFor(() => {
+    expect(router.state.location.pathname).toBe(web.pathname);
+    const row = container.querySelector("[data-message-link-highlighted]")!;
+    expect(row.getAttribute("data-message-id")).toBe(id);
+    const box = row.getBoundingClientRect();
+    const view = props.listRef.current!.getScrollableNode()!.getBoundingClientRect();
+    expect(box.top).toBeGreaterThanOrEqual(view.top);
+    expect(box.bottom).toBeLessThanOrEqual(view.bottom);
+  });
+  expect(projection).toHaveBeenCalledWith({ environmentId: secondary, threadId });
+  const highlighted = container.querySelector("[data-message-link-highlighted]")!;
+  await Promise.all(highlighted.getAnimations().map((animation) => animation.finished));
+  await vi.waitFor(() => expect(router.state.location.href).toBe(web.pathname));
+  expect(container.querySelector("[data-message-link-highlighted]")).toBeNull();
 });
 
 it("opens a waiting chat and lands on its linked message with the waiting group visible", async () => {
