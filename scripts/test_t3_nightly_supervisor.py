@@ -97,10 +97,30 @@ assert not (tree / 'node_modules').exists()
 assert (tree / 'scripts/t3-nightly-sync.mjs').read_text() == Path(__file__).read_text()
 (tree / 'scripts/t3-nightly-sync.mjs').write_text('modified during merge')
 assert Path(__file__).read_text() != 'modified during merge'
+for name in ('artifact', 'candidate', 'activation', 'unpacked'):
+    (tree.parent / name).mkdir()
+(tree.parent / 'quiet-baseline.json').write_text('{}')
 (tree / 'node_modules').mkdir()
 raise SystemExit(17)
 """) as (config, runs, repo, sha):
-            receipt = supervisor.nightly(config, runs, repo, "truth", sha)
+            git_dir = repo / ".git"
+            config.write_text(json.dumps(dict(json.loads(config.read_text()), deployTarget="elora", repository=str(git_dir))))
+            stages = []
+            monitor = supervisor.monitor
+            def observed(worker, directory):
+                owner = json.loads((directory / "supervisor.json").read_text())
+                self.assertEqual(owner["group"], worker.pid)
+                stages.append(owner["stage"])
+                return monitor(worker, directory)
+            with patch.object(supervisor, "monitor", side_effect=observed):
+                receipt = supervisor.nightly(config, runs, git_dir, "truth", sha)
+            self.assertIn("git worktree add", stages)
+            self.assertIn("git worktree remove", stages)
+            self.assertIn("remove nightly build files", stages)
+            folder = Path(receipt["directory"])
+            for name in ("artifact", "candidate", "activation", "unpacked"):
+                self.assertFalse((folder / name).exists())
+            self.assertTrue((folder / "quiet-baseline.json").exists())
             self.assertEqual(receipt["result"], "failed")
             self.assertIn("17", receipt["reason"])
             self.assert_receipt(runs, receipt)
@@ -108,7 +128,103 @@ raise SystemExit(17)
             registered = subprocess.check_output(["git", "-C", str(repo), "worktree", "list", "--porcelain"], text=True)
             self.assertEqual(registered.count("worktree "), 1)
             self.assertFalse(list(runs.glob("run-*/control-source")))
-            self.assertFalse(list(runs.glob("run-*/worktree")))
+            self.assertFalse(list(runs.glob("run-*/worktree*")))
+
+    def test_interruption_inside_checkout_hook(self):
+        with self.checkout("raise SystemExit(99)") as (config, runs, repo, sha):
+            ready = config.parent / "ready"
+            os.mkfifo(ready)
+            hooks = config.parent / "hooks"
+            hooks.mkdir()
+            hook = hooks / "post-checkout"
+            hook.write_text(f"""#!{sys.executable}
+import json, os, signal
+from pathlib import Path
+owner = json.loads((Path.cwd().parent / "supervisor.json").read_text())
+with Path({str(ready)!r}).open("w") as pipe:
+    print(json.dumps([os.getpgrp(), owner.get("group")]), file=pipe)
+if owner.get("group") == os.getpgrp():
+    signal.pause()
+""")
+            hook.chmod(0o700)
+            subprocess.run(["git", "-C", str(repo), "config", "core.hooksPath", str(hooks)], check=True)
+            worker = subprocess.Popen([sys.executable, supervisor.__file__, str(config), str(runs),
+                                       str(repo), "truth", sha], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            with ready.open() as pipe:
+                group, captured = json.load(pipe)
+            if group != captured:
+                worker.communicate()
+                self.fail("the checkout hook ran outside the recorded nightly group")
+            worker.kill()
+            _, errors = worker.communicate()
+            self.assertEqual(errors, b"")
+            self.assertEqual(supervisor.group_usage(group), ())
+            receipt = json.loads(next(runs.glob("run-*/result.json")).read_text())
+            self.assertEqual(receipt["result"], "failed")
+            registered = subprocess.check_output(["git", "-C", str(repo), "worktree", "list", "--porcelain"], text=True)
+            self.assertEqual(registered.count("worktree "), 1)
+            self.assertFalse(list(runs.glob("run-*/worktree*")))
+
+    def test_interrupted_partial_registration_is_cleaned_by_exact_owner(self):
+        with self.checkout("") as (_, runs, repo, _):
+            run_id = "681a3e78-982f-4c69-b38b-10c8370865ab"
+            folder = runs / ("run-" + run_id)
+            folder.mkdir(parents=True)
+            owner = dict(runId=run_id, repository=str(repo), startedAt=supervisor.now(),
+                         commonDirectory=str(repo / ".git"), cleanBuild=False)
+            (folder / "OWNER").write_text(run_id)
+            (folder / "supervisor.json").write_text(json.dumps(owner))
+            tree = folder / ("worktree-" + run_id)
+            tree.mkdir()
+            slots = repo / ".git/worktrees"
+            partial = slots / tree.name
+            partial.mkdir(parents=True)
+            (partial / "locked").write_text("initializing")
+            neighbor = slots / "unrelated"
+            neighbor.mkdir()
+            prepared = folder / "artifact"
+            prepared.mkdir()
+
+            supervisor.recover(folder, repo)
+
+            self.assertFalse(partial.exists())
+            self.assertFalse(tree.exists())
+            self.assertTrue(neighbor.is_dir())
+            self.assertTrue(prepared.is_dir())
+            self.assertEqual(json.loads((folder / "result.json").read_text())["result"], "failed")
+
+    def test_stalled_checkout_hook_cannot_hold_next_run(self):
+        with self.checkout("") as (config, runs, repo, sha):
+            ready = config.parent / "ready"
+            os.mkfifo(ready)
+            hooks = config.parent / "hooks"
+            hooks.mkdir()
+            hook = hooks / "post-checkout"
+            hook.write_text(f"""#!{sys.executable}
+import os, signal
+from pathlib import Path
+with Path({str(ready)!r}).open("w") as pipe:
+    print(os.getpgrp(), file=pipe)
+signal.pause()
+""")
+            hook.chmod(0o700)
+            subprocess.run(["git", "-C", str(repo), "config", "core.hooksPath", str(hooks)], check=True)
+            monitor = supervisor.monitor
+
+            def observe(worker, directory):
+                if json.loads((directory / "supervisor.json").read_text())["stage"] != "git worktree add":
+                    return monitor(worker, directory)
+                with ready.open() as pipe:
+                    self.assertEqual(int(pipe.read()), worker.pid)
+                return monitor(worker, directory, sample=0.01)
+
+            with patch.object(supervisor, "monitor", side_effect=observe):
+                receipt = supervisor.nightly(config, runs, repo, "truth", sha)
+
+            self.assertEqual(receipt["result"], "failed")
+            self.assertIn("git worktree add made no progress", receipt["reason"])
+            self.assertFalse(list(runs.glob("run-*/worktree*")))
+            os.close(supervisor.acquire(runs))
 
     def test_killed_supervisor_reaps_its_worker_and_writes_receipt(self):
         entry = """import json, os, signal, sys
@@ -139,7 +255,7 @@ signal.pause()
             self.assertEqual(receipt["result"], "failed")
             self.assertEqual(receipt["swaps"], {"elora": {"phase": "attempting"}})
             self.assert_receipt(runs, receipt)
-            self.assertFalse(list(runs.glob("run-*/worktree")))
+            self.assertFalse(list(runs.glob("run-*/worktree*")))
             os.close(supervisor.acquire(runs))
 
     def test_loaded_plist_reports_absent_branch_and_uses_committed_wrapper(self):
@@ -180,7 +296,7 @@ folder = Path(os.environ["T3_NIGHTLY_WORKTREE"]).parent
             self.assertEqual(held.returncode, 0, held.stderr)
             self.assertEqual(len(list(runs.glob("run-*/result.json"))), 2)
             self.assertIn("T3 nightly held. active work", (runs / "last-status.txt").read_text())
-            self.assertFalse(list(runs.glob("run-*/worktree")))
+            self.assertFalse(list(runs.glob("run-*/worktree*")))
 
     def test_no_elapsed_deadline_and_no_progress_cancels_only_owned_group(self):
         class Worker:

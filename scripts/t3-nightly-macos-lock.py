@@ -7,7 +7,6 @@ import json
 import os
 from pathlib import Path
 import re
-import shutil
 import signal
 import stat
 import subprocess
@@ -171,21 +170,90 @@ def drain(group, folder, sample=300):
         previous = current
 
 
-def git(repository, *args):
-    result = subprocess.run(["/usr/bin/git", "-C", str(repository), *map(str, args)],
-                            capture_output=True, text=True)
-    if result.returncode != 0:
-        raise RuntimeError(result.stderr.strip() or f"git {args[0]} exited {result.returncode}")
-    return result.stdout.strip()
+def run_owned(folder, owner, stage, argv, *, cwd=None, env=None, stdout=None, check=True):
+    atomic_text(folder / "current-step.json", json.dumps({"step": stage}))
+    with (folder / "controller.log").open("ab") as log:
+        start = log.tell()
+        reader, writer = os.pipe()
+        worker = None
+        try:
+            # No hook, build or installer can run before its process group has a durable identity.
+            wait_for_owner = ("import os,sys; fd=int(sys.argv[1]); go=os.read(fd,1); os.close(fd); "
+                              "os.execv(sys.argv[2],sys.argv[2:]) if go else sys.exit(1)")
+            try:
+                worker = subprocess.Popen([sys.executable, "-c", wait_for_owner, str(reader), *map(str, argv)],
+                                          cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=stdout or log,
+                                          stderr=log, pass_fds=(reader,), start_new_session=True)
+                owner.update(group=worker.pid, groupBirth=birth(worker.pid), stage=stage)
+                if not owner["groupBirth"]:
+                    raise RuntimeError(f"could not identify the process for {stage}")
+                atomic_text(folder / "supervisor.json", json.dumps(owner))
+                os.write(writer, b"1")
+            finally:
+                os.close(reader)
+                os.close(writer)
+            code = monitor(worker, folder)
+        finally:
+            if worker is not None:
+                if worker.poll() is None:
+                    signal_group(worker.pid, signal.SIGTERM)
+                drain(worker.pid, folder)
+                worker.wait()
+        if check and code:
+            with (folder / "controller.log").open("rb") as lines:
+                lines.seek(max(start, log.tell() - 4096))
+                detail = lines.read(4096).decode(errors="replace").strip()
+            raise RuntimeError(f"{stage} exited {code}: {detail}")
+        return code
 
 
-def cleanup(folder, repository):
-    tree = folder / "worktree"
-    if tree.exists():
-        git(repository, "worktree", "remove", "--force", tree)
-    controls = folder / "control-source"
-    if controls.exists():
-        shutil.rmtree(controls)
+def git_read(folder, owner, repository, *args):
+    output = folder / "git.stdout"
+    with output.open("wb") as stream:
+        run_owned(folder, owner, "git " + args[0], ["/usr/bin/git", "-C", repository, *args], stdout=stream)
+    return output.read_text().strip()
+
+
+def cleanup(folder, repository, owner):
+    tree = folder / ("worktree-" + owner["runId"])
+    common = owner.get("commonDirectory")
+    scratch = [folder / name for name in ("control-source", "control.tar", "git.stdout")]
+    if owner.get("cleanBuild"):
+        scratch.extend(folder / name for name in ("artifact", "unpacked", "candidate", "activation"))
+    if common:
+        if tree.is_symlink() or folder.is_symlink():
+            raise RuntimeError("nightly checkout path changed")
+        actual = git_read(folder, owner, repository, "rev-parse", "--path-format=absolute", "--git-common-dir")
+        if actual != common:
+            raise RuntimeError("shared Git directory changed since checkout creation")
+        admin = Path(common) / "worktrees" / tree.name
+        if admin.is_symlink() or (admin / "gitdir").is_symlink() or (tree / ".git").is_symlink():
+            raise RuntimeError("nightly checkout registration changed")
+        gitdir = admin / "gitdir"
+        if gitdir.exists() and (admin / gitdir.read_text().strip()).resolve() != tree / ".git":
+            raise RuntimeError("nightly checkout registration belongs to a different path")
+        marker = tree / ".git"
+        if marker.exists():
+            target = marker.read_text().strip()
+            if not target.startswith("gitdir: ") or (tree / target[8:]).resolve() != admin:
+                raise RuntimeError("nightly checkout points at a different registration")
+        lock = admin / "locked"
+        if lock.exists() and lock.read_text().strip() != "initializing":
+            raise RuntimeError("another operation locked the temporary checkout")
+        if marker.exists() and gitdir.exists() and (admin / "HEAD").exists() and not lock.exists():
+            run_owned(folder, owner, "git worktree remove",
+                      ["/usr/bin/git", "-C", repository, "worktree", "remove", "--force", tree])
+        else:
+            # add/remove can die between creating the private directory, backlink and HEAD.
+            # This exact UUID registration and path were both absent before this run requested them.
+            scratch.extend([admin, tree])
+    elif (folder / "worktree").exists():
+        # Runs written by the original supervisor used this fixed basename.
+        run_owned(folder, owner, "git worktree remove",
+                  ["/usr/bin/git", "-C", repository, "worktree", "remove", "--force", folder / "worktree"])
+    paths = [path for path in scratch if os.path.lexists(path)]
+    if paths:
+        run_owned(folder, owner, "remove nightly build files", ["/bin/rm", "-rf", "--", *paths])
 
 
 def interrupted_ledger(folder, ledger, cause):
@@ -223,7 +291,10 @@ def recover(folder, repository):
             drain(group, folder)
         elif started is None:
             raise RuntimeError(f"cannot identify surviving members of the interrupted group for {folder.name}")
-    cleanup(folder, repository)
+    cleanup(folder, repository, owner)
+    (folder / "cleanup-pending").unlink(missing_ok=True)
+    if (folder / "result.json").exists():
+        return
     ledger = dict(runId=owner["runId"], directory=str(folder), startedAt=owner["startedAt"])
     finish(folder, interrupted_ledger(folder, ledger, "nightly supervisor exited before writing a receipt"),
            recovered=True)
@@ -243,7 +314,7 @@ def crash_guard(descriptor, folder, repository):
         if not os.read(reader, 1):
             recovered_lock = acquire(folder.parent, wait=True)
             try:
-                if not (folder / "result.json").exists():
+                if not (folder / "result.json").exists() or (folder / "cleanup-pending").exists():
                     recover(folder, repository)
             finally:
                 os.close(recovered_lock)
@@ -259,7 +330,7 @@ def nightly(config_path, root, repository, branch, base, options=()):
     folder = root / ("run-" + run_id)
     folder.mkdir(mode=0o700)
     (folder / "OWNER").write_text(run_id)
-    tree = folder / "worktree"
+    tree = folder / ("worktree-" + run_id)
     controls = folder / "control-source"
     ledger = dict(runId=run_id, directory=str(folder), startedAt=now(), result="failed")
     owner = dict(runId=run_id, repository=str(repository), startedAt=ledger["startedAt"])
@@ -268,7 +339,7 @@ def nightly(config_path, root, repository, branch, base, options=()):
     try:
         descriptor = acquire(root)
         for marker in root.glob("run-*/supervisor.json"):
-            if not (marker.parent / "result.json").exists():
+            if not (marker.parent / "result.json").exists() or (marker.parent / "cleanup-pending").exists():
                 recover(marker.parent, repository)
         atomic_text(folder / "supervisor.json", json.dumps(owner))
         guard_pipe, guard_pid = crash_guard(descriptor, folder, repository)
@@ -279,40 +350,28 @@ def nightly(config_path, root, repository, branch, base, options=()):
         config = json.loads(config_path.read_text())
         if (config["repository"], config["branch"], config["artifactRoot"]) != (str(repository), branch, str(root)):
             raise RuntimeError("nightly configuration differs from the registered source, branch or receipt directory")
-        if not re.fullmatch(r"[0-9a-f]{40}", base) or git(repository, "rev-parse", "refs/heads/" + branch) != base:
+        if not re.fullmatch(r"[0-9a-f]{40}", base) or git_read(
+                folder, owner, repository, "rev-parse", "refs/heads/" + branch) != base:
             raise RuntimeError("nightly branch moved after its controller was selected")
         if any(option != "--preview" for option in options):
             raise RuntimeError("unknown nightly wrapper option")
-        git(repository, "worktree", "add", "--detach", tree, base)
-        shutil.copytree(tree / "scripts", controls / "scripts", symlinks=True)
+        common = Path(git_read(folder, owner, repository, "rev-parse", "--path-format=absolute", "--git-common-dir"))
+        if not common.is_absolute() or os.path.lexists(common / "worktrees" / tree.name) or os.path.lexists(tree):
+            raise RuntimeError("expected a new worktree path and registration")
+        owner.update(commonDirectory=str(common), cleanBuild=(config.get("deployTarget") == "elora"
+                     and config.get("maintenanceMode") != "prepare-only"))
+        run_owned(folder, owner, "git worktree add",
+                  ["/usr/bin/git", "-C", repository, "worktree", "add", "--detach", tree, base])
+        controls.mkdir(mode=0o700)
+        with (folder / "control.tar").open("xb") as archive:
+            run_owned(folder, owner, "read pinned nightly scripts",
+                      ["/usr/bin/git", "-C", repository, "archive", base, "scripts"], stdout=archive)
+        run_owned(folder, owner, "extract pinned nightly scripts",
+                  ["/usr/bin/tar", "-xf", folder / "control.tar", "-C", controls])
         env = dict(os.environ, T3_NIGHTLY_LOCKED="1", T3_NIGHTLY_RUN_ID=run_id,
                    T3_NIGHTLY_WORKTREE=str(tree), T3_NIGHTLY_BASE=base, PYTHONDONTWRITEBYTECODE="1")
-        with (folder / "controller.log").open("xb") as log:
-            # A killed supervisor must publish the child's identity before it can start the controller.
-            start_reader, start_writer = os.pipe()
-            worker = None
-            try:
-                wait_for_owner = ("import os,sys; fd=int(sys.argv[1]); go=os.read(fd,1); os.close(fd); "
-                                  "os.execv(sys.argv[2],sys.argv[2:]) if go else sys.exit(1)")
-                worker = subprocess.Popen([sys.executable, "-c", wait_for_owner, str(start_reader), config["node"],
-                                           str(controls / "scripts/t3-nightly-sync.mjs"), str(config_path), *options],
-                                          cwd=tree, env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=log,
-                                          pass_fds=(start_reader,), start_new_session=True)
-                owner.update(group=worker.pid, groupBirth=birth(worker.pid))
-                if not owner["groupBirth"]:
-                    raise RuntimeError("could not identify the new controller process")
-                atomic_text(folder / "supervisor.json", json.dumps(owner))
-                os.write(start_writer, b"1")
-            finally:
-                os.close(start_reader)
-                os.close(start_writer)
-            try:
-                code = monitor(worker, folder)
-            finally:
-                if worker.poll() is None:
-                    signal_group(worker.pid, signal.SIGTERM)
-                drain(worker.pid, folder)
-                worker.wait()
+        code = run_owned(folder, owner, "nightly controller", [config["node"], controls / "scripts/t3-nightly-sync.mjs",
+                         config_path, *options], cwd=tree, env=env, check=False)
         journal = folder / "journal.json"
         if code != 0 and not journal.exists():
             raise RuntimeError(f"nightly controller exited {code}; see controller.log")
@@ -338,8 +397,9 @@ def nightly(config_path, root, repository, branch, base, options=()):
         try:
             if descriptor is not None:
                 try:
-                    cleanup(folder, repository)
+                    cleanup(folder, repository, owner)
                 except Exception as error:
+                    atomic_text(folder / "cleanup-pending", str(error))
                     ledger.update(result="failed", reason=f"temporary checkout cleanup failed: {error}")
             finish(folder, ledger)
             if guard_pipe is not None:
