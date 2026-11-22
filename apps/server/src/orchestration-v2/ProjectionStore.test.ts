@@ -6134,6 +6134,31 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         },
       });
 
+      const projection = yield* projectionStore.getThreadProjection(threadId);
+      assert.equal(
+        (yield* projectionStore.getThreadShell(threadId))?.pendingRuntimeRequest?.text,
+        "Continue?",
+      );
+      assert.equal(
+        ProjectionStore.threadShellFromProjection(projection).pendingRuntimeRequest?.text,
+        "Continue?",
+      );
+      const item = projection.turnItems.find((candidate) => candidate.id === itemId)!;
+      for (const [fields, expected] of [
+        [{ reason: "to verify two receipts", prompt: "ls receipts" }, "to verify two receipts"],
+        [{ prompt: "cat receipt one two three four" }, "to run a command: cat receipt one two"],
+        [{}, undefined],
+      ] as const) {
+        const approval = ProjectionStore.threadShellFromProjection({
+          ...projection,
+          runtimeRequests: [{ ...request, kind: "command" }],
+          turnItems: [
+            { ...item, type: "approval_request", requestKind: "command", requestId, ...fields },
+          ],
+        });
+        assert.equal(approval.pendingRuntimeRequest?.text, expected);
+      }
+
       const questionRows = (snapshot: {
         readonly projection: { readonly turnItems: ReadonlyArray<{ readonly id: string }> };
       }) => snapshot.projection.turnItems.filter((item) => item.id === itemId).length;

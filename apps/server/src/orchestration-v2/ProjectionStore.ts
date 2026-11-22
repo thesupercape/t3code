@@ -1186,6 +1186,7 @@ type ShellThreadRow = {
   readonly blocking_run_stop_requested: number;
   readonly blocking_run_background_wake: number;
   readonly blocking_failure_payload_json: string | null;
+  readonly pending_request_item_json: string | null;
   readonly pending_request_payload_json: string | null;
   readonly pending_secret_request_payload_json: string | null;
   readonly pending_link_request_payload_json: string | null;
@@ -1709,11 +1710,29 @@ function buildVisibleTurnItems(input: {
 
 function pendingRuntimeRequestSummary(
   request: OrchestrationV2ThreadProjection["runtimeRequests"][number] | null,
+  items: ReadonlyArray<OrchestrationV2TurnItem>,
 ): OrchestrationV2PendingRuntimeRequestSummary | null {
   if (request === null) return null;
+  const item = items.find(
+    (candidate) =>
+      (candidate.type === "approval_request" || candidate.type === "user_input_request") &&
+      candidate.requestId === request.id,
+  );
+  const prompt = item?.type === "approval_request" ? item.prompt?.trim() : undefined;
+  const description =
+    item?.type === "user_input_request"
+      ? item.questions[0]?.question
+      : item?.type === "approval_request"
+        ? item.reason?.trim() ||
+          (item.requestKind === "command" && prompt
+            ? `to run a command: ${prompt.split(/\s+/).slice(0, 4).join(" ")}`
+            : prompt)
+        : undefined;
+  const text = description?.trim().replace(/\s+/g, " ").slice(0, 180);
   return {
     id: request.id,
     kind: request.kind,
+    ...(text ? { text } : {}),
     createdAt: request.createdAt,
     blocking: request.responseCapability.type !== "message",
   };
@@ -1730,6 +1749,7 @@ function secretRequestAsPendingInput(
     createdAt: item.startedAt ?? item.updatedAt,
     blocking: true,
     userOnly: true,
+    ...(item.reason.trim() ? { text: item.reason.trim().slice(0, 180) } : {}),
   };
 }
 
@@ -1832,6 +1852,7 @@ export function threadShellFromProjection(
           Number(left.kind === "user_input") - Number(right.kind === "user_input") ||
           DateTime.toEpochMillis(right.createdAt) - DateTime.toEpochMillis(left.createdAt),
       )[0] ?? null,
+    projection.turnItems,
   );
 
   const userMessages = projection.messages
@@ -8184,15 +8205,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 ORDER BY item.updated_at DESC, item.ordinal DESC, item.turn_item_id DESC
                 LIMIT 1
               ) AS blocking_failure_payload_json,
-              (
-                SELECT request.payload_json
-                FROM orchestration_v2_projection_runtime_requests request
-                WHERE request.thread_id = t.thread_id
-                  AND request.status = 'pending'
-                ORDER BY (request.kind = 'user_input') ASC,
-                  request.created_at DESC, request.runtime_request_id DESC
-                LIMIT 1
-              ) AS pending_request_payload_json,
+              pending.payload_json AS pending_request_payload_json,
+              (SELECT ask.payload_json FROM orchestration_v2_projection_turn_items ask
+               WHERE ask.node_id = pending.node_id AND ask.thread_id = t.thread_id
+                 AND ask.type IN ('approval_request', 'user_input_request')
+                 AND json_extract(ask.payload_json, '$.requestId') = pending.runtime_request_id
+               LIMIT 1) AS pending_request_item_json,
               (
                 SELECT secret.payload_json
                 -- Keep runs outermost so completed history is never scanned for a pending secret.
@@ -8243,6 +8261,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                   AND plan.status = 'active'
               ) AS has_actionable_proposed_plan
             FROM orchestration_v2_projection_threads t
+            LEFT JOIN orchestration_v2_projection_runtime_requests pending ON pending.runtime_request_id = (
+                SELECT request.runtime_request_id
+                FROM orchestration_v2_projection_runtime_requests request
+                WHERE request.thread_id = t.thread_id
+                  AND request.status = 'pending'
+                ORDER BY (request.kind = 'user_input') ASC,
+                  request.created_at DESC, request.runtime_request_id DESC
+                LIMIT 1
+              )
             LEFT JOIN orchestration_v2_projection_runs active ON active.run_id = (
               SELECT r.run_id
               FROM orchestration_v2_projection_runs r
@@ -8762,12 +8789,16 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
             (item) =>
               item.type !== "link_request" || linkCardStillAsks(item, latestUserAuthoredMessageAt),
           );
-        let pendingRuntimeRequest =
-          row.pending_request_payload_json !== null
-            ? pendingRuntimeRequestSummary(
-                yield* decodeRuntimeRequestPayload(row.pending_request_payload_json),
-              )
-            : null;
+        const request =
+          row.pending_request_payload_json === null
+            ? null
+            : yield* decodeRuntimeRequestPayload(row.pending_request_payload_json);
+        let pendingRuntimeRequest = pendingRuntimeRequestSummary(
+          request,
+          row.pending_request_item_json
+            ? [yield* decodeTurnItemPayload(row.pending_request_item_json)]
+            : [],
+        );
         if (
           (pendingRuntimeRequest === null || pendingRuntimeRequest.kind === "user_input") &&
           waitingCards.length > 0
