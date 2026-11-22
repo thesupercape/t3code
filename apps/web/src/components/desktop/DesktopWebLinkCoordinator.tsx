@@ -6,7 +6,7 @@ import {
 import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { promptLinkAppPath } from "@t3tools/shared/promptLinks";
-import { parseDesktopChatLink } from "@t3tools/shared/threadLinks";
+import { formatThreadMessageLink, parseDesktopChatLink } from "@t3tools/shared/threadLinks";
 import { resolveChatLinkThread, resolveChatLinkSection } from "./chatLink.logic";
 import { useSectionLinkStore } from "../../sectionLinkStore";
 import { useUiStateStore } from "../../uiStateStore";
@@ -233,7 +233,11 @@ export function DesktopWebLinkCoordinator() {
             reportFailure(url, "Chat not found or no longer available.");
             return;
           }
-          await router.navigate({ to: "/$environmentId/$threadId", params: ref });
+          if (chatLink.messageId) {
+            await router.navigate({ href: formatThreadMessageLink(ref, chatLink.messageId) });
+          } else {
+            await router.navigate({ to: "/$environmentId/$threadId", params: ref });
+          }
         } catch {
           reportFailure(url, "Could not check connected chats. Try again.");
         }

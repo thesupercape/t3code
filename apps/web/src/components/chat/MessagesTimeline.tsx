@@ -1,3 +1,4 @@
+import { useMessageLinkHighlight, type MessageLink } from "./useThreadMessageLink";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import type { ToolCallDiffTarget } from "../../diffPanelStore";
@@ -219,6 +220,7 @@ export interface MessagesTimelineHistoryControls {
 }
 
 interface MessagesTimelineProps {
+  messageLink?: MessageLink | null;
   pendingApprovals?: ReadonlyArray<PendingApproval>;
   heldApprovalRequestIds?: ReadonlySet<string> | undefined;
   respondingRequestIds?: TimelineRowSharedState["respondingRequestIds"];
@@ -346,6 +348,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   respondingRequestIds = EMPTY_RESPONDING_REQUEST_IDS,
   canOperateThread = false,
   onRespondToApproval,
+  messageLink = null,
   citationRequest = null,
   citationHistory = CITED_HISTORY_LOADING,
   onCiteAssistantText,
@@ -638,7 +641,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   );
   const toolCallVisibility =
     findActive && preferredToolCallVisibility === "zen" ? "hideAll" : preferredToolCallVisibility;
-  const revealedMessageId = citationRequest?.citation.messageId ?? null;
+  const revealedMessageId = messageLink?.messageId ?? citationRequest?.citation.messageId ?? null;
   // Imported turns and post-steer work fold under synthetic keys, not the entries' run ids.
   const findFoldRunIds = findActive
     ? timelineTurnFoldRunIdsByEntryId({
@@ -669,20 +672,21 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const [citationExpandedFor, setCitationExpandedFor] = useState<string | null>(null);
   // Back/Forward can restore an earlier activation key, so the marker clears
   // between activations and a revisit opens the fold again.
-  if (!citationRequest && citationExpandedFor !== null) setCitationExpandedFor(null);
+  const revealKey = messageLink?.key ?? citationRequest?.key;
+  if (!revealKey && citationExpandedFor !== null) setCitationExpandedFor(null);
   const citedEntry =
-    citationRequest &&
-    citationExpandedFor !== citationRequest.key &&
-    citationHistory._tag !== "failed"
+    revealKey &&
+    citationExpandedFor !== revealKey &&
+    (messageLink || citationHistory._tag !== "failed")
       ? timelineEntries.find(
           (entry) =>
             (entry.kind === "message" &&
-              entry.message.role === "assistant" &&
-              entry.message.id === citationRequest.citation.messageId) ||
-            (entry.kind === "sent-message" && entry.id === citationRequest.citation.messageId),
+              (messageLink || entry.message.role === "assistant") &&
+              entry.message.id === revealedMessageId) ||
+            (entry.kind === "sent-message" && entry.id === revealedMessageId),
         )
       : undefined;
-  if (citationRequest && citedEntry) {
+  if (revealKey && citedEntry) {
     const citedRunId = (
       findFoldRunIds ??
       timelineTurnFoldRunIdsByEntryId({
@@ -695,7 +699,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
         revealedMessageId,
       })
     ).get(citedEntry.id);
-    setCitationExpandedFor(citationRequest.key);
+    setCitationExpandedFor(revealKey);
     if (citedRunId) {
       setExpandedRunIds((previous) =>
         previous.has(citedRunId) ? previous : new Set(previous).add(citedRunId),
@@ -866,7 +870,22 @@ const ConversationTimeline = memo(function ConversationTimeline({
   // last messages mounted lets heading navigation wrap to either end.
   const firstMessageRow = rows.find(isMessageRow);
   const lastMessageRow = rows.findLast(isMessageRow);
+  const linkedRow = messageLink
+    ? rows.find(
+        (row) =>
+          (row.kind === "message" && row.message.id === messageLink.messageId) ||
+          (row.kind === "sent-message" && row.id === messageLink.messageId),
+      )
+    : undefined;
+  useMessageLinkHighlight(
+    messageLink,
+    linkedRow?.id,
+    timelineViewportElement,
+    viewportRef,
+    findListReady && !restoringThreadPosition,
+  );
   const alwaysRenderKeys = [
+    ...(linkedRow ? [linkedRow.id] : []),
     ...(firstMessageRow ? [firstMessageRow.id] : []),
     ...(lastMessageRow && lastMessageRow !== firstMessageRow ? [lastMessageRow.id] : []),
     ...(citationAlwaysRender?.keys ?? []),

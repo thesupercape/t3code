@@ -37,6 +37,8 @@ import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 
 import "~/index.css";
 
+import { formatThreadMessageLink } from "@t3tools/shared/threadLinks";
+import { useThreadMessageLink } from "./useThreadMessageLink";
 import { environmentThreadDetails } from "../../state/threads";
 import { act, fakeTimers, render, stubGlobal } from "../../../test/render";
 import { ChangedFilesCard } from "./ChangedFilesTree";
@@ -1227,6 +1229,50 @@ describe("MessagesTimeline usage limit notice", () => {
       await session.send("Emulation.setTimezoneOverride", { timezoneId: "" });
     }
   });
+});
+
+it("opens a message outside the rendered window and consumes the link", async () => {
+  const thread = { environmentId: ENVIRONMENT_ID, threadId: ThreadId.make("chat-1") };
+  const id = MessageId.make("message-70");
+  const entries = Array.from({ length: 160 }, (_, i) =>
+    message(`Question ${i}`, {}, `message-${i}`),
+  );
+  const props = baseProps();
+  using _projection = vi.spyOn(environmentThreadDetails, "quietThreadAtom").mockReturnValue(
+    Atom.make({
+      projection: { visibleTurnItems: [v2Item("user_message", { messageId: id })] },
+    }) as never,
+  );
+  using toast = vi.spyOn(toastManager, "add");
+  function Timeline() {
+    const link = useThreadMessageLink(thread);
+    return <MessagesTimeline {...props} messageLink={link} timelineEntries={entries} />;
+  }
+  const container = document.createElement("div");
+  container.style.cssText = "height:500px;width:900px;display:flex;flex-direction:column";
+  const path = "/environment-local/chat-1";
+  await using screen = await render(<Timeline />, { container, router: path });
+  const viewport = props.listRef.current!.getScrollableNode()!;
+  await vi.waitFor(() => expect(viewport.scrollTop).toBeGreaterThan(0));
+  expect(container.querySelector('[data-message-id="message-70"]')).toBeNull();
+  await screen.router!.navigate({ href: formatThreadMessageLink(thread, id) });
+  await vi.waitFor(() => {
+    const row = container.querySelector("[data-message-link-highlighted]")!;
+    expect(row.getAttribute("data-message-id")).toBe(id);
+    const box = row.getBoundingClientRect();
+    const view = viewport.getBoundingClientRect();
+    expect(box.top).toBeGreaterThanOrEqual(view.top);
+    expect(box.bottom).toBeLessThanOrEqual(view.bottom);
+  });
+  const highlighted = container.querySelector("[data-message-link-highlighted]")!;
+  await Promise.all(highlighted.getAnimations().map((animation) => animation.finished));
+  await vi.waitFor(() => expect(screen.router!.state.location.href).toBe(path));
+  expect(container.querySelector("[data-message-link-highlighted]")).toBeNull();
+  await screen.router!.navigate({
+    href: formatThreadMessageLink(thread, MessageId.make("missing")),
+  });
+  await vi.waitFor(() => expect(screen.router!.state.location.href).toBe(path));
+  expect(toast).not.toHaveBeenCalled();
 });
 
 const CITATION_REQUEST = {
