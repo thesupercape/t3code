@@ -38,7 +38,7 @@ async function scenario(kind) {
     ...(kind === "prepare" ? { maintenanceMode: "prepare-only" } : {}),
     ...(isolated
       ? {
-          repository: "/Users/christinesmith/Developer/t3code-christine-combined",
+          repository: "/Users/christinesmith/Developer/t3code/.git",
           branch: "christine/guarded-continuations-sol",
           deployTarget: "elora",
         }
@@ -50,7 +50,7 @@ async function scenario(kind) {
   const commands = [];
   const priorName = "run-11111111-1111-4111-8111-111111111111";
   let priorPath;
-  if (kind.startsWith("current-crash-")) {
+  if (kind.startsWith("current-crash-") || kind === "elora-current") {
     const priorDirectory = NodePath.join(directory, "artifacts", priorName);
     NodeFS.mkdirSync(priorDirectory, { recursive: true, mode: 0o700 });
     priorPath = NodePath.join(priorDirectory, "result.json");
@@ -61,6 +61,14 @@ async function scenario(kind) {
         result: "held",
         liveChanges: [],
         swaps: { elora: { phase: "attempting", commit: base } },
+        ...(kind === "elora-current"
+          ? {
+              result: "landed",
+              commit: base,
+              finishedAt: "2026-11-21T08:00:00Z",
+              swaps: { elora: { phase: "accepted", commit: base } },
+            }
+          : {}),
       }),
       { mode: 0o600 },
     );
@@ -96,7 +104,8 @@ async function scenario(kind) {
       if (args[0] === "merge-base" && args[2] === "ea85913573b7349862f6f24904dd0163fc3d7a29")
         return ok();
       if (isolated && args[0] === "merge-base" && args[2] !== "3".repeat(40)) return ok();
-      if (args[0] === "merge-base") return { code: kind.startsWith("current") ? 0 : 1, text: "" };
+      if (args[0] === "merge-base")
+        return { code: kind.startsWith("current") || kind === "elora-current" ? 0 : 1, text: "" };
       if (args[0] === "merge") {
         if (args[1] === "--abort") {
           merging = false;
@@ -139,6 +148,20 @@ async function scenario(kind) {
       return { code: 1, text: "ERR_PNPM_OUTDATED_LOCKFILE" };
     if (exe === "/vp" && args[0] === "check" && ["gate", "conflict-gate"].includes(kind))
       return { code: 1, text: "" };
+    if (exe === "/usr/bin/python3" && args[3] === "verify-current")
+      return ok(
+        JSON.stringify({
+          commitPrefix: base,
+          rollback: "/verified/rollback",
+          recovery: {
+            verified: true,
+            environmentId: "fixture",
+            servedChats: 2,
+            matchingLatestMessages: 4,
+            servedFeatureBundles: ["/assets/test.js"],
+          },
+        }),
+      );
     if (exe === "/usr/bin/python3" && args[3] === "reconcile")
       return ok(
         JSON.stringify({
@@ -177,7 +200,16 @@ async function scenario(kind) {
         JSON.stringify({
           commitPrefix: head,
           maintenanceHold: kind === "retirement",
-          recovery: { verified: kind !== "recovery-unverified", resumed: 1, held: 1 },
+          rollback: kind === "elora-no-rollback" ? undefined : "/verified/rollback",
+          recovery: {
+            verified: kind !== "recovery-unverified",
+            resumed: 1,
+            held: 1,
+            environmentId: "fixture",
+            servedChats: 2,
+            matchingLatestMessages: 4,
+            servedFeatureBundles: ["/assets/test.js"],
+          },
         }),
       );
     }
@@ -490,7 +522,7 @@ NodeTest.test(
 NodeTest.test("launchd uses the canonical controller at 03:30 without a model or RunAtLoad", () => {
   const text = nightlyPlist(
     {
-      repository: "/Users/christinesmith/Developer/t3code-christine-combined",
+      repository: "/Users/christinesmith/Developer/t3code/.git",
       branch: "christine/guarded-continuations-sol",
       node: "/node",
       vp: "/vp",
@@ -575,3 +607,24 @@ NodeTest.test("a concurrently advanced branch cannot install a divergent candida
   NodeAssert.match(result.reason, /branch advanced/);
   NodeAssert.ok(!commands.some(([, args]) => args.includes("deploy")));
 });
+
+NodeTest.test("Elora cannot record a landing without a verified rollback", async () => {
+  const { result } = await scenario("elora-no-rollback");
+  NodeAssert.equal(result.result, "failed", result.reason);
+  NodeAssert.match(result.reason, /rollback/);
+  NodeAssert.equal(result.swaps.elora.phase, "attempting");
+});
+
+NodeTest.test(
+  "a release already on Elora rechecks its earlier landing without reinstalling",
+  async () => {
+    const { result, commands } = await scenario("elora-current");
+    NodeAssert.equal(result.result, "landed", result.reason);
+    NodeAssert.equal(result.action, "already-installed");
+    NodeAssert.equal(result.landedAt, "2026-11-21T08:00:00Z");
+    NodeAssert.ok(commands.some(([, args]) => args.includes("verify-current")));
+    NodeAssert.ok(
+      !commands.some(([, args]) => args.includes("--build-only") || args.includes("deploy")),
+    );
+  },
+);

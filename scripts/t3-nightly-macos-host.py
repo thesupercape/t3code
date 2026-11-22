@@ -122,7 +122,7 @@ def quiet(host):
                (coalesce(r.status,'unknown') IN {terminal} AND coalesce(a.status,'unknown') IN {terminal}
                 AND coalesce(n.status,'unknown') IN {terminal} AND coalesce(pt.status,'unknown')='idle')""").fetchone()[0]
         if runs or turns:
-            raise QuietHold(f"T3 has {runs} unfinished run(s) and {turns} unresolved provider turn(s)")
+            raise QuietHold(f"T3 has unfinished work ({runs} runs, {turns} unresolved provider turns).")
         pending = db.execute("""SELECT runtime_request_id,payload_json FROM orchestration_v2_projection_runtime_requests
             WHERE status='pending' ORDER BY runtime_request_id""").fetchall()
         if any(json.loads(payload).get("responseCapability", {}).get("type") != "message" for _, payload in pending):

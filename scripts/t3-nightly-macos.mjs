@@ -49,12 +49,28 @@ function savePrivateJson(path, value) {
   }
 }
 
+function verifyEloraLanding(receipt, commit, environmentId) {
+  const proof = receipt?.recovery;
+  if (
+    !commit.startsWith(receipt?.commitPrefix || "!") ||
+    proof?.verified !== true ||
+    !NodePath.isAbsolute(receipt.rollback ?? "") ||
+    proof.environmentId !== environmentId ||
+    proof.servedChats !== 2 ||
+    !(proof.matchingLatestMessages >= 2) ||
+    !proof.servedFeatureBundles?.length
+  )
+    throw Error(
+      "The installer did not verify the commit, rollback, existing chats and served fork features.",
+    );
+}
+
 export function validateMacConfig(config) {
   if (config.maintenanceMode !== undefined && config.maintenanceMode !== "prepare-only")
     throw Error("Unknown nightly maintenance mode.");
   const combined = config.branch === combinedBranch;
   const source = combined
-    ? "/Users/christinesmith/Developer/t3code-christine-combined"
+    ? "/Users/christinesmith/Developer/t3code/.git"
     : "/Users/christinesmith/Developer/t3code";
   if (config.repository !== source || (!combined && config.branch !== legacyBranch))
     throw Error("The nightly source must match its registered checkout and branch.");
@@ -103,7 +119,11 @@ export async function runMacNightly(input, io = {}) {
   const hosts = eloraOnly ? ["elora"] : ["elora", "millie"];
   const preview = io.preview === true;
   const prepareOnly = config.maintenanceMode === "prepare-only";
-  const runId = NodeCrypto.randomUUID();
+  const workspace = io.run ? io.workspace : process.env.T3_NIGHTLY_WORKTREE;
+  if (eloraOnly && !workspace) throw Error("Elora requires an isolated nightly worktree.");
+  const repository = workspace ?? config.repository;
+  const expectedBranch = workspace ? "" : branch;
+  const runId = (!io.run && process.env.T3_NIGHTLY_RUN_ID) || NodeCrypto.randomUUID();
   const root = io.artifactRoot ?? config.artifactRoot;
   NodeFS.mkdirSync(root, { recursive: true, mode: 0o700 });
   if (
@@ -115,17 +135,22 @@ export async function runMacNightly(input, io = {}) {
   if (!io.run && process.env.T3_NIGHTLY_LOCKED !== "1")
     throw Error("Start the macOS controller through its OS-owned lock wrapper.");
   const directory = NodePath.join(root, `run-${runId}`);
-  NodeFS.mkdirSync(directory, { mode: 0o700 });
-  NodeFS.writeFileSync(NodePath.join(directory, "OWNER"), runId, { mode: 0o600 });
+  if (!workspace || io.run) {
+    NodeFS.mkdirSync(directory, { mode: 0o700 });
+    NodeFS.writeFileSync(NodePath.join(directory, "OWNER"), runId, { mode: 0o600 });
+  } else if (NodeFS.readFileSync(NodePath.join(directory, "OWNER"), "utf8").trim() !== runId) {
+    throw Error("The worktree supervisor and controller disagree about the run owner.");
+  }
   const ledger = {
     runId,
     directory,
-    result: "held",
+    result: workspace ? "running" : "held",
     liveChanges: [],
     swaps: {},
     startedAt: new Date().toISOString(),
   };
-  const saveLedger = () => savePrivateJson(NodePath.join(directory, "result.json"), ledger);
+  const saveLedger = () =>
+    savePrivateJson(NodePath.join(directory, workspace ? "journal.json" : "result.json"), ledger);
   saveLedger();
   const env = {
     ...process.env,
@@ -136,22 +161,57 @@ export async function runMacNightly(input, io = {}) {
     VITE_OTIS_ENABLED: "false",
     VITE_OTIS_CALL_ENABLED: "false",
   };
-  const execute = (exe, args, cwd = config.repository, extraEnv = {}) => {
+  const setStep = (step) => {
+    if (workspace && !io.run)
+      savePrivateJson(NodePath.join(directory, "current-step.json"), { step });
+  };
+  const execute = (exe, args, cwd = repository, extraEnv = {}) => {
     const commandEnv = { ...env, ...extraEnv };
     if (io.run) return io.run(exe, args, cwd, commandEnv);
-    const result = NodeChildProcess.spawnSync(exe, args, {
-      cwd,
-      env: commandEnv,
-      encoding: "utf8",
-      timeout: 7_200_000,
-      maxBuffer: 64 * 1024 * 1024,
-    });
-    NodeFS.appendFileSync(
-      NodePath.join(directory, "commands.log"),
-      `${JSON.stringify({ exe, args, code: result.status })}\n${result.stdout ?? ""}${result.stderr ?? ""}\n`,
-      { mode: 0o600 },
-    );
-    return { code: result.status ?? 1, text: result.stdout?.trim() ?? "" };
+    const program = NodePath.basename(exe);
+    const step =
+      exe === "/usr/bin/python3" && args[0] === helper
+        ? args[3]
+        : args[0] === "run"
+          ? args[1]
+          : NodePath.basename(args[0] ?? "");
+    setStep(`${program} ${step}`);
+    const log = NodePath.join(directory, "commands.log");
+    const fd = NodeFS.openSync(log, "a", 0o600);
+    // Commands consumed by the controller produce structured stdout. Build output goes straight to disk.
+    const readsOutput =
+      (exe === "git" && !["fetch", "merge", "commit", "add"].includes(args[0])) ||
+      exe === "/usr/bin/python3" ||
+      exe === "/usr/bin/ssh";
+    const output = NodePath.join(directory, "command.stdout");
+    const out = readsOutput ? NodeFS.openSync(output, "w", 0o600) : fd;
+    try {
+      NodeFS.writeSync(fd, JSON.stringify({ exe, args }) + "\n");
+      const start = NodeFS.fstatSync(fd).size;
+      const result = NodeChildProcess.spawnSync(exe, args, {
+        cwd,
+        env: commandEnv,
+        stdio: ["ignore", out, fd],
+      });
+      const code = result.status ?? 1;
+      const stdout = readsOutput ? NodeFS.readFileSync(output, "utf8").trim() : "";
+      if (code === 0) return { code, text: stdout };
+      const size = Math.min(8192, NodeFS.fstatSync(fd).size - start);
+      const buffer = Buffer.alloc(size);
+      const reader = NodeFS.openSync(log, "r");
+      try {
+        NodeFS.readSync(reader, buffer, 0, size, NodeFS.fstatSync(fd).size - size);
+      } finally {
+        NodeFS.closeSync(reader);
+      }
+      const lines = buffer.toString().trim().split("\n").filter(Boolean);
+      const detail =
+        lines.find((line) => /error TS\d+|ERR_PNPM|^fatal:|^error:/i.test(line)) ?? lines.at(-1);
+      return { code, text: result.error?.message ?? detail ?? stdout };
+    } finally {
+      if (readsOutput) NodeFS.closeSync(out);
+      NodeFS.closeSync(fd);
+    }
   };
   const stopped = () =>
     ["STOP-ALL", "STOP-t3-nightly-sync"].some((name) =>
@@ -160,7 +220,20 @@ export async function runMacNightly(input, io = {}) {
   const run = (exe, args, cwd, extraEnv) => {
     if (stopped()) throw Error("The nightly update is stopped.");
     const result = execute(exe, args, cwd, extraEnv);
-    if (result.code !== 0) throw Error(`The ${NodePath.basename(exe)} step did not pass.`);
+    if (result.code !== 0) {
+      const step = exe === "/usr/bin/python3" && args[0] === helper ? args[3] : args[0];
+      const error = Error(
+        `${NodePath.basename(exe)} ${step} exited ${result.code}: ${result.text}`,
+      );
+      error.admissionHold =
+        exe === "/usr/bin/python3" &&
+        args[0] === helper &&
+        ["idle", "deploy"].includes(step) &&
+        result.code === 75;
+      if (error.admissionHold)
+        error.message = result.text.replace(/^nightly host step held:\s*/i, "");
+      throw error;
+    }
     return result.text;
   };
   const git = (...args) => run("git", args);
@@ -175,7 +248,11 @@ export async function runMacNightly(input, io = {}) {
     ]);
   const quote = (text) => "'" + String(text).replaceAll("'", "'\\''") + "'";
   const hostConfig = NodePath.join(directory, "config.json");
-  NodeFS.writeFileSync(hostConfig, JSON.stringify(config), { mode: 0o600 });
+  NodeFS.writeFileSync(
+    hostConfig,
+    JSON.stringify(workspace ? { ...config, candidateRepository: repository } : config),
+    { mode: 0o600 },
+  );
   const helper = NodePath.join(import.meta.dirname, "t3-nightly-macos-host.py");
   const remote = `${config.millie.home}/.local/share/t3-nightly/run-${runId}`;
   const host = (name, operation, ...args) =>
@@ -200,19 +277,16 @@ export async function runMacNightly(input, io = {}) {
     if (!io.run) {
       NodeFS.mkdirSync(local, { mode: 0o700, recursive: true });
       for (const file of controls)
-        NodeFS.copyFileSync(
-          NodePath.join(config.repository, "scripts", file),
-          NodePath.join(local, file),
-        );
-      run(NodePath.join(config.repository, "scripts/node_modules/.bin/esbuild"), [
-        NodePath.join(config.repository, "scripts/deploy-macos-backend.ts"),
+        NodeFS.copyFileSync(NodePath.join(repository, "scripts", file), NodePath.join(local, file));
+      run(NodePath.join(repository, "scripts/node_modules/.bin/esbuild"), [
+        NodePath.join(repository, "scripts/deploy-macos-backend.ts"),
         "--bundle",
         "--platform=node",
         "--format=esm",
         "--target=node24",
         `--outfile=${NodePath.join(local, "deploy-macos-backend.mjs")}`,
       ]);
-      const pnpm = NodePath.join(config.repository, "node_modules/.pnpm");
+      const pnpm = NodePath.join(repository, "node_modules/.pnpm");
       const websocket = NodeFS.readdirSync(pnpm).filter((file) => file.startsWith("ws@8."));
       if (websocket.length !== 1)
         throw Error("The native read-only websocket dependency is ambiguous.");
@@ -274,8 +348,8 @@ export async function runMacNightly(input, io = {}) {
     if (Intl.DateTimeFormat().resolvedOptions().timeZone !== "America/New_York")
       throw Error("Elora's calendar timezone must be America/New_York.");
     if (
-      git("rev-parse", "--show-toplevel") !== config.repository ||
-      git("branch", "--show-current") !== branch ||
+      git("rev-parse", "--show-toplevel") !== repository ||
+      git("branch", "--show-current") !== expectedBranch ||
       git("status", "--porcelain", "--untracked-files=normal")
     )
       throw Error("The source checkout is not clean and on its expected branch.");
@@ -292,6 +366,15 @@ export async function runMacNightly(input, io = {}) {
       throw Error("The established source backup remote changed.");
     base = git("rev-parse", "HEAD");
     ledger.base = base;
+    if (workspace) {
+      if (
+        base !== (io.base ?? process.env.T3_NIGHTLY_BASE) ||
+        git("rev-parse", `refs/heads/${branch}`) !== base
+      )
+        throw Error("The pinned nightly base differs from the release branch.");
+      git("merge-base", "--is-ancestor", "29daa650819f8f1f7ca0f74e8cb3e8abb1f6b3c9", base);
+      host("elora", "idle");
+    }
     if (branch === combinedBranch) git("merge-base", "--is-ancestor", combinedBase, base);
     if (!eloraOnly) {
       ssh(["mkdir", "-m", "700", "-p", remote].map(quote).join(" "));
@@ -308,7 +391,7 @@ export async function runMacNightly(input, io = {}) {
         `${config.millie.ssh}:${remote}/config.json`,
       ]);
     }
-    if (preview || (!prepareOnly && !eloraOnly)) captureHosts();
+    if (preview || !prepareOnly) captureHosts();
     if (preview) {
       ledger.result = "previewed";
       return ledger;
@@ -324,6 +407,7 @@ export async function runMacNightly(input, io = {}) {
               return [name, value.commitPrefix];
             }),
           );
+    let previousLanding;
     const reconcilePrior = () => {
       for (const name of NodeFS.readdirSync(root).sort()) {
         if (name === NodePath.basename(directory) || !/^run-[a-f0-9-]{36}$/.test(name)) continue;
@@ -354,8 +438,30 @@ export async function runMacNightly(input, io = {}) {
         } catch {
           throw Error(`Prior journal ${name} is unreadable; reconcile before updating.`);
         }
+        if (
+          workspace &&
+          prior.result === "landed" &&
+          prior.runId === name.slice(4) &&
+          prior.commit === base &&
+          prior.swaps?.elora?.phase === "accepted" &&
+          prior.finishedAt
+        ) {
+          previousLanding = { name, landedAt: prior.landedAt ?? prior.finishedAt };
+        }
+        const reconciledPath = NodePath.join(priorDirectory, "swap-reconciled.json");
         for (const [hostName, swap] of Object.entries(prior.swaps ?? {})) {
           if (swap.phase !== "attempting") continue;
+          if (workspace && NodeFS.existsSync(reconciledPath)) {
+            const saved = JSON.parse(NodeFS.readFileSync(reconciledPath, "utf8"));
+            if (
+              saved.runId === prior.runId &&
+              saved.host === hostName &&
+              saved.commit === swap.commit &&
+              saved.recovery?.verified === true
+            )
+              continue;
+            throw Error(`Prior reconciliation evidence differs for ${name}.`);
+          }
           const held = `Prior journal ${name}/${hostName} is unresolved; reconcile its installed source and checkpoint receipt before retrying.`;
           if (
             !hosts.includes(hostName) ||
@@ -383,7 +489,14 @@ export async function runMacNightly(input, io = {}) {
             recovery: accepted.recovery,
           };
           prior.reconciledAt = new Date().toISOString();
-          savePrivateJson(path, prior);
+          if (workspace)
+            savePrivateJson(reconciledPath, {
+              runId: prior.runId,
+              host: hostName,
+              commit: swap.commit,
+              recovery: accepted.recovery,
+            });
+          else savePrivateJson(path, prior);
           (ledger.recoveredSwaps ??= []).push({
             journal: path,
             host: hostName,
@@ -397,7 +510,7 @@ export async function runMacNightly(input, io = {}) {
       if (!eloraOnly) host("millie", "maintenance");
     };
     if (!prepareOnly && !eloraOnly) reconcilePrior();
-    git("fetch", "origin");
+    if (!eloraOnly) git("fetch", "origin");
     git("fetch", "upstream");
     upstream = git("rev-parse", "refs/remotes/upstream/main");
     const integrated = execute("git", ["merge-base", "--is-ancestor", upstream, base]).code === 0;
@@ -430,11 +543,14 @@ export async function runMacNightly(input, io = {}) {
           git("rev-parse", "HEAD") !== base
         )
           throw Error("The owned merge failed without verified conflicts.");
+        if (workspace) host("elora", "idle");
         captureHosts();
         resolverMayBeRunning = true;
+        setStep("resolve upstream merge conflicts");
         ledger.resolver = await resolveNightlyConflict(
           {
             config,
+            repository: workspace,
             root,
             directory,
             upstream,
@@ -447,11 +563,12 @@ export async function runMacNightly(input, io = {}) {
         resolverMayBeRunning = !ledger.resolver.safeToRecover;
         if (ledger.resolver.status !== "resolved")
           throw Error(
-            "The one-shot conflict resolver did not complete; its per-head claim is retained.",
+            ledger.resolver.reason ??
+              `The merge resolver ${ledger.resolver.status} (exit ${ledger.resolver.code ?? "unknown"}).`,
           );
         if (
           git("rev-parse", "HEAD") !== base ||
-          git("branch", "--show-current") !== branch ||
+          git("branch", "--show-current") !== expectedBranch ||
           git("rev-parse", "MERGE_HEAD") !== upstream ||
           git("ls-files", "--others", "--exclude-standard")
         )
@@ -461,27 +578,52 @@ export async function runMacNightly(input, io = {}) {
           throw Error("The conflict resolver left unresolved or unstaged changes.");
       }
     }
+    if (workspace) host("elora", "idle");
     run(config.vp, ["install", "--frozen-lockfile"]);
+    if (eloraOnly && !prepareOnly) {
+      captureHosts();
+      const { commitPrefix } = JSON.parse(host("elora", "installed"));
+      if (!/^[0-9a-f]{12,40}$/.test(commitPrefix ?? ""))
+        throw Error("The installed Elora source identity is uncertain.");
+      installed.elora = commitPrefix;
+      git("merge-base", "--is-ancestor", commitPrefix, base);
+      reconcilePrior();
+      if (integrated && base.startsWith(commitPrefix) && previousLanding) {
+        const proof = JSON.parse(host("elora", "verify-current", previousLanding.name, base));
+        verifyEloraLanding(proof, base, config.elora.environmentId);
+        Object.assign(ledger, {
+          result: "landed",
+          action: "already-installed",
+          commit: base,
+          landedAt: previousLanding.landedAt,
+          previousRun: previousLanding.name,
+          verification: proof,
+        });
+        return ledger;
+      }
+    }
     run(config.vp, ["run", "typecheck"]);
     run(config.vp, ["check"]);
     run(config.vp, ["test", "run", ...config.focusedTests]);
     run(config.node, [
       "--test",
-      NodePath.join(config.repository, "scripts/t3-nightly-macos.fixture.mjs"),
-      NodePath.join(config.repository, "scripts/t3-nightly-resolver.fixture.mjs"),
+      NodePath.join(repository, "scripts/t3-nightly-macos.fixture.mjs"),
+      NodePath.join(repository, "scripts/t3-nightly-resolver.fixture.mjs"),
+      NodePath.join(repository, "scripts/t3-nightly-web-proof.fixture.mjs"),
     ]);
-    run("/usr/bin/python3", [
-      NodePath.join(config.repository, "scripts/test_macos_activation_guard.py"),
-    ]);
-    run("/usr/bin/python3", [
-      NodePath.join(config.repository, "scripts/test_macos_active_checkpoint.py"),
-    ]);
-    run("/usr/bin/python3", [NodePath.join(config.repository, "scripts/test_t3_nightly_macos.py")]);
+    run("/usr/bin/python3", [NodePath.join(repository, "scripts/test_macos_activation_guard.py")]);
+    run("/usr/bin/python3", [NodePath.join(repository, "scripts/test_macos_active_checkpoint.py")]);
+    for (const suite of [
+      "test_t3_nightly_macos.py",
+      "test_t3_nightly_elora.py",
+      "test_t3_nightly_supervisor.py",
+    ])
+      run("/usr/bin/python3", [NodePath.join(repository, "scripts", suite)]);
     run(config.vp, ["run", "check:changed", base]);
     if (git("diff", "--name-only") || git("ls-files", "--others", "--exclude-standard"))
       throw Error("A gate modified source files; the nightly merge was not accepted.");
     if (!prepareOnly && !eloraOnly) captureHosts();
-    if (git("rev-parse", "HEAD") !== base || git("branch", "--show-current") !== branch)
+    if (git("rev-parse", "HEAD") !== base || git("branch", "--show-current") !== expectedBranch)
       throw Error("The checkout advanced during the nightly gates.");
     if (mergeOwned)
       git("commit", "-m", `chore(sync): integrate upstream main on macOS\n\n${trailer}`);
@@ -489,11 +631,12 @@ export async function runMacNightly(input, io = {}) {
     committed = git("rev-parse", "HEAD");
     ledger.commit = committed;
     transferControls();
+    if (workspace) host("elora", "idle");
     run("/bin/bash", [
-      NodePath.join(config.repository, "scripts/launch-t3-code-macos.sh"),
+      NodePath.join(repository, "scripts/launch-t3-code-macos.sh"),
       "--build-only",
       "--expected-branch",
-      branch,
+      workspace ? "HEAD" : branch,
       "--expected-commit",
       committed,
       "--backup-root",
@@ -511,9 +654,9 @@ export async function runMacNightly(input, io = {}) {
       if (!eloraOnly) {
         const candidate = NodePath.join(directory, "candidate");
         run(config.stagingNode, [
-          NodePath.join(config.repository, "scripts/stage-macos-backend.ts"),
+          NodePath.join(repository, "scripts/stage-macos-backend.ts"),
           "--source-root",
-          config.repository,
+          repository,
           "--output",
           candidate,
           "--commit",
@@ -538,9 +681,9 @@ export async function runMacNightly(input, io = {}) {
       if (!/^[0-9a-f]{12,40}$/.test(commitPrefix ?? ""))
         throw Error("The installed Elora source identity is uncertain.");
       installed = { elora: commitPrefix };
-      reconcilePrior();
+      git("merge-base", "--is-ancestor", commitPrefix, committed);
     }
-    if (!prepareOnly) captureHosts();
+    if (!prepareOnly && !eloraOnly) captureHosts();
     if (!eloraOnly) git("push", "nas", `HEAD:refs/heads/${branch}`);
     if (stopped()) throw Error("The nightly update is stopped.");
     if (!eloraOnly)
@@ -607,11 +750,27 @@ export async function runMacNightly(input, io = {}) {
       ledger.result = "prepared";
       return ledger;
     }
-    captureHosts();
+    if (!eloraOnly) captureHosts();
+    if (workspace) {
+      host("elora", "idle");
+      if (
+        git("worktree", "list", "--porcelain").split("\n").includes(`branch refs/heads/${branch}`)
+      )
+        throw Error("The release branch was checked out during preparation.");
+      git("merge-base", "--is-ancestor", base, committed);
+      git(
+        "update-ref",
+        "-m",
+        "nightly: advance validated candidate",
+        `refs/heads/${branch}`,
+        committed,
+        base,
+      );
+    }
     ledger.retirementHolds = [];
     for (const name of hosts) {
-      if (committed.startsWith(installed[name])) continue;
-      captureHosts();
+      if (!workspace && committed.startsWith(installed[name])) continue;
+      if (!eloraOnly) captureHosts();
       deploymentAttempted = true;
       ledger.swaps[name] = { phase: "attempting", commit: committed };
       saveLedger();
@@ -621,7 +780,7 @@ export async function runMacNightly(input, io = {}) {
       if (name === "millie" && accepted.peerRecoveryRequired === true) {
         host("elora", "capture");
         run("/usr/bin/python3", [
-          NodePath.join(config.repository, "scripts/macos-peer-handoff.py"),
+          NodePath.join(repository, "scripts/macos-peer-handoff.py"),
           "coordinate",
           hostConfig,
           directory,
@@ -635,12 +794,19 @@ export async function runMacNightly(input, io = {}) {
         throw Error("A deployment receipt is uncertain.");
       if (accepted.recovery?.verified !== true)
         throw Error("The installed source lacks verified active-work recovery.");
+      if (workspace) verifyEloraLanding(accepted, committed, config.elora.environmentId);
       ledger.liveChanges.push(name);
-      ledger.swaps[name] = { phase: "accepted", commit: committed, recovery: accepted.recovery };
+      ledger.swaps[name] = {
+        phase: "accepted",
+        commit: committed,
+        recovery: accepted.recovery,
+        ...(workspace ? { rollback: accepted.rollback } : {}),
+      };
       saveLedger();
       if (accepted.maintenanceHold) ledger.retirementHolds.push(name);
     }
-    ledger.result = "deployed";
+    ledger.result = workspace ? "landed" : "deployed";
+    if (workspace) ledger.landedAt = new Date().toISOString();
     try {
       if (!eloraOnly) host("millie", "cleanup");
     } catch {
@@ -662,6 +828,12 @@ export async function runMacNightly(input, io = {}) {
     return ledger;
   } catch (error) {
     ledger.reason = error.message;
+    if (workspace) {
+      if (error.admissionHold && ledger.swaps.elora?.phase === "attempting")
+        ledger.swaps.elora.phase = "held-before-stop";
+      ledger.result = error.admissionHold ? "held" : "failed";
+      return ledger;
+    }
     if (
       !resolverMayBeRunning &&
       mergeOwned &&
@@ -697,7 +869,7 @@ export async function runMacNightly(input, io = {}) {
     saveLedger();
     if (
       ledger.result !== "prepared" &&
-      (!deploymentAttempted || ledger.result === "deployed") &&
+      (!deploymentAttempted || ["deployed", "landed"].includes(ledger.result)) &&
       NodeFS.readFileSync(NodePath.join(directory, "OWNER"), "utf8") === runId
     ) {
       for (const name of ["artifact", "unpacked", "candidate", "control"])
