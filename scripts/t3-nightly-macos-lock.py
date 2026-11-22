@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Own one nightly run, its process group, temporary checkout and final receipt."""
+import ctypes
 import datetime
 import fcntl
 import json
@@ -51,22 +52,60 @@ def atomic_text(path, text):
     os.replace(temporary, path)
 
 
-def finish(folder, ledger):
+def finish(folder, ledger, *, recovered=False):
     ledger["finishedAt"] = now()
-    line = ledger.get("reason") or ledger.get("commit", "")
-    line = " ".join(str(line).split())
+    if ledger["result"] == "landed":
+        when = ledger["landedAt"]
+        verb = "was already installed" if ledger.get("action") == "already-installed" else "was installed"
+        detail = f'{ledger["commit"]} {verb} at {when}.'
+    else:
+        detail = " ".join(str(ledger.get("reason", "")).split())
     atomic_text(folder / "result.json", json.dumps(ledger, indent=2) + "\n")
-    atomic_text(folder.parent / "last-status.txt", f'{ledger["finishedAt"]} T3 nightly {ledger["result"]}. {line}\n')
+    status = folder.parent / "last-status.txt"
+    if recovered and status.exists():
+        # Reconciling an old crash after a reboot must preserve a later night's line.
+        last = status.read_text().split(maxsplit=1)[0]
+        if datetime.datetime.fromisoformat(last.replace("Z", "+00:00")) >= datetime.datetime.fromisoformat(
+                ledger["startedAt"].replace("Z", "+00:00")):
+            return ledger
+    atomic_text(status, f'{ledger["finishedAt"]} T3 nightly {ledger["result"]}. {detail}\n')
     return ledger
 
 
+class ResourceUsage(ctypes.Structure):
+    # Darwin's <sys/resource.h> rusage_info_v4, in its published field order.
+    _fields_ = [("uuid", ctypes.c_ubyte * 16)] + [
+        (name, ctypes.c_uint64) for name in """
+        user_time system_time pkg_idle_wkups interrupt_wkups pageins wired_size resident_size
+        phys_footprint proc_start_abstime proc_exit_abstime child_user_time child_system_time
+        child_pkg_idle_wkups child_interrupt_wkups child_pageins child_elapsed_abstime
+        diskio_bytesread diskio_byteswritten cpu_time_qos_default cpu_time_qos_maintenance
+        cpu_time_qos_background cpu_time_qos_utility cpu_time_qos_legacy
+        cpu_time_qos_user_initiated cpu_time_qos_user_interactive billed_system_time
+        serviced_system_time logical_writes lifetime_max_phys_footprint instructions cycles
+        billed_energy serviced_energy interval_max_phys_footprint runnable_time
+        """.split()
+    ]
+
+
+proc = ctypes.CDLL("/usr/lib/libproc.dylib") if sys.platform == "darwin" else None
+
+
+def work_counters(pid):
+    info = ResourceUsage()
+    if proc is None or proc.proc_pid_rusage(pid, 4, ctypes.byref(info)):
+        return ()
+    return (info.diskio_bytesread, info.diskio_byteswritten, info.logical_writes,
+            info.pageins, info.lifetime_max_phys_footprint)
+
+
 def group_usage(group):
-    rows = subprocess.check_output(["/bin/ps", "-ax", "-o", "pgid=,pid=,time=,stat="], text=True)
+    rows = subprocess.check_output(["/bin/ps", "-ax", "-o", "pgid=,pid=,stat="], text=True)
     members = []
     for row in rows.splitlines():
-        pgid, pid, cpu, state = row.split()
+        pgid, pid, state = row.split()
         if int(pgid) == group and not state.startswith("Z"):
-            members.append((pid, cpu))
+            members.append(int(pid))
     return tuple(sorted(members))
 
 
@@ -79,7 +118,7 @@ def progress(group, folder):
             except FileNotFoundError:
                 continue
             logs.append((file.name, info.st_size, info.st_mtime_ns))
-    return group_usage(group), tuple(sorted(logs))
+    return tuple((pid, work_counters(pid)) for pid in group_usage(group)), tuple(sorted(logs))
 
 
 def signal_group(group, sig):
@@ -92,17 +131,24 @@ def signal_group(group, sig):
 def monitor(worker, folder, sample=300):
     previous = progress(worker.pid, folder)
     stalled = False
+    unchanged = False
     while worker.poll() is None:
         try:
             worker.wait(timeout=sample)
         except subprocess.TimeoutExpired:
             current = progress(worker.pid, folder)
-            if current == previous:
+            if current == previous and unchanged:
                 signal_group(worker.pid, signal.SIGKILL if stalled else signal.SIGTERM)
                 stalled = True
+            unchanged = current == previous
             previous = current
     if stalled:
-        raise RuntimeError("nightly worker made no progress in its command logs or process group")
+        stage = "controller"
+        try:
+            stage = json.loads((folder / "current-step.json").read_text())["step"]
+        except (OSError, ValueError, KeyError):
+            pass
+        raise RuntimeError(f"{stage} made no progress in its output, processes, memory or I/O")
     return worker.returncode
 
 
@@ -179,7 +225,8 @@ def recover(folder, repository):
             raise RuntimeError(f"cannot identify surviving members of the interrupted group for {folder.name}")
     cleanup(folder, repository)
     ledger = dict(runId=owner["runId"], directory=str(folder), startedAt=owner["startedAt"])
-    finish(folder, interrupted_ledger(folder, ledger, "nightly supervisor exited before writing a receipt"))
+    finish(folder, interrupted_ledger(folder, ledger, "nightly supervisor exited before writing a receipt"),
+           recovered=True)
 
 
 def crash_guard(descriptor, folder, repository):
@@ -277,7 +324,8 @@ def nightly(config_path, root, repository, branch, base, options=()):
             allowed.add("prepared")
         if (candidate.get("runId") != run_id or not candidate.get("finishedAt")
                 or candidate.get("result") not in allowed
-                or (candidate["result"] == "landed" and not re.fullmatch(r"[0-9a-f]{40}", candidate.get("commit", "")))
+                or (candidate["result"] == "landed" and (not candidate.get("landedAt")
+                    or not re.fullmatch(r"[0-9a-f]{40}", candidate.get("commit", ""))))
                 or (candidate["result"] in ("held", "failed") and not candidate.get("reason"))
                 or (code and candidate["result"] != "failed")):
             raise RuntimeError(f"nightly controller exited {code} without a verified terminal journal")
