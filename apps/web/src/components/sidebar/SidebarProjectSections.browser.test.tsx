@@ -1,6 +1,12 @@
 import { DndContext, PointerSensor, useSensor, useSensors } from "@dnd-kit/core";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/models";
-import { EnvironmentId, ProjectId, type ScopedProjectRef } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  ProjectId,
+  RunId,
+  ThreadId,
+  type ScopedProjectRef,
+} from "@t3tools/contracts";
 import { useState } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -18,6 +24,7 @@ function Harness({
   canMakeSchedule = true,
   canUpdate = true,
   linkedSection,
+  threads = [makeThreadFixture({ title: "Client work", sectionId: "deleted-section" })],
 }: {
   readonly record: (
     sections: readonly ProjectSection[],
@@ -30,6 +37,7 @@ function Harness({
   readonly canMakeSchedule?: boolean;
   readonly canUpdate?: boolean;
   readonly linkedSection?: SidebarProjectSectionsProps["linkedSection"];
+  readonly threads?: SidebarProjectSectionsProps["threads"];
 }) {
   const [project, setProject] = useState<EnvironmentProject>({
     id: ProjectId.make("project-test"),
@@ -44,7 +52,6 @@ function Harness({
     sections: initialSections,
     unsortedSectionCollapsed: false,
   });
-  const thread = makeThreadFixture({ title: "Client work", sectionId: "deleted-section" });
   const update = async (
     _project: ScopedProjectRef,
     sections: readonly ProjectSection[],
@@ -62,7 +69,7 @@ function Harness({
         <SidebarProjectSections
           linkedSection={linkedSection}
           projects={[project]}
-          threads={[thread]}
+          threads={threads}
           canUpdate={() => canUpdate}
           onUpdate={update}
           onOpenSection={open}
@@ -78,6 +85,60 @@ function Harness({
 }
 
 describe("project section management", () => {
+  it("emphasizes collapsed section names with unread chats, including chats in child sections", async () => {
+    const visitedAt = "2026-11-23T10:00:00Z";
+    const completedAt = "2026-11-23T10:05:00Z";
+    const completedThread = (sectionId: string, lastVisitedAt: string) =>
+      makeThreadFixture({
+        id: ThreadId.make(sectionId),
+        title: `Chat in ${sectionId}`,
+        sectionId,
+        lastVisitedAt,
+        runtime: null,
+        latestRun: {
+          runId: RunId.make(`run-${sectionId}`),
+          status: "completed",
+          assistantMessageId: null,
+          requestedAt: visitedAt,
+          startedAt: visitedAt,
+          completedAt,
+        },
+      });
+    await using screen = await render(
+      <Harness
+        record={vi.fn()}
+        initialSections={[
+          { id: "parent", name: "Parent", collapsed: true },
+          { id: "child", name: "Child", parentSectionId: "parent", collapsed: true },
+          { id: "read", name: "Read", collapsed: true },
+        ]}
+        threads={[completedThread("child", visitedAt), completedThread("read", completedAt)]}
+      />,
+    );
+    const label = (name: string) =>
+      screen.getByRole("button", { name: `${name} section`, exact: true }).getByText(name, {
+        exact: true,
+      });
+    const expectEmphasized = async (name: string) => {
+      await expect.element(label(name)).toHaveAttribute("data-section-unread", "true");
+      await expect.element(label(name)).toHaveClass("font-semibold", "text-sidebar-foreground");
+    };
+    const expectMuted = async (name: string) => {
+      await expect.element(label(name)).not.toHaveAttribute("data-section-unread");
+      await expect.element(label(name)).not.toHaveClass("font-semibold");
+      await expect.element(label(name)).not.toHaveClass("text-sidebar-foreground");
+      expect(label(name).element().parentElement).toHaveClass(
+        "font-medium",
+        "text-sidebar-muted-foreground",
+      );
+    };
+    await expectEmphasized("Parent");
+    await expectMuted("Read");
+    await userEvent.click(screen.getByRole("button", { name: "Expand Parent section" }));
+    await expectMuted("Parent");
+    await expectEmphasized("Child");
+  });
+
   it("expands a linked nested section and its parent without a project save", async () => {
     const record = vi.fn();
     await using screen = await render(

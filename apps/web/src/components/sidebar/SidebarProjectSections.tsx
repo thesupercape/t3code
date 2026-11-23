@@ -1,6 +1,10 @@
 import { useSpokenWaiting } from "../../state/spoken";
 import { useDraggable, useDroppable } from "@dnd-kit/core";
-import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import {
+  scopeProjectRef,
+  scopeThreadRef,
+  scopedThreadKey,
+} from "@t3tools/client-runtime/environment";
 import type {
   EnvironmentProject,
   EnvironmentThreadShell,
@@ -12,6 +16,8 @@ import { useSectionLinkStore } from "../../sectionLinkStore";
 import { connectClientForSection, type ConnectClient } from "../../connectLinks";
 import { SeeInConnectButton } from "../ConnectButtons";
 import { cn, randomUUID } from "~/lib/utils";
+import { useUiStateStore } from "../../uiStateStore";
+import { isUnreadSidebarThread, resolveThreadLastVisitedAt } from "../Sidebar.logic";
 import { Button } from "../ui/button";
 import {
   Dialog,
@@ -94,6 +100,7 @@ function SectionGroup(props: {
   readonly canUpdate: boolean;
   readonly count: number;
   readonly waiting: number;
+  readonly unread: boolean;
   readonly collapsed: boolean;
   readonly children: ReactNode;
   readonly onToggle: () => void;
@@ -177,7 +184,15 @@ function SectionGroup(props: {
           onClick={props.section ? props.onOpen : props.onToggle}
           className="flex min-w-0 flex-1 items-center gap-1.5 rounded px-1 py-1 text-left text-xs font-medium text-sidebar-muted-foreground outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
         >
-          <span className="min-w-0 flex-1 truncate">{name}</span>
+          <span
+            data-section-unread={props.unread || undefined}
+            className={cn(
+              "min-w-0 flex-1 truncate",
+              props.unread && "font-semibold text-sidebar-foreground",
+            )}
+          >
+            {name}
+          </span>
           <span
             data-waiting-mark={props.waiting > 0 || undefined}
             className={cn(
@@ -291,6 +306,15 @@ type Editor = {
 
 export function SidebarProjectSections(props: SidebarProjectSectionsProps) {
   const available = Boolean(props.onOpenSpoken);
+  const localLastVisitedAtById = useUiStateStore((state) => state.threadLastVisitedAtById);
+  const isUnread = (thread: EnvironmentThreadShell) =>
+    isUnreadSidebarThread({
+      ...thread,
+      lastVisitedAt: resolveThreadLastVisitedAt(
+        thread.lastVisitedAt,
+        localLastVisitedAtById[scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id))],
+      ),
+    });
   const [editor, setEditor] = useState<Editor | null>(null);
   const [name, setName] = useState("");
   const [saving, setSaving] = useState(false);
@@ -468,6 +492,7 @@ export function SidebarProjectSections(props: SidebarProjectSectionsProps) {
             props.linkedSection.projectId === project.id &&
             (props.linkedSection.sectionId === group.id ||
               props.linkedSection.parentSectionId === group.id);
+          const collapsed = linked || reveal || revealChild ? false : group.collapsed;
           return (
             <SectionGroup
               key={group.id ?? "unsorted"}
@@ -497,11 +522,16 @@ export function SidebarProjectSections(props: SidebarProjectSectionsProps) {
                 )
               }
               waiting={waitingBySection.get(group.id) ?? 0}
+              unread={
+                collapsed &&
+                (group.threads.some(isUnread) ||
+                  children.some((child) => child.threads.some(isUnread)))
+              }
               reveal={
                 linked && props.linkedSection?.sectionId === group.id ? props.linkedSection : null
               }
               waitingReveal={reveal}
-              collapsed={linked || reveal || revealChild ? false : group.collapsed}
+              collapsed={collapsed}
               first={siblingIndex === 0}
               last={siblingIndex === siblings.length - 1}
               onOpen={() => {
