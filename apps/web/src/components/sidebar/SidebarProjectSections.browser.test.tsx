@@ -1,4 +1,4 @@
-import { DndContext } from "@dnd-kit/core";
+import { DndContext, PointerSensor, useSensor, useSensors } from "@dnd-kit/core";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/models";
 import { EnvironmentId, ProjectId, type ScopedProjectRef } from "@t3tools/contracts";
 import { useState } from "react";
@@ -55,7 +55,9 @@ function Harness({
     return true;
   };
   return (
-    <DndContext>
+    <DndContext
+      sensors={useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }))}
+    >
       <ul>
         <SidebarProjectSections
           linkedSection={linkedSection}

@@ -162,7 +162,7 @@ describe("sidebar project sections", () => {
         node.getAttribute("data-project-section"),
       );
     expect(order()).toEqual(["alpha", "zulu", "unsorted"]);
-    const source = screen.getByRole("button", { name: "Drag Zulu section" }).element();
+    const source = screen.getByRole("button", { name: "Zulu section", exact: true }).element();
     const target = screen.getByRole("button", { name: "Alpha section", exact: true }).element();
     const a = source.getBoundingClientRect(),
       b = target.getBoundingClientRect();
@@ -181,7 +181,11 @@ describe("sidebar project sections", () => {
     await act(() => source.dispatchEvent(pointer("pointerdown", a.left + 5, a.top + 5)));
     await act(() => document.dispatchEvent(pointer("pointermove", a.left + 5, a.top + 20)));
     await act(() => document.dispatchEvent(pointer("pointermove", b.left + 10, b.top + 10)));
-    await act(() => document.dispatchEvent(pointer("pointerup", b.left + 10, b.top + 10)));
+    await act(() => {
+      document.dispatchEvent(pointer("pointerup", b.left + 10, b.top + 10));
+      source.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+    });
+    await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
     await vi.waitFor(() =>
       expect(update).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -283,6 +287,15 @@ describe("sidebar project sections", () => {
     );
     expect(useUiStateStore.getState().sidebarEnvironmentScopeId).toBe(environmentId);
     expect(project.sections?.find((section) => section.id === "empty")?.collapsed).toBe(true);
+    await userEvent.click(screen.getByRole("button", { name: "Alpha section", exact: true }));
+    await expect.element(page.getByRole("dialog", { name: "Section: Alpha" })).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+    const zulu = screen.getByRole("button", { name: "Zulu section", exact: true }).element();
+    zulu.focus();
+    expect(document.activeElement).toBe(zulu);
+    await userEvent.keyboard("{Enter}");
+    await expect.element(page.getByRole("dialog", { name: "Section: Zulu" })).toBeVisible();
   });
   it.each(["folder", "project", "section"] as const)("opens %s schedules", async (menu) => {
     const sections = menu !== "folder";

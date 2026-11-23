@@ -6,14 +6,7 @@ import type {
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/models";
 import type { ScopedProjectRef, ProjectSectionSortOrder } from "@t3tools/contracts";
-import {
-  ChevronDownIcon,
-  Clock3Icon,
-  GripVerticalIcon,
-  InfoIcon,
-  MoreHorizontalIcon,
-  PlusIcon,
-} from "lucide-react";
+import { ChevronDownIcon, Clock3Icon, InfoIcon, MoreHorizontalIcon, PlusIcon } from "lucide-react";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useSectionLinkStore } from "../../sectionLinkStore";
 import { connectClientForSection, type ConnectClient } from "../../connectLinks";
@@ -162,18 +155,6 @@ function SectionGroup(props: {
         }}
         className="flex min-h-8 items-center gap-1 px-1"
       >
-        {props.section ? (
-          <Button
-            size="icon-xs"
-            variant="ghost-muted"
-            aria-label={`Drag ${name} section`}
-            disabled={!props.canUpdate}
-            {...attributes}
-            {...listeners}
-          >
-            <GripVerticalIcon aria-hidden />
-          </Button>
-        ) : null}
         <Button
           size="icon-xs"
           variant="ghost-muted"
@@ -188,6 +169,8 @@ function SectionGroup(props: {
           />
         </Button>
         <button
+          {...(props.section && props.canUpdate ? attributes : undefined)}
+          {...listeners}
           type="button"
           data-sidebar-row={id}
           aria-label={`${name} section`}
