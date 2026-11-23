@@ -353,6 +353,11 @@ describe("sidebar project sections", () => {
     using navigate = vi.spyOn(screen.router!, "navigate").mockResolvedValue(undefined);
     const openMenu = async () => {
       if (sections) {
+        if (menu === "section") {
+          await userEvent.hover(
+            screen.getByRole("button", { name: "Client section", exact: true }),
+          );
+        }
         await userEvent.click(
           screen.getByRole("button", {
             name: menu === "project" ? "Manage Schedule project project" : "Manage Client section",

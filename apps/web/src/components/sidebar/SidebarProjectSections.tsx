@@ -153,7 +153,7 @@ function SectionGroup(props: {
           headerRef.current = node;
           setDragNodeRef(node);
         }}
-        className="flex min-h-8 items-center gap-1 px-1"
+        className="group/section-header flex min-h-8 items-center gap-1 px-1"
       >
         <Button
           size="icon-xs"
@@ -190,7 +190,10 @@ function SectionGroup(props: {
           </span>
         </button>
         {props.section ? (
-          <>
+          <div
+            data-section-actions
+            className="hidden shrink-0 items-center gap-1 group-hover/section-header:flex group-focus-within/section-header:flex has-[[data-popup-open]]:flex pointer-coarse:flex"
+          >
             {props.connectClient ? (
               <SeeInConnectButton client={props.connectClient} compact />
             ) : null}
@@ -255,7 +258,7 @@ function SectionGroup(props: {
                 </MenuItem>
               </MenuPopup>
             </Menu>
-          </>
+          </div>
         ) : null}
       </div>
       {props.onNewThread ? (

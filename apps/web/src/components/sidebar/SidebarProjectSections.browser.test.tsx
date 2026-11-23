@@ -133,6 +133,9 @@ describe("project section management", () => {
       />,
     );
     for (const menu of ["Manage Workroom project", "Manage Client section"]) {
+      if (menu === "Manage Client section") {
+        await userEvent.hover(screen.getByRole("button", { name: "Client section", exact: true }));
+      }
       await userEvent.click(screen.getByRole("button", { name: menu }));
       await expect
         .element(page.getByRole("menuitem", { name: "Scheduled tasks", exact: true }))
@@ -162,12 +165,14 @@ describe("project section management", () => {
     };
     await create("Client A");
     await create("Client B");
+    await userEvent.hover(screen.getByRole("button", { name: "Client B section", exact: true }));
     await userEvent.click(screen.getByRole("button", { name: "Manage Client B section" }));
     await userEvent.click(page.getByRole("menuitem", { name: "Move section up" }));
     expect(record.mock.lastCall?.[0].map((section: ProjectSection) => section.name)).toEqual([
       "Client B",
       "Client A",
     ]);
+    await userEvent.hover(screen.getByRole("button", { name: "Client B section", exact: true }));
     await userEvent.click(screen.getByRole("button", { name: "Manage Client B section" }));
     await userEvent.click(page.getByRole("menuitem", { name: "Rename section" }));
     await userEvent.fill(page.getByRole("textbox", { name: "Section name" }), "Client C");
@@ -187,6 +192,7 @@ describe("project section management", () => {
     await expect.element(screen.getByText("Client work", { exact: true })).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Unsorted section", exact: true }));
     await expect.element(screen.getByText("Client work", { exact: true })).toBeVisible();
+    await userEvent.hover(screen.getByRole("button", { name: "Client C section", exact: true }));
     await userEvent.click(screen.getByRole("button", { name: "Manage Client C section" }));
     await userEvent.click(page.getByRole("menuitem", { name: "Delete section" }));
     await expect
@@ -223,6 +229,7 @@ describe("project section management", () => {
       expect.objectContaining({ id: "client" }),
     );
     expect(record).not.toHaveBeenCalled();
+    await userEvent.hover(screen.getByRole("button", { name: "Client section", exact: true }));
     await userEvent.click(screen.getByRole("button", { name: "Manage Client section" }));
     await userEvent.click(page.getByRole("menuitem", { name: "Create child section" }));
     await userEvent.type(page.getByRole("textbox", { name: "Section name" }), "Payables");
@@ -233,6 +240,7 @@ describe("project section management", () => {
     expect(record.mock.lastCall?.[0]).toContainEqual(
       expect.objectContaining({ name: "Payables", parentSectionId: "client" }),
     );
+    await userEvent.hover(screen.getByRole("button", { name: "Payables section", exact: true }));
     await userEvent.click(screen.getByRole("button", { name: "Manage Payables section" }));
     await expect
       .element(page.getByRole("menuitem", { name: "Create child section" }))
@@ -263,9 +271,15 @@ describe("project section management", () => {
         ]}
       />,
     );
+    await userEvent.hover(
+      screen.getByRole("button", { name: "HT FICT Fictional Roofing section", exact: true }),
+    );
     await expect
       .element(screen.getByRole("button", { name: "See HT FICT Fictional Roofing in Connect" }))
       .toBeVisible();
+    await userEvent.hover(
+      screen.getByRole("button", { name: "RSQ Sample Owner section", exact: true }),
+    );
     await expect
       .element(screen.getByRole("button", { name: "See RSQ Sample Owner in Connect" }))
       .toBeVisible();

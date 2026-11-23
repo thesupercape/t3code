@@ -178,6 +178,9 @@ describe("waiting on you", () => {
     expect(active.textContent).toContain("Asks which amount");
     expect(active.textContent).toContain("Wants your OK to reconnect");
     expect(container.textContent).toContain("Asks you a question");
+    await userEvent.hover(
+      sidebar.screen.getByRole("button", { name: "HT ITA IT Ally section", exact: true }),
+    );
     await expect
       .element(sidebar.screen.getByRole("button", { name: "About HT ITA IT Ally section" }))
       .toBeInTheDocument();
@@ -208,10 +211,14 @@ describe("waiting on you", () => {
     const { container } = sidebar.screen;
     expect(container.querySelector("[data-waiting-on-you]")).toBeNull();
     expect(container.querySelector("[data-waiting-mark]")).toBeNull();
-    for (const name of ["HT ITA IT Ally", "RSQ BSL Blue Siteworks", "HT CRM Cormorant Dental"])
+    for (const name of ["HT ITA IT Ally", "RSQ BSL Blue Siteworks", "HT CRM Cormorant Dental"]) {
+      await userEvent.hover(
+        sidebar.screen.getByRole("button", { name: `${name} section`, exact: true }),
+      );
       await expect
         .element(sidebar.screen.getByRole("button", { name: `About ${name} section` }))
         .toBeInTheDocument();
+    }
   });
 
   it("reveals the collapsed section without navigating, then opens the waiting chat", async () => {
