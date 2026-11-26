@@ -24,6 +24,8 @@ If T3 already has saved observations at
 collector run, check whether the external destination exists. Copy the old file
 only when the external destination is absent, then verify the copied sample count.
 Never replace an existing external history file with the old copy.
+After migration, check the newest sample in the external file. The old copy keeps its
+pre-migration timestamp.
 
 The first run records the percentage Codex reports at that moment. It cannot recover earlier
 observations. A 100% sample is stored only when Codex reports 0% used. If a computer is asleep or
@@ -40,6 +42,7 @@ reuses the identical archive chunk.
 
 T3 reads the active file and up to 64 archive chunks. It verifies the archive filename against
 the chunk's SHA-256 content, validates the observations, and deduplicates overlap after a crash.
+It skips the sampler's temporary archive files until their atomic rename.
 Each chunk is limited to 1,000 rows and 256 KiB. If a chunk is damaged or the archive exceeds
 these limits, the importer reports invalid history without deleting any source files. Collecting
 continues independently of the T3 importer.
@@ -62,3 +65,7 @@ The code change alone does not install a LaunchAgent. Verify each Mac's actual r
 T3 history path, and login behavior before creating or loading its plist. `launchd` runs only for
 the logged-in user, and its timer cannot observe while the Mac is powered off. Sampling resumes
 after wake or login.
+
+The collector exits after each sample, so a dash in the PID column of `launchctl list`
+is expected between runs. To check collection, compare the newest `Samples[].ObservedAt`
+in the configured output file with the sampler's success log and check its last exit status.

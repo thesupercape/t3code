@@ -24,6 +24,8 @@ const MAX_HISTORY_BYTES = 2 * 1024 * 1024;
 const MAX_ARCHIVE_BYTES = 256 * 1024;
 const MAX_ARCHIVE_FILES = 64;
 const MAX_ARCHIVE_ROWS = 1_000;
+const STAGED_ARCHIVE_NAME =
+  /^[a-f0-9]{64}\.json\.[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}\.tmp$/;
 const SOURCE = "Codex Limits saved history";
 const decodeHistoryJson = Schema.decodeUnknownEffect(
   Schema.fromJsonString(Schema.Unknown as unknown as Schema.Codec<unknown>),
@@ -134,7 +136,10 @@ export const readQuotaHistory = Effect.fn("UsageQuotaHistory.read")(
     if (current.status !== "ready") return current;
     const archiveDir = `${filePath}.archive`;
     if (!(yield* fileSystem.exists(archiveDir))) return current;
-    const names = yield* fileSystem.readDirectory(archiveDir);
+    // The sampler stages each chunk here before atomically renaming it to its final name.
+    const names = (yield* fileSystem.readDirectory(archiveDir)).filter(
+      (name) => !STAGED_ARCHIVE_NAME.test(name),
+    );
     if (
       names.length > MAX_ARCHIVE_FILES ||
       names.some((name) => !/^[a-f0-9]{64}\.json$/.test(name))

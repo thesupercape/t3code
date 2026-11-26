@@ -111,10 +111,16 @@ describe("saved quota history", () => {
       const crypto = yield* Digest.Digest;
       const name = `${Buffer.from(yield* crypto.digest(Digest.sha256, Buffer.from(archiveText))).toString("hex")}.json`;
       yield* fs.writeFileString(path.join(archiveDir, name), archiveText);
+      const staged = path.join(archiveDir, `${name}.a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11.tmp`);
+      yield* fs.writeFileString(staged, '{"Samples":[');
       expect((yield* readQuotaHistory(file)).samples.map((row) => row.observedAt)).toEqual([
         "2026-07-20T17:00:00.000Z",
         "2026-07-21T17:00:00.000Z",
       ]);
+      const unexpected = path.join(archiveDir, "unexpected.tmp");
+      yield* fs.writeFileString(unexpected, archiveText);
+      expect((yield* readQuotaHistory(file)).status).toBe("invalid");
+      yield* fs.remove(unexpected);
       yield* fs.writeFileString(path.join(archiveDir, name), `${archiveText} `);
       expect((yield* readQuotaHistory(file)).status).toBe("invalid");
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
