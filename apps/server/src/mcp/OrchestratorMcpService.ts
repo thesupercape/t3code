@@ -393,10 +393,12 @@ function advertisedModelsHint(models: ReadonlyArray<ServerProviderModel>, reques
 /** Option ids and allowed values are all a delegating agent needs; labels are UI copy. */
 function capabilityModelOption(descriptor: ProviderOptionDescriptor): OrchestratorMcpModelOption {
   const defaultValue = getProviderOptionCurrentValue(descriptor);
+  const choices =
+    descriptor.type === "boolean" ? [false, true] : descriptor.options.map((choice) => choice.id);
+  const alternatives = choices.filter((value) => value !== defaultValue);
   return {
     id: descriptor.id,
-    values:
-      descriptor.type === "boolean" ? [false, true] : descriptor.options.map((choice) => choice.id),
+    ...(alternatives.length ? { values: alternatives } : {}),
     ...(defaultValue === undefined ? {} : { default: defaultValue }),
   };
 }
@@ -2582,21 +2584,23 @@ const make = Effect.gen(function* () {
       );
       const inherited = parent?.thread.modelSelection;
       const searchTerms = input.search?.toLowerCase().split(/\s+/).filter(Boolean) ?? [];
+      const descriptors = providers
+        .find((provider) => provider.instanceId === inherited?.instanceId)
+        ?.models.find((model) => model.slug === inherited?.model)?.capabilities?.optionDescriptors;
+      const inheritedOptions = knownOptions(inherited?.options, descriptors)?.filter((option) => {
+        const descriptor = descriptors?.find((entry) => entry.id === option.id);
+        return !descriptor || option.value !== getProviderOptionCurrentValue(descriptor);
+      });
       return {
-        parentThreadId: parent?.thread.id ?? null,
-        inheritedProviderInstanceId: inherited?.instanceId ?? null,
-        inheritedModel: inherited?.model ?? null,
-        inheritedOptions:
-          knownOptions(
-            inherited?.options,
-            providers
-              .find((provider) => provider.instanceId === inherited?.instanceId)
-              ?.models.find((model) => model.slug === inherited?.model)?.capabilities
-              ?.optionDescriptors,
-          ) ?? [],
+        ...(parent && { parentThreadId: parent.thread.id }),
+        ...(inherited && {
+          inheritedProviderInstanceId: inherited.instanceId,
+          inheritedModel: inherited.model,
+        }),
+        ...(inheritedOptions?.length ? { inheritedOptions } : {}),
         runtimeMode: limits.runtimeMode,
         interactionMode: limits.interactionMode,
-        providers: providers.map((provider) => {
+        providers: providers.flatMap((provider) => {
           // Snapshots list instances any project enables; delegate_task checks the caller's project.
           const enabledForCaller =
             parent === undefined ||
@@ -2609,6 +2613,13 @@ const make = Effect.gen(function* () {
             enabledForCaller ? provider : { ...provider, enabled: false },
             orchestrationCapableInstanceIds.has(provider.instanceId),
           );
+          if (
+            !input.includeUnavailable &&
+            (!enabledForCaller ||
+              !provider.enabled ||
+              (provider.models.length === 0 && constraints.length > 0))
+          )
+            return [];
           const { listed, omitted } = listCapabilityModels({
             provider,
             preferences: settings.providerModelPreferences?.[provider.instanceId],
@@ -2624,25 +2635,28 @@ const make = Effect.gen(function* () {
           return {
             providerInstanceId: provider.instanceId,
             driverKind: provider.driver,
-            displayName: provider.displayName ?? null,
-            models: listed.map((model) => {
-              const options = model.capabilities?.optionDescriptors ?? [];
-              return {
-                id: model.slug,
-                ...(model.name.toLowerCase() === model.slug.toLowerCase()
-                  ? {}
-                  : { label: model.name }),
-                ...(options.length === 0 ? {} : { options: options.map(capabilityModelOption) }),
-              };
+            ...(provider.displayName &&
+              provider.displayName !== provider.instanceId && {
+                displayName: provider.displayName,
+              }),
+            ...(listed.length > 0 && {
+              models: listed.map((model) => {
+                const options = model.capabilities?.optionDescriptors ?? [];
+                return {
+                  id: model.slug,
+                  ...(model.name.toLowerCase() === model.slug.toLowerCase()
+                    ? {}
+                    : { label: model.name }),
+                  ...(options.length === 0 ? {} : { options: options.map(capabilityModelOption) }),
+                };
+              }),
             }),
             ...(omitted === 0 ? {} : { omittedModels: omitted }),
             ...(provider.supportedRuntimeModes === undefined ||
             provider.supportedRuntimeModes.length === 0
               ? {}
               : { runtimeModes: [...provider.supportedRuntimeModes] }),
-            canRunChildTask: constraints.length === 0,
-            canRunCrossProviderChildTask: constraints.length === 0,
-            constraints: [...constraints],
+            ...(constraints.length ? { constraints: [...constraints] } : { canRunChildTask: true }),
           };
         }),
         features: {

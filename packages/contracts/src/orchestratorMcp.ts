@@ -684,6 +684,9 @@ export type OrchestratorMcpThreadInterruptResult = typeof OrchestratorMcpThreadI
 
 export const OrchestratorMcpCapabilitiesInput = Schema.Struct({
   environmentId: OrchestratorMcpEnvironmentTarget,
+  includeUnavailable: Schema.optional(
+    Schema.Boolean.annotate({ description: "Include disabled and unusable provider instances." }),
+  ),
   search: Schema.optional(
     TrimmedNonEmptyString.check(Schema.isMaxLength(200)).annotate({
       description: "Match model ids and labels. Replaces the short list.",
@@ -694,7 +697,8 @@ export type OrchestratorMcpCapabilitiesInput = typeof OrchestratorMcpCapabilitie
 
 export const OrchestratorMcpModelOption = Schema.Struct({
   id: Schema.String,
-  values: Schema.Array(ProviderOptionSelectionValue),
+  /** Other allowed values besides the default. */
+  values: Schema.optional(Schema.Array(ProviderOptionSelectionValue)),
   default: Schema.optional(ProviderOptionSelectionValue),
 });
 export type OrchestratorMcpModelOption = typeof OrchestratorMcpModelOption.Type;
@@ -702,21 +706,23 @@ export type OrchestratorMcpModelOption = typeof OrchestratorMcpModelOption.Type;
 export const OrchestratorMcpProviderCapability = Schema.Struct({
   providerInstanceId: ProviderInstanceId,
   driverKind: ProviderDriverKind,
-  displayName: Schema.NullOr(Schema.String),
-  models: Schema.Array(
-    Schema.Struct({
-      id: Schema.String,
-      /** Omitted when it only restates the id. */
-      label: Schema.optional(Schema.String),
-      options: Schema.optional(Schema.Array(OrchestratorMcpModelOption)),
-    }),
+  displayName: Schema.optional(Schema.NullOr(Schema.String)),
+  models: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        id: Schema.String,
+        /** Omitted when it only restates the id. */
+        label: Schema.optional(Schema.String),
+        options: Schema.optional(Schema.Array(OrchestratorMcpModelOption)),
+      }),
+    ),
   ),
   /** Models left out of `models`: unlisted visible models, or matches past the cap with `search`. */
   omittedModels: Schema.optional(NonNegativeInt),
   runtimeModes: Schema.optional(Schema.Array(RuntimeMode)),
-  canRunChildTask: Schema.Boolean,
-  canRunCrossProviderChildTask: Schema.Boolean,
-  constraints: Schema.Array(Schema.String),
+  canRunChildTask: Schema.optional(Schema.Boolean),
+  canRunCrossProviderChildTask: Schema.optional(Schema.Boolean),
+  constraints: Schema.optional(Schema.Array(Schema.String)),
 });
 export type OrchestratorMcpProviderCapability = typeof OrchestratorMcpProviderCapability.Type;
 
@@ -742,9 +748,9 @@ export type OrchestratorMcpEnvironmentLinksResult =
   typeof OrchestratorMcpEnvironmentLinksResult.Type;
 
 export const OrchestratorMcpCapabilitiesResult = Schema.Struct({
-  parentThreadId: Schema.NullOr(ThreadId),
-  inheritedProviderInstanceId: Schema.NullOr(ProviderInstanceId),
-  inheritedModel: Schema.NullOr(Schema.String),
+  parentThreadId: Schema.optional(Schema.NullOr(ThreadId)),
+  inheritedProviderInstanceId: Schema.optional(Schema.NullOr(ProviderInstanceId)),
+  inheritedModel: Schema.optional(Schema.NullOr(Schema.String)),
   inheritedOptions: Schema.optional(Schema.Array(ProviderOptionSelection)),
   runtimeMode: RuntimeMode,
   interactionMode: ProviderInteractionMode,

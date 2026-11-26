@@ -1949,13 +1949,24 @@ describe("OrchestratorMcpService provider resolution", () => {
 
         yield* Effect.gen(function* () {
           const service = yield* OrchestratorMcpService.OrchestratorMcpService;
-          const capabilities = yield* service.capabilities(scope);
+          const usable = yield* service.capabilities(scope);
+          assert.isFalse(
+            usable.providers.some((entry) =>
+              [
+                projectDisabledInstanceId,
+                disabledAntigravityInstanceId,
+                disabledWithoutAdapterInstanceId,
+                forkOnlyInstanceId,
+              ].includes(entry.providerInstanceId),
+            ),
+          );
+          const capabilities = yield* service.capabilities(scope, { includeUnavailable: true });
           const byId = new Map(
             capabilities.providers.map((provider) => [provider.providerInstanceId, provider]),
           );
           for (const provider of providers) {
             assert.deepEqual(
-              byId.get(provider.instanceId)?.models.map((model) => model.id),
+              byId.get(provider.instanceId)?.models?.map((model) => model.id) ?? [],
               provider.models.map((model) => model.slug),
             );
           }
@@ -1972,12 +1983,12 @@ describe("OrchestratorMcpService provider resolution", () => {
               },
             ],
           }));
-          const refreshed = yield* service.capabilities(scope);
+          const refreshed = yield* service.capabilities(scope, { includeUnavailable: true });
           for (const provider of providers) {
             assert.deepEqual(
               refreshed.providers
                 .find((entry) => entry.providerInstanceId === provider.instanceId)
-                ?.models.map((model) => model.id),
+                ?.models?.map((model) => model.id) ?? [],
               provider.models.map((model) => model.slug),
             );
           }
@@ -1995,25 +2006,25 @@ describe("OrchestratorMcpService provider resolution", () => {
               entry!.canRunChildTask,
               `expected ${instanceId} to advertise canRunChildTask`,
             );
-            assert.isTrue(entry!.canRunCrossProviderChildTask);
-            assert.deepEqual(entry!.constraints, []);
+            assert.isUndefined(entry!.canRunCrossProviderChildTask);
+            assert.isUndefined(entry!.constraints);
           }
 
           const disabled = byId.get(disabledAntigravityInstanceId);
           assert.isDefined(disabled);
-          assert.isFalse(disabled!.canRunChildTask);
-          assert.isFalse(disabled!.canRunCrossProviderChildTask);
+          assert.isUndefined(disabled!.canRunChildTask);
+          assert.isUndefined(disabled!.canRunCrossProviderChildTask);
           assert.deepEqual(disabled!.constraints, ["Provider instance is disabled."]);
 
           const projectDisabled = byId.get(projectDisabledInstanceId);
           assert.isDefined(projectDisabled);
-          assert.isFalse(projectDisabled!.canRunChildTask);
+          assert.isUndefined(projectDisabled!.canRunChildTask);
           assert.deepEqual(projectDisabled!.constraints, ["Provider instance is disabled."]);
 
           const disabledWithoutAdapter = byId.get(disabledWithoutAdapterInstanceId);
           assert.isDefined(disabledWithoutAdapter);
-          assert.isFalse(disabledWithoutAdapter!.canRunChildTask);
-          assert.isFalse(disabledWithoutAdapter!.canRunCrossProviderChildTask);
+          assert.isUndefined(disabledWithoutAdapter!.canRunChildTask);
+          assert.isUndefined(disabledWithoutAdapter!.canRunCrossProviderChildTask);
           assert.deepEqual(disabledWithoutAdapter!.constraints, [
             "No V2 provider adapter is registered.",
             "Provider instance is disabled.",
@@ -2021,8 +2032,8 @@ describe("OrchestratorMcpService provider resolution", () => {
 
           const fork = byId.get(forkOnlyInstanceId);
           assert.isDefined(fork);
-          assert.isFalse(fork!.canRunChildTask);
-          assert.isFalse(fork!.canRunCrossProviderChildTask);
+          assert.isUndefined(fork!.canRunChildTask);
+          assert.isUndefined(fork!.canRunCrossProviderChildTask);
           assert.deepEqual(fork!.constraints, [
             "No V2 provider adapter is registered.",
             "Driver 'forkOnly' is not registered in this build.",
@@ -2115,6 +2126,12 @@ describe("OrchestratorMcpService provider resolution", () => {
                     ),
                 }),
                 ServerSettings.layerTest({
+                  providerInstances: {
+                    [opencodeInstanceId]: {
+                      driver: ProviderDriverKind.make("opencode"),
+                      enabled: true,
+                    },
+                  },
                   favorites: [
                     { provider: codexInstanceId, model: "gpt-4" },
                     { provider: opencodeInstanceId, model: "oc/m10" },
@@ -2138,7 +2155,7 @@ describe("OrchestratorMcpService provider resolution", () => {
     const listing = (capabilities: OrchestratorMcpCapabilitiesResult) =>
       capabilities.providers.map((provider) => ({
         id: provider.providerInstanceId,
-        models: provider.models.map((entry) => entry.id),
+        models: (provider.models ?? []).map((entry) => entry.id),
         omitted: provider.omittedModels ?? 0,
       }));
 
@@ -2209,14 +2226,14 @@ describe("OrchestratorMcpService provider resolution", () => {
     it.effect("describes models by id, distinct label, and option values", () =>
       Effect.gen(function* () {
         const codex = (yield* capabilitiesWith()).providers[0];
-        assert.deepEqual(codex?.models.slice(0, 4), [
+        assert.deepEqual(codex?.models?.slice(0, 4), [
           {
             id: "gpt-6",
             label: "Sol",
             options: [
-              { id: "effort", values: ["low", "high"], default: "high" },
+              { id: "effort", values: ["low"], default: "high" },
               { id: "fastMode", values: [false, true] },
-              { id: "agent", values: ["build"], default: "build" },
+              { id: "agent", default: "build" },
             ],
           },
           { id: "gpt-4" },
