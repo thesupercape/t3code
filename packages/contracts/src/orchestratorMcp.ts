@@ -684,9 +684,7 @@ export type OrchestratorMcpThreadInterruptResult = typeof OrchestratorMcpThreadI
 
 export const OrchestratorMcpCapabilitiesInput = Schema.Struct({
   environmentId: OrchestratorMcpEnvironmentTarget,
-  includeUnavailable: Schema.optional(
-    Schema.Boolean.annotate({ description: "Include disabled and unusable provider instances." }),
-  ),
+  includeUnavailable: Schema.optional(Schema.Boolean),
   search: Schema.optional(
     TrimmedNonEmptyString.check(Schema.isMaxLength(200)).annotate({
       description: "Match model ids and labels. Replaces the short list.",
@@ -720,8 +718,10 @@ export const OrchestratorMcpProviderCapability = Schema.Struct({
   /** Models left out of `models`: unlisted visible models, or matches past the cap with `search`. */
   omittedModels: Schema.optional(NonNegativeInt),
   runtimeModes: Schema.optional(Schema.Array(RuntimeMode)),
-  canRunChildTask: Schema.optional(Schema.Boolean),
-  canRunCrossProviderChildTask: Schema.optional(Schema.Boolean),
+  canRunChildTask: Schema.optional(Schema.Boolean.annotate({ description: "Default false." })),
+  canRunCrossProviderChildTask: Schema.optional(
+    Schema.Boolean.annotate({ description: "Defaults to canRunChildTask." }),
+  ),
   constraints: Schema.optional(Schema.Array(Schema.String)),
 });
 export type OrchestratorMcpProviderCapability = typeof OrchestratorMcpProviderCapability.Type;

@@ -76,7 +76,7 @@ const threadMetadataDependencies = [
 
 const OrchestratorCapabilitiesTool = Tool.make("orchestrator_capabilities", {
   description:
-    "List providers, models, options, and runtime modes for `delegate_task`. Search finds more models. Missing lists are empty, child support defaults false, cross-provider support matches child support, and option defaults are allowed values.",
+    "List child-task providers. Missing lists are empty. Child support applies across providers.",
   parameters: OrchestratorMcpCapabilitiesInput,
   success: OrchestratorMcpCapabilitiesResult,
   failure: OrchestratorMcpFailure,
