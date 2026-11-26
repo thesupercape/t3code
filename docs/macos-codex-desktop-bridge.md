@@ -108,13 +108,15 @@ reconciles the durable managed daemon with the bundled client; it does not
 enable Remote Control or expose a new network endpoint. Run `daemon version`
 again afterward and confirm that the reported daemon is running.
 
-When the provider status reports that the socket is missing, the proxy exited,
-the handshake failed, or the desktop app is not signed in, T3 marks that
-provider instance as an error. It does not start a separate stdio app-server.
-Run `app-server daemon bootstrap` and then `app-server daemon version` with the
-standalone managed Codex CLI shown above (not the desktop-bundled binary);
-confirm the output contains `"status":"running"`. If the app is not signed in,
-sign in to the desktop app as well.
+If the daemon's control socket is missing or points to a missing target, T3
+shows "Codex desktop app daemon not running - open the Codex app" and uses a
+stdio app-server to check the account and list models. Each refresh checks the
+socket again. Threads configured for the desktop bridge still need the daemon.
+
+If opening Codex does not clear the warning, or the proxy or handshake fails,
+run `app-server daemon bootstrap` and then `app-server daemon version` with the
+standalone managed Codex CLI shown above. Confirm the output contains
+`"status":"running"`. If Codex asks you to sign in, sign in to the desktop app.
 
 The desktop bridge uses the supported app-server protocol for thread reads,
 turns, streaming, and approvals. It never writes `~/.codex/sessions` files or

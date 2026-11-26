@@ -62,13 +62,13 @@ const decodeCodexSettings = Schema.decodeSync(CodexSettings);
 
 const solServiceTiers = Effect.fn("solServiceTiers")(function* (
   ultrafastEntitled: boolean,
-  desktopDaemon = false,
+  desktopDaemon: "off" | "available" | "missing" | "dangling" = "off",
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-codex-catalog-" });
   const platform = yield* HostProcess.Platform;
-  const binaryPath = path.join(dir, platform === "win32" ? "codex.cmd" : "codex");
+  const binaryPath = path.join(dir, platform === "win32" ? "codex.cmd" : "codex.cjs");
   if (platform === "win32") {
     const scriptPath = path.join(dir, "codex.cjs");
     const node = yield* HostProcess.ExecutablePath;
@@ -80,8 +80,15 @@ const solServiceTiers = Effect.fn("solServiceTiers")(function* (
   yield* fs.chmod(binaryPath, 0o755);
 
   const daemonMethods: string[] = [];
+  const useDesktopAppDaemon = desktopDaemon !== "off";
+  const socketDirectory = path.join(dir, "app-server-control");
+  const socketPath = path.join(socketDirectory, "app-server-control.sock");
+  const socketTarget = path.join(dir, "daemon-socket-target");
   let daemonPort: number | undefined;
-  if (desktopDaemon) {
+  if (useDesktopAppDaemon) {
+    yield* fs.makeDirectory(socketDirectory);
+    if (desktopDaemon === "available") yield* fs.writeFileString(socketPath, "");
+    if (desktopDaemon === "dangling") yield* fs.symlink(socketTarget, socketPath);
     const server = yield* Effect.acquireRelease(
       Effect.promise(
         () =>
@@ -163,11 +170,11 @@ const solServiceTiers = Effect.fn("solServiceTiers")(function* (
   );
 
   const { CODEX_INTERNAL_ORIGINATOR_OVERRIDE: _ambient, ...environment } = process.env;
-  const provider = yield* checkCodexProviderStatus(
+  const probe = checkCodexProviderStatus(
     decodeCodexSettings({
       binaryPath,
-      homePath: desktopDaemon ? path.join(dir, "unused-configured-home") : dir,
-      useDesktopAppDaemon: desktopDaemon,
+      homePath: useDesktopAppDaemon ? path.join(dir, "unused-configured-home") : dir,
+      useDesktopAppDaemon,
     }),
     undefined,
     {
@@ -175,8 +182,29 @@ const solServiceTiers = Effect.fn("solServiceTiers")(function* (
       FAKE_ULTRAFAST_ENTITLED: ultrafastEntitled ? "1" : "0",
       ...(daemonPort ? { FAKE_DAEMON_PORT: String(daemonPort) } : {}),
     },
-  );
-  if (desktopDaemon) {
+  ).pipe(Effect.provideService(HostProcess.Environment, { ...environment, CODEX_HOME: dir }));
+  if (desktopDaemon === "missing" || desktopDaemon === "dangling") {
+    const fallback = yield* probe;
+    assert.strictEqual(fallback.status, "warning", fallback.message);
+    assert.strictEqual(
+      fallback.message,
+      "Codex desktop app daemon not running - open the Codex app",
+    );
+    assert.strictEqual(fallback.version, "0.162.0");
+    assert.strictEqual(fallback.auth.status, "authenticated");
+    assert.include(
+      fallback.models.map((model) => model.slug),
+      "gpt-6.1-sol",
+    );
+    assert.deepStrictEqual(daemonMethods, []);
+    yield* fs.writeFileString(desktopDaemon === "dangling" ? socketTarget : socketPath, "");
+  }
+
+  const provider = yield* probe;
+  assert.strictEqual(provider.status, "ready", provider.message);
+  if (useDesktopAppDaemon) {
+    assert.isUndefined(provider.message);
+    assert.strictEqual(provider.version, "0.157.1");
     assert.include(daemonMethods, "account/read");
     assert.include(daemonMethods, "skills/list");
     assert.notInclude(daemonMethods, "model/list");
@@ -192,11 +220,24 @@ const solServiceTiers = Effect.fn("solServiceTiers")(function* (
 });
 
 it.layer(NodeServices.layer, { excludeTestServices: true })("Codex catalog discovery", (it) => {
+  it.effect.each(["missing", "dangling"] as const)(
+    "uses stdio for a %s control socket and reconnects on the next probe",
+    (socketState) =>
+      Effect.gen(function* () {
+        if (socketState === "dangling" && (yield* HostProcess.Platform) === "win32") return;
+        assert.deepStrictEqual(yield* solServiceTiers(true, socketState), [
+          "default",
+          "priority",
+          "ultrafast",
+        ]);
+      }).pipe(Effect.scoped),
+  );
+
   it.effect(
     "discovers Sol with the current CLI while keeping account and skills on the daemon",
     () =>
       Effect.gen(function* () {
-        assert.deepStrictEqual(yield* solServiceTiers(true, true), [
+        assert.deepStrictEqual(yield* solServiceTiers(true, "available"), [
           "default",
           "priority",
           "ultrafast",

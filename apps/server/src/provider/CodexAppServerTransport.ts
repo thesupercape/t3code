@@ -29,6 +29,8 @@ import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 
 export type CodexAppServerTransport = "stdio" | "desktop-daemon";
 
+export const CODEX_DESKTOP_DAEMON_CONTROL_SOCKET = "app-server-control/app-server-control.sock";
+
 export function codexWriterAppName(command: string): string | undefined {
   if (/\/ChatGPT\.app\//u.test(command)) return "ChatGPT";
   if (/\/Codex\.app\//u.test(command)) return "Codex";
@@ -161,7 +163,7 @@ export const ensureCodexDesktopDaemonStarted = Effect.fn("ensureCodexDesktopDaem
     const platform = yield* HostProcessPlatform;
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const codexHome = environment.CODEX_HOME ?? path.join(NodeOS.homedir(), ".codex");
-    const socketPath = path.join(codexHome, "app-server-control", "app-server-control.sock");
+    const socketPath = path.join(codexHome, CODEX_DESKTOP_DAEMON_CONTROL_SOCKET);
     const managedCli = yield* codexManagedCliPath(codexHome, platform);
     const runDaemonCommand = (command: "version" | "start", timeout: Duration.Input) =>
       spawner
