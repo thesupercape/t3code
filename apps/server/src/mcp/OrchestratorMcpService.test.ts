@@ -1949,6 +1949,35 @@ describe("OrchestratorMcpService provider resolution", () => {
 
         yield* Effect.gen(function* () {
           const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+          const peer = {
+            ...scope,
+            thread: undefined,
+            client: {
+              sessionId: "peer",
+              label: "Linked environment",
+              access: "read-only",
+              linked: true,
+            } as const,
+          };
+          const previous = yield* service.capabilities(peer);
+          assert.isNull(previous.parentThreadId);
+          assert.isNull(previous.inheritedProviderInstanceId);
+          assert.isNull(previous.inheritedModel);
+          assert.deepEqual(previous.inheritedOptions, []);
+          for (const entry of previous.providers) {
+            assert.property(entry, "displayName");
+            assert.isArray(entry.models);
+            assert.isArray(entry.constraints);
+            assert.isBoolean(entry.canRunChildTask);
+            assert.isBoolean(entry.canRunCrossProviderChildTask);
+          }
+          const current = yield* service.capabilities(peer, { includeUnavailable: false });
+          assert.notProperty(current, "parentThreadId");
+          assert.isFalse(
+            current.providers.some(
+              (entry) => entry.providerInstanceId === disabledAntigravityInstanceId,
+            ),
+          );
           const usable = yield* service.capabilities(scope);
           assert.isFalse(
             usable.providers.some((entry) =>

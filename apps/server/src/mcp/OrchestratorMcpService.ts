@@ -391,14 +391,17 @@ function advertisedModelsHint(models: ReadonlyArray<ServerProviderModel>, reques
 }
 
 /** Option ids and allowed values are all a delegating agent needs; labels are UI copy. */
-function capabilityModelOption(descriptor: ProviderOptionDescriptor): OrchestratorMcpModelOption {
+function capabilityModelOption(
+  descriptor: ProviderOptionDescriptor,
+  legacyPeer: boolean,
+): OrchestratorMcpModelOption {
   const defaultValue = getProviderOptionCurrentValue(descriptor);
   const choices =
     descriptor.type === "boolean" ? [false, true] : descriptor.options.map((choice) => choice.id);
-  const alternatives = choices.filter((value) => value !== defaultValue);
+  const alternatives = legacyPeer ? choices : choices.filter((value) => value !== defaultValue);
   return {
     id: descriptor.id,
-    ...(alternatives.length ? { values: alternatives } : {}),
+    ...(legacyPeer || alternatives.length ? { values: alternatives } : {}),
     ...(defaultValue === undefined ? {} : { default: defaultValue }),
   };
 }
@@ -2582,6 +2585,8 @@ const make = Effect.gen(function* () {
       const settings = yield* serverSettings.getSettings.pipe(
         Effect.mapError(() => failure("orchestration_error", "Unable to read server settings.")),
       );
+      // Older peer decoders require explicit defaults. New peers send includeUnavailable even when false.
+      const legacyPeer = scope.client?.linked === true && input.includeUnavailable === undefined;
       const inherited = parent?.thread.modelSelection;
       const searchTerms = input.search?.toLowerCase().split(/\s+/).filter(Boolean) ?? [];
       const descriptors = providers
@@ -2589,9 +2594,17 @@ const make = Effect.gen(function* () {
         ?.models.find((model) => model.slug === inherited?.model)?.capabilities?.optionDescriptors;
       const inheritedOptions = knownOptions(inherited?.options, descriptors)?.filter((option) => {
         const descriptor = descriptors?.find((entry) => entry.id === option.id);
-        return !descriptor || option.value !== getProviderOptionCurrentValue(descriptor);
+        return (
+          legacyPeer || !descriptor || option.value !== getProviderOptionCurrentValue(descriptor)
+        );
       });
       return {
+        ...(legacyPeer && {
+          parentThreadId: null,
+          inheritedProviderInstanceId: null,
+          inheritedModel: null,
+          inheritedOptions: [],
+        }),
         ...(parent && { parentThreadId: parent.thread.id }),
         ...(inherited && {
           inheritedProviderInstanceId: inherited.instanceId,
@@ -2614,6 +2627,7 @@ const make = Effect.gen(function* () {
             orchestrationCapableInstanceIds.has(provider.instanceId),
           );
           if (
+            !legacyPeer &&
             !input.includeUnavailable &&
             (!enabledForCaller ||
               !provider.enabled ||
@@ -2635,6 +2649,13 @@ const make = Effect.gen(function* () {
           return {
             providerInstanceId: provider.instanceId,
             driverKind: provider.driver,
+            ...(legacyPeer && {
+              displayName: provider.displayName ?? null,
+              models: [],
+              constraints: [...constraints],
+              canRunChildTask: constraints.length === 0,
+              canRunCrossProviderChildTask: constraints.length === 0,
+            }),
             ...(provider.displayName &&
               provider.displayName !== provider.instanceId && {
                 displayName: provider.displayName,
@@ -2647,7 +2668,11 @@ const make = Effect.gen(function* () {
                   ...(model.name.toLowerCase() === model.slug.toLowerCase()
                     ? {}
                     : { label: model.name }),
-                  ...(options.length === 0 ? {} : { options: options.map(capabilityModelOption) }),
+                  ...(options.length === 0
+                    ? {}
+                    : {
+                        options: options.map((option) => capabilityModelOption(option, legacyPeer)),
+                      }),
                 };
               }),
             }),
