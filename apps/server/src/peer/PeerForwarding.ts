@@ -95,6 +95,22 @@ const linkStorageFailure = (error: PeerLinkError) =>
 export const remoteTarget = (scope: Scope, environmentId: EnvironmentId | undefined) =>
   environmentId === scope.environmentId ? undefined : environmentId;
 
+/** A v1 peer lists its whole inventory and rejects the new flag before executing the read. */
+export function readPeerCapabilities<A, R>(
+  args: Record<string, unknown>,
+  call: (input: Record<string, unknown>) => Effect.Effect<A, OrchestratorMcpFailure, R>,
+) {
+  const { includeUnavailable = false, ...previousArgs } = args;
+  return call({ ...previousArgs, includeUnavailable }).pipe(
+    Effect.catchIf(
+      (error) =>
+        error.code === "invalid_request" &&
+        error.message.includes('Unknown argument "includeUnavailable"'),
+      () => call(previousArgs),
+    ),
+  );
+}
+
 const make = Effect.gen(function* () {
   const peers = yield* PeerMcpClient.PeerMcpClient;
   const links = yield* PeerLinks.PeerLinks;
@@ -161,7 +177,6 @@ const make = Effect.gen(function* () {
       params,
     ).pipe(Effect.mapError(unavailable))) as Record<string, unknown>;
     const { environmentId: _target, ...args } = encoded;
-    if (toolName === "orchestrator_capabilities") args.includeUnavailable ??= false;
     yield* assertWithinLinkAccess(environmentId, args.runtimeMode);
     // A pending upload lives here, so it cannot go with the call.
     if (Array.isArray(args.attachments) && args.attachments.length > 0) {
@@ -182,14 +197,18 @@ const make = Effect.gen(function* () {
             threadId: caller.id,
             title: caller.title,
           };
-    return yield* peers.call({
-      environmentId,
-      tool: toolName,
-      arguments: args,
-      limits,
-      ...(sender === undefined ? {} : { sender }),
-      success: success as Schema.Decoder<A>,
-    });
+    const call = (input: Record<string, unknown>) =>
+      peers.call({
+        environmentId,
+        tool: toolName,
+        arguments: input,
+        limits,
+        ...(sender === undefined ? {} : { sender }),
+        success: success as Schema.Decoder<A>,
+      });
+    return yield* toolName === "orchestrator_capabilities"
+      ? readPeerCapabilities(args, call)
+      : call(args);
   });
 
   const readThread: PeerForwarding["Service"]["readThread"] = (scope, environmentId, input) =>
