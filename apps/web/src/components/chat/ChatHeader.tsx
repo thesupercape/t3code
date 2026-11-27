@@ -6,11 +6,12 @@ import {
 } from "@t3tools/contracts";
 import { scopeThreadRef, scopeProjectRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
+import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { ChevronDownIcon } from "lucide-react";
+import { ArchiveIcon, ChevronDownIcon } from "lucide-react";
 import {
   memo,
   useEffect,
@@ -32,6 +33,7 @@ import { canShareWithGuestAtom } from "./guestShareAvailability";
 import { useAtomValue } from "@effect/atom-react";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
+import { useQuietThreadShell } from "../../state/entities";
 import { ProjectFavicon } from "../ProjectFavicon";
 import {
   WorkspaceBreadcrumb,
@@ -108,6 +110,7 @@ export const ChatHeader = memo(function ChatHeader({
   const breadcrumbContainerRef = useRef<HTMLDivElement>(null);
   const [collapseParentTitle, setCollapseParentTitle] = useState(false);
   const activeThreadRef = scopeThreadRef(activeThreadEnvironmentId, activeThreadId);
+  const activeThread = useQuietThreadShell(isServerThread ? activeThreadRef : null);
   const canOperateThread = useEnvironmentScope(
     activeThreadEnvironmentId,
     AuthOrchestrationOperateScope,
@@ -216,7 +219,7 @@ export const ChatHeader = memo(function ChatHeader({
       }
     });
   };
-  const { openMenu, closeMenu } = useThreadActionMenu({
+  const { openMenu, closeMenu, archive } = useThreadActionMenu({
     threadRef: isServerThread ? activeThreadRef : null,
     projectCwd: activeProjectCwd,
     onStartRename: startRename,
@@ -471,6 +474,20 @@ export const ChatHeader = memo(function ChatHeader({
           }
         >
           {activeThreadPaused ? "Resume" : "Pause"}
+        </Button>
+      ) : null}
+      {activeThread && canOperateThread ? (
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          className="shrink-0 sm:hidden"
+          aria-label="Archive thread"
+          title="Archive thread"
+          disabled={!threadRuntimeCanArchive(activeThread.runtime)}
+          onClick={() => void archive()}
+        >
+          <ArchiveIcon aria-hidden />
         </Button>
       ) : null}
       {isServerThread ? <GuestShareIndicator threadRef={activeThreadRef} /> : null}

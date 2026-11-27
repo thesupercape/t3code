@@ -1053,6 +1053,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const voiceRef = useRef<ThreadVoiceHandle>(null);
   const [isOtisDictating, setIsOtisDictating] = useState(false);
   const composerFormRef = useRef<HTMLFormElement>(null);
+  const attachmentInputRef = useRef<HTMLInputElement>(null);
+  const attachmentPickerTargetRef = useRef<string | null>(null);
   const composerSurfaceRef = useRef<HTMLDivElement>(null);
   const providerInputRejectedRef = useRef(false);
   const composerSelectLockRef = useRef(false);
@@ -1205,10 +1207,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const showComposerTopDrawer = pendingUserInputs.length > 0;
   const showCollapsedMobilePromptRow = isComposerCollapsedMobile;
   const showComposerAttachAction =
-    fileStagingLimit !== null &&
-    (!activePendingProgress ||
-      (supportsQuestionAttachments &&
-        activePendingProgress.activeQuestion?.allowCustomAnswer !== false));
+    !activePendingProgress ||
+    (supportsQuestionAttachments &&
+      activePendingProgress.activeQuestion?.allowCustomAnswer !== false);
   const composerFooterHasWideActions = activePendingProgress !== null;
 
   const editPromptFromTraits = (edit: (prompt: string) => string) => {
@@ -3442,8 +3443,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const composerAttachButton = showComposerAttachAction ? (
     <ComposerAttachButton
       otis={activeThread?.id === OTIS_THREAD_ID}
-      addComposerAttachments={addComposerAttachments}
-      focusComposer={focusComposer}
+      onChooseFiles={() => {
+        attachmentPickerTargetRef.current = attachmentTargetKey;
+        attachmentInputRef.current?.click();
+      }}
     />
   ) : null;
   return (
@@ -3534,6 +3537,24 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           onToggleMenu={toggleStashMenuStable}
         />
       </ComposerBanner.Dock>
+      {/* The phone's native picker can blur and collapse the composer before returning files. */}
+      <input
+        ref={attachmentInputRef}
+        type="file"
+        accept={fileStagingLimit === null ? "image/*" : undefined}
+        multiple
+        className="hidden"
+        onChange={(event) => {
+          const files = Array.from(event.currentTarget.files ?? []);
+          event.currentTarget.value = "";
+          const target = attachmentPickerTargetRef.current;
+          attachmentPickerTargetRef.current = null;
+          if (files.length === 0 || target !== attachmentTargetKey) return;
+          void addComposerAttachments(files).then((inserted) => {
+            if (!inserted && !isMobileViewport) focusComposer();
+          });
+        }}
+      />
       <div className="relative">
         <ComposerSurface.Main
           ref={composerMainSurfaceRef}
@@ -3556,6 +3577,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             {otisCompact ? <div className="ml-4">{composerAttachButton}</div> : null}
             {showCollapsedMobilePromptRow ? (
               <div className="flex items-center justify-between gap-2 px-3 py-2">
+                {composerAttachButton}
                 <button
                   type="button"
                   data-chat-composer-transition-prompt="true"
