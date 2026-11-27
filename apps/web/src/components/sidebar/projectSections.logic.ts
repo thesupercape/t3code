@@ -80,36 +80,6 @@ export function pinProjectSection(
   return displayed.map((s) => (s.parentSectionId === active.parentSectionId ? order[index++]! : s));
 }
 
-export function filterSectionGroups<
-  T extends {
-    readonly id: string | null;
-    readonly name: string;
-    readonly collapsed: boolean;
-    readonly parentSectionId?: string | undefined;
-    readonly threads: readonly { readonly id?: string }[];
-  },
->(groups: readonly T[], query: string, matchingThreadIds: ReadonlySet<string>): readonly T[] {
-  const folded = query.trim().toLocaleLowerCase();
-  if (!folded) return groups;
-  const matched = new Set(
-    groups.filter((g) => g.name.toLocaleLowerCase().includes(folded)).map((g) => g.id),
-  );
-  const filtered = groups.map((g) => ({
-    ...g,
-    collapsed: false,
-    threads:
-      matched.has(g.id) || (g.parentSectionId && matched.has(g.parentSectionId))
-        ? g.threads
-        : g.threads.filter((t) => matchingThreadIds.has(t.id ?? "")),
-  }));
-  const visible = new Set(
-    filtered.filter((g) => matched.has(g.id) || g.threads.length > 0).map((g) => g.id),
-  );
-  for (const g of filtered)
-    if (visible.has(g.id) && g.parentSectionId) visible.add(g.parentSectionId);
-  return filtered.filter((g) => visible.has(g.id)) as readonly T[];
-}
-
 export function withSidebarDisplayTitle<T extends { readonly title: string }>(
   thread: T,
   displayTitle: string | undefined,

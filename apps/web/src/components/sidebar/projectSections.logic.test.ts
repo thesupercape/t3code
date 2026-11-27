@@ -10,7 +10,6 @@ import {
   withSidebarDisplayTitle,
   sortProjectSections,
   pinProjectSection,
-  filterSectionGroups,
 } from "./projectSections.logic";
 
 const sections = [
@@ -89,28 +88,6 @@ describe("project sections", () => {
     ]);
   });
 
-  it("finds section names with all their chats and keeps chat matches inside their ancestors", () => {
-    const groups = groupThreadsIntoSections(
-      [
-        { id: "parent", name: "Clients", collapsed: true },
-        { id: "child", name: "Payables", collapsed: true, parentSectionId: "parent" },
-        { id: "other", name: "Other", collapsed: false },
-      ],
-      [
-        { id: "invoice", sectionId: "child", title: "November invoice" },
-        { id: "receipt", sectionId: "child", title: "Receipt" },
-        { id: "elsewhere", sectionId: "other", title: "Other work" },
-      ],
-    );
-    const sectionMatch = filterSectionGroups(groups, "payables", new Set<string>());
-    expect(sectionMatch.map((g) => g.id)).toEqual(["parent", "child"]);
-    expect(sectionMatch[1]!.threads.map((t) => t.id)).toEqual(["invoice", "receipt"]);
-    expect(sectionMatch.every((g) => !g.collapsed)).toBe(true);
-    expect(
-      filterSectionGroups(groups, "invoice", new Set(["invoice"]))[1]!.threads.map((t) => t.id),
-    ).toEqual(["invoice"]);
-    expect(filterSectionGroups(groups, "", new Set())).toBe(groups);
-  });
   it("keeps exact source titles when a live row subscription replaces its quiet shell", () => {
     const live = {
       title: "11/7 Accepted handoff",
