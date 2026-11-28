@@ -29,6 +29,7 @@ import {
   ProviderTurnId,
   RunAttemptId,
   RunId,
+  ScheduledTaskId,
   ThreadId,
   TurnItemId,
   type ServerProviderModel,
@@ -4263,16 +4264,26 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     "new-run",
     "steer",
     "start-fails",
+    "scheduled-workspace-startup",
+    "scheduled-workspace-after-progress",
+    "manual-workspace-startup",
   ] as const)("handles terminal Codex capacity failures when retries %s", (outcome) =>
     Effect.gen(function* () {
       const scenario = `capacity-${outcome}`;
       const nativeThreadId = `native-${scenario}`;
       const nativeTurnId = (attempt: number) => `${nativeThreadId}-${attempt}`;
       const prompt = "Continue the task.";
-      const capacityError = {
-        message: "Selected model is at capacity. Please try a different model.",
-        codexErrorInfo: "serverOverloaded",
-      };
+      const workspaceStartup = outcome.includes("workspace");
+      const scheduled = outcome.startsWith("scheduled-");
+      const afterProgress = outcome === "scheduled-workspace-after-progress";
+      const retryStartup = workspaceStartup && scheduled && !afterProgress;
+      const noRetry = workspaceStartup && !retryStartup;
+      const capacityError = workspaceStartup
+        ? { message: "workspace routing discovery failed", codexErrorInfo: "other" }
+        : {
+            message: "Selected model is at capacity. Please try a different model.",
+            codexErrorInfo: "serverOverloaded",
+          };
       const failureEntries = (attempt: number): Array<CodexReplay.CodexAppServerReplayEntry> => [
         {
           type: "emit_inbound",
@@ -4305,11 +4316,25 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         nativeTurnId: nativeTurnId(0),
         prompt,
       });
+      if (afterProgress) {
+        entries.push({
+          type: "emit_inbound",
+          frame: {
+            method: "item/started",
+            params: {
+              threadId: nativeThreadId,
+              turnId: nativeTurnId(0),
+              item: { type: "agentMessage", id: "started-work", text: "Reviewing mail." },
+              startedAtMs: 1782622450000,
+            },
+          },
+        });
+      }
       entries.push(
         ...(outcome === "completion-only" ? failureEntries(0).slice(1) : failureEntries(0)),
       );
       if (outcome === "completion-only") entries.push(...failureEntries(0).slice(1));
-      const retries = outcome === "exhaust" ? 5 : outcome === "stop" ? 0 : 1;
+      const retries = outcome === "exhaust" ? 5 : outcome === "stop" || noRetry ? 0 : 1;
       const steeredText = "Use the smaller change.";
       for (let attempt = 1; attempt <= retries; attempt++) {
         const start = codexReplayPreamble({
@@ -4404,6 +4429,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         if (outcome === "exhaust") entries.push(...failureEntries(attempt));
         if (
           outcome === "recover" ||
+          retryStartup ||
           outcome === "completion-only" ||
           outcome === "started-first" ||
           outcome === "stop-starting"
@@ -4486,7 +4512,20 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         attemptId: RunAttemptId.make(scenario),
         text: prompt,
       });
-      yield* harness.runtime.startTurn(turnInput);
+      yield* harness.runtime.startTurn(
+        scheduled
+          ? {
+              ...turnInput,
+              message: { ...turnInput.message, scheduledTaskId: ScheduledTaskId.make("mail") },
+            }
+          : turnInput,
+      );
+      if (noRetry) {
+        yield* harness.awaitTerminal(1);
+        assert.lengthOf(starts, 1);
+        assert.equal(harness.terminalEvents()[0]?.status, "failed");
+        return;
+      }
       for (let attempt = 1; attempt <= Math.max(retries, 1); attempt++) {
         const milestone = yield* Queue.take(milestones);
         assert.equal(milestone.type, "turn_item.updated");
@@ -4496,8 +4535,8 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         if (providerTurnId === null) return;
         assert.deepEqual(milestone.turnItem.retry, {
           attempt,
-          maxAttempts: 5,
-          retryDelayMs: Math.min(2_000 * 2 ** (attempt - 1), 30_000),
+          maxAttempts: retryStartup ? 3 : 5,
+          retryDelayMs: retryStartup ? 30_000 : Math.min(2_000 * 2 ** (attempt - 1), 30_000),
         });
         assert.isEmpty(harness.terminalEvents());
         if (outcome === "stop") {
@@ -4516,7 +4555,9 @@ describe("CodexAdapterV2 post-settle continuation", () => {
                 })
                 .pipe(Effect.forkScoped)
             : undefined;
-        yield* TestClock.adjust(Math.min(2_000 * 2 ** (attempt - 1), 30_000));
+        yield* TestClock.adjust(
+          retryStartup ? 30_000 : Math.min(2_000 * 2 ** (attempt - 1), 30_000),
+        );
         if (outcome === "stop-starting") {
           yield* Deferred.await(retryStarted);
           const stopping = yield* harness.runtime
@@ -4558,6 +4599,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       assert.equal(
         terminal?.status,
         outcome === "recover" ||
+          retryStartup ||
           outcome === "completion-only" ||
           outcome === "steer" ||
           outcome === "started-first" ||
