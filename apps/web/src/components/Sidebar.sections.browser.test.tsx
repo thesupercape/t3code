@@ -88,7 +88,7 @@ describe("sidebar project sections", () => {
         environmentId,
         projectId,
         id: ThreadId.make("payroll"),
-        title: "Payroll review",
+        title: "Zulu Payroll review",
         sectionId: "zulu",
       }),
       makeThreadFixture({
@@ -141,19 +141,28 @@ describe("sidebar project sections", () => {
     );
     await page.viewport(1024, 900);
     await using screen = await render(ui());
-    const search = screen.getByRole("combobox", { name: "Search threads" });
+    const search = screen.getByRole("combobox", { name: /search.*threads/i });
     await userEvent.fill(search, "zulu");
-    await expect.element(screen.getByRole("option", { name: /Payroll review/ })).toBeVisible();
-    await expect.element(screen.getByRole("option", { name: /Receipt filing/ })).toBeVisible();
-    expect(screen.container.querySelector('[data-project-section="zulu"]')?.textContent).toContain(
-      "Payroll review",
-    );
+    const options = screen.getByRole("listbox").getByRole("option");
+    await expect
+      .element(options.nth(0))
+      .toHaveAttribute("aria-label", "Go to section Zulu in Workroom");
+    await expect
+      .element(options.nth(1))
+      .toHaveAttribute("aria-label", "Zulu Payroll review, Workroom");
+    await expect
+      .element(screen.getByRole("option", { name: /Receipt filing/ }))
+      .not.toBeInTheDocument();
+    await userEvent.keyboard("{ArrowDown}");
+    await expect.element(options.nth(1)).toHaveAttribute("aria-selected", "true");
     await userEvent.fill(search, "payroll");
     await expect.element(screen.getByRole("option", { name: /Payroll review/ })).toBeVisible();
     await expect
       .element(screen.getByRole("option", { name: /Receipt filing/ }))
       .not.toBeInTheDocument();
-    expect(screen.container.querySelector('[data-project-section="zulu"]')).not.toBeNull();
+    await expect
+      .element(screen.getByRole("option", { name: /Go to section Zulu/ }))
+      .not.toBeInTheDocument();
     await userEvent.fill(search, "");
     await expect.element(screen.getByRole("button", { name: "Expand Zulu section" })).toBeVisible();
     expect(update).not.toHaveBeenCalled();
@@ -214,9 +223,11 @@ describe("sidebar project sections", () => {
 
     using scroll = vi.spyOn(Element.prototype, "scrollIntoView");
     await userEvent.fill(search, "zulu");
-    const header = screen.getByRole("button", { name: "Go to section Zulu", exact: true });
+    const header = screen.getByRole("option", {
+      name: "Go to section Zulu in Workroom",
+      exact: true,
+    });
     await expect.element(header).toBeVisible();
-    header.element().focus();
     await userEvent.keyboard("{Enter}");
     await vi.waitFor(() => {
       expect(screen.router!.state.location.pathname).toBe("/section/zulu");
@@ -238,14 +249,15 @@ describe("sidebar project sections", () => {
     await act(() => screen.router!.navigate({ to: "/" }));
     await expect.element(search).toHaveValue("");
     await userEvent.fill(search, "alpha");
-    await userEvent.click(screen.getByRole("button", { name: "Go to section Alpha", exact: true }));
+    await userEvent.click(
+      screen.getByRole("option", { name: "Go to section Alpha in Workroom", exact: true }),
+    );
     await vi.waitFor(() => expect(useSectionLinkStore.getState().target?.sectionId).toBe("alpha"));
     await expect.element(search).toHaveValue("");
 
     await userEvent.fill(search, "unsorted");
-    await expect.element(screen.getByText("Workroom / Unsorted", { exact: true })).toBeVisible();
     await expect
-      .element(screen.getByRole("button", { name: "Go to section Unsorted" }))
+      .element(screen.getByRole("option", { name: /Go to section Unsorted/ }))
       .not.toBeInTheDocument();
     await userEvent.click(screen.getByRole("option", { name: /Unsorted work/ }));
     await vi.waitFor(() =>
@@ -263,9 +275,8 @@ describe("sidebar project sections", () => {
     };
     await screen.rerender(ui());
     await userEvent.fill(search, "empty child");
-    await expect.element(screen.getByRole("option")).not.toBeInTheDocument();
     await userEvent.click(
-      screen.getByRole("button", { name: "Go to section Empty child", exact: true }),
+      screen.getByRole("option", { name: "Go to section Empty child in Workroom", exact: true }),
     );
     await vi.waitFor(() =>
       expect(useSectionLinkStore.getState().target).toEqual({
