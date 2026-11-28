@@ -7508,7 +7508,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                     );
                     if (!claimed) {
                       if (startup && context.hadNonUserItem)
-                        yield* finalizeCodexTurn({ ...terminal, providerRetry: state });
+                        yield* finalizeCodexTurn(terminal);
                       return;
                     }
                     // Notifications before the RPC response also take the terminalization permit.
