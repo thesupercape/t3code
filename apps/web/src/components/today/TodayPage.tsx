@@ -1,12 +1,12 @@
 /* oxlint-disable shadcn/no-unknown-classes -- These classes are defined in today.css. */
 import { Link } from "@tanstack/react-router";
 import { ArrowUpRightIcon, ChevronRightIcon } from "lucide-react";
-import type { TodayEntry } from "@t3tools/contracts";
+import type { TodayEntry, TodaySnapshot } from "@t3tools/contracts";
 import type {
   EnvironmentProject,
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/models";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { isElectron } from "../../env";
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
 import { SidebarInset, useSidebarVisibility } from "../ui/sidebar";
@@ -20,15 +20,25 @@ import {
   needsYou,
   reviewCount,
   todayHeadingDate,
+  todayDay,
   workingTimeline,
 } from "./todayLogic";
-import { ReviewAnswer, type SaveReview } from "./ReviewAnswer";
+import {
+  advanceTodayRewards,
+  initialTodayRewardState,
+  reviewProgressByClient,
+  watchedRunKey,
+} from "./rewardPolicy";
+import { recentTodayResponses } from "./todayRewardActions";
+import { ReviewAnswer } from "./ReviewAnswer";
+import { TodayRewardBurst } from "./TodayRewardBurst";
+import headerDragon from "./assets/header-dragon.webp";
 import "./today.css";
 
 const areas = [
-  { id: "needs", label: "Needs you", empty: "No requests waiting for you." },
-  { id: "working", label: "Working and scheduled", empty: "No work running or scheduled." },
-  { id: "done", label: "Done today", empty: "No finished work recorded today." },
+  { id: "needs", label: "Needs you", empty: "Nothing needs you right now 🐉" },
+  { id: "working", label: "Working and scheduled", empty: "A quiet schedule for now." },
+  { id: "done", label: "Done today", empty: "Finished work will show up here." },
 ] as const;
 
 type Props = {
@@ -39,9 +49,33 @@ type Props = {
   connected: ReadonlySet<string>;
   loading: boolean;
   now: number;
-  saveReview?: SaveReview;
+  progress?: TodaySnapshot | undefined;
+  openReview?: () => Promise<boolean>;
 };
-type RowProps = Pick<Props, "now" | "connected"> & { saveReview: SaveReview | undefined };
+type RowProps = Pick<Props, "now" | "connected"> & {
+  openReview: Props["openReview"];
+  watched: ReadonlySet<string>;
+  onWatch: (key: string) => void;
+};
+
+let rewardHistory = initialTodayRewardState;
+const openedReviewAt = new Map<string, string>();
+let watchDay = "";
+let watchedRuns: ReadonlySet<string> = new Set();
+
+function Progress({ label, value, total }: { label: string; value: number; total: number }) {
+  return (
+    <>
+      <span className="today-progress-label">{label}</span>
+      <progress
+        className="today-progress"
+        value={Math.min(value, total)}
+        max={Math.max(total, 1)}
+        aria-label={label}
+      />
+    </>
+  );
+}
 
 function RowLink({ row, connected }: { row: TodayEntry; connected: ReadonlySet<string> }) {
   const label =
@@ -91,7 +125,9 @@ function Row({
   now,
   connected,
   client,
-  saveReview,
+  openReview,
+  watched,
+  onWatch,
 }: RowProps & {
   row: TodayEntry;
   client: string;
@@ -106,6 +142,8 @@ function Row({
   const next = row.nextAt ? easternTime(row.nextAt, now) : null;
   const timeline = row.area === "working";
   const decision = row.area === "needs";
+  const run =
+    timeline && row.watchable && row.chat ? watchedRunKey(row.chat.environmentId, row.id) : null;
   const footer = timeline
     ? [row.nextAction, row.destination].filter(Boolean).join(" · ")
     : row.area === "done"
@@ -131,10 +169,14 @@ function Row({
       </div>
       {detail ? <p className="today-detail">{detail}</p> : null}
       {row.review ? (
-        <>
-          {row.nextAction ? <p className="today-detail">{row.nextAction}</p> : null}
-          <ReviewAnswer key={row.review.version} review={row.review} save={saveReview} />
-        </>
+        <ReviewAnswer
+          review={row.review}
+          due={row.nextAction}
+          open={openReview}
+          onOpen={(at) => {
+            if (row.review) openedReviewAt.set(row.review.id, at);
+          }}
+        />
       ) : null}
       {!decision && (row.machine || last || next) ? (
         <dl className="today-meta">
@@ -169,7 +211,19 @@ function Row({
       {!decision || row.chat || row.url ? (
         <div className="today-row-foot">
           {footer ? <p>{footer}</p> : null}
-          <RowLink row={row} connected={connected} />
+          <div className="today-row-actions">
+            {run ? (
+              <button
+                type="button"
+                className="today-watch"
+                aria-pressed={watched.has(run)}
+                onClick={() => onWatch(run)}
+              >
+                {watched.has(run) ? "Watching" : "Watch run"}
+              </button>
+            ) : null}
+            <RowLink row={row} connected={connected} />
+          </div>
         </div>
       ) : null}
     </article>
@@ -179,16 +233,21 @@ function Row({
 function ReviewClient({
   review,
   initiallyOpen,
+  progress,
+  tone,
   ...rowProps
 }: RowProps & {
   review: ReturnType<typeof needsYou>["reviews"][number];
   initiallyOpen: boolean;
+  progress: { start: number; answered: number } | undefined;
+  tone: number;
 }) {
   const [open, setOpen] = useState(initiallyOpen);
   const [cards, setCards] = useState<"unopened" | "shown" | "hidden">("unopened");
   return (
     <details
-      className="today-group"
+      className="today-group today-review-group"
+      data-tone={tone}
       open={open}
       onToggle={(event) => setOpen(event.currentTarget.open)}
     >
@@ -196,6 +255,15 @@ function ReviewClient({
         <ChevronRightIcon aria-hidden />
         <h3>{review.name}</h3>
         <span>{reviewCount(review.cards.length)} waiting</span>
+        {progress ? (
+          <div className="today-client-progress">
+            <Progress
+              label={`${progress.answered} of ${progress.start} answered today`}
+              value={progress.answered}
+              total={progress.start}
+            />
+          </div>
+        ) : null}
       </summary>
       <div className="today-review-client">
         <button
@@ -221,6 +289,46 @@ function ReviewClient({
 export function TodayPage(props: Props) {
   const [areaId, setArea] = useState<(typeof areas)[number]["id"]>("needs");
   const visibleSidebar = useSidebarVisibility();
+  const day = todayDay(props.now);
+  const [watched, setWatched] = useState(() =>
+    watchDay === day ? watchedRuns : new Set<string>(),
+  );
+  const [reward, setReward] = useState<ReturnType<typeof advanceTodayRewards>["reward"]>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Observe live snapshots and show newly confirmed completions.
+  useEffect(() => {
+    if (props.loading) return;
+    for (const [id, at] of openedReviewAt) {
+      if (todayDay(Date.parse(at)) !== day) openedReviewAt.delete(id);
+    }
+    const result = advanceTodayRewards(
+      rewardHistory,
+      {
+        day,
+        rows: props.rows,
+        unavailable: props.unavailable,
+        connectedEnvironmentIds: props.connected,
+        needsComplete: props.connected.size > 0,
+        ...(props.progress?.reviewProgress
+          ? { reviewProgress: props.progress.reviewProgress }
+          : {}),
+        ...(props.progress?.reviewCompletions
+          ? { reviewCompletions: props.progress.reviewCompletions }
+          : {}),
+        ...(props.progress?.dayProgress ? { dayProgress: props.progress.dayProgress } : {}),
+      },
+      {
+        watchedRunIds: watchDay === day ? watchedRuns : new Set(),
+        openedReviewAt,
+        resolvedRequestIds: recentTodayResponses(),
+      },
+    );
+    rewardHistory = result.state;
+    // oxlint-disable-next-line react/set-state-in-effect -- A confirmed live transition starts the transient reward.
+    if (result.reward) setReward(result.reward);
+  }, [day, props.rows, props.unavailable, props.connected, props.loading, props.progress]);
+  const progressByClient = reviewProgressByClient(props.progress?.reviewProgress);
+  const dayProgress = props.progress?.dayProgress;
+  const activeWatches = watchDay === day ? watched : new Set<string>();
   const area = areas.find((item) => item.id === areaId)!;
   const current = props.rows.filter((row) => row.area === areaId);
   const groups = groupBySidebar(current, props.projects, props.threads, props.now);
@@ -234,7 +342,20 @@ export function TodayPage(props: Props) {
           props.now,
         ),
   );
-  const rowProps = { now: props.now, connected: props.connected, saveReview: props.saveReview };
+  const rowProps: RowProps = {
+    now: props.now,
+    connected: props.connected,
+    openReview: props.openReview,
+    watched: activeWatches,
+    onWatch: (key) => {
+      const next = new Set(activeWatches);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      watchDay = day;
+      watchedRuns = next;
+      setWatched(next);
+    },
+  };
   return (
     <SidebarInset
       {...workspaceAreaProps("home", 1, "Today")}
@@ -245,10 +366,22 @@ export function TodayPage(props: Props) {
       <div className="today-scroll">
         <div className={visibleSidebar ? "today-page" : "today-page today-menu-inset"}>
           <header className="today-heading">
-            <h1>Today</h1>
-            <p>
-              {todayHeadingDate.format(props.now)} <span aria-hidden>·</span> Eastern time
-            </p>
+            <div className="today-heading-copy">
+              <h1>Today</h1>
+              <p>
+                {todayHeadingDate.format(props.now)} <span aria-hidden>·</span> Eastern time
+              </p>
+              {dayProgress ? (
+                <div className="today-day-progress">
+                  <Progress
+                    label={`Today: ${dayProgress.done} of ${dayProgress.total} jobs done`}
+                    value={dayProgress.done}
+                    total={dayProgress.total}
+                  />
+                </div>
+              ) : null}
+            </div>
+            <img className="today-header-dragon" src={headerDragon} alt="" />
           </header>
           <nav aria-label="Today sections" className="today-tabs">
             {areas.map((item) => (
@@ -303,6 +436,8 @@ export function TodayPage(props: Props) {
                     key={review.id}
                     {...rowProps}
                     review={review}
+                    progress={progressByClient.get(review.id)}
+                    tone={index % 3}
                     initiallyOpen={index < 3}
                   />
                 ))}
@@ -335,7 +470,12 @@ export function TodayPage(props: Props) {
               })}
             {areaId === "done" &&
               groups.map((group, index) => (
-                <details key={group.id} className="today-group" open={index < 3}>
+                <details
+                  key={group.id}
+                  className="today-group"
+                  data-tone={index % 3}
+                  open={index < 3}
+                >
                   <summary>
                     <ChevronRightIcon />
                     <h3>{group.label}</h3>
@@ -363,6 +503,7 @@ export function TodayPage(props: Props) {
           ) : null}
         </div>
       </div>
+      {reward ? <TodayRewardBurst key={reward.id} reward={reward} /> : null}
     </SidebarInset>
   );
 }

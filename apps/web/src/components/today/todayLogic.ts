@@ -9,6 +9,7 @@ import type { WaitingOnYouEntry } from "../sidebar/waitingOnYou.logic";
 const zone = "America/New_York";
 const dayMs = 86_400_000;
 const dayKey = new Intl.DateTimeFormat("en-CA", { timeZone: zone });
+export const todayDay = (now: number) => dayKey.format(now);
 const weekday = new Intl.DateTimeFormat("en-US", { timeZone: zone, weekday: "short" });
 const clock = new Intl.DateTimeFormat("en-US", {
   timeZone: zone,
@@ -75,11 +76,12 @@ export function waitingRow({ thread, since, kind, sectionId }: WaitingOnYouEntry
       webOrigin: null,
     },
     url: null,
+    ...(request ? { requestId: request.id } : {}),
   };
 }
 
 type Group = { id: string; label: string; clientName: string; rows: TodayEntry[] };
-const identity = (name: string) =>
+export const todayClientKey = (name: string) =>
   name
     .normalize("NFKC")
     .toLowerCase()
@@ -120,7 +122,7 @@ export function groupBySidebar(
       });
       remember(sections, `${project.id}:${section.id}`, id);
       for (const name of [match?.clientName, match?.name, section.name]) {
-        if (name) remember(aliases, identity(name), id);
+        if (name) remember(aliases, todayClientKey(name), id);
       }
     }
   }
@@ -132,9 +134,9 @@ export function groupBySidebar(
     const groupId = groups.has(exact)
       ? exact
       : (sections.get(`${row.projectId}:${row.sectionId}`) ??
-        (rowClient ? aliases.get(identity(rowClient)) : null));
+        (rowClient ? aliases.get(todayClientKey(rowClient)) : null));
     const client = rowClient || (row.chat || row.projectId ? "Unsorted" : "General work");
-    const id = groupId ?? `other:${identity(client)}`;
+    const id = groupId ?? `other:${todayClientKey(client)}`;
     const group = groups.get(id) ?? { id, label: client, clientName: client, rows: [] };
     group.rows.push(row);
     groups.set(id, group);
@@ -154,7 +156,7 @@ export function needsYou(groups: readonly Group[]) {
       }
       // oxlint-disable-next-line t3code/no-rpc-permission-bypass -- This field is the bookkeeping client name.
       const { client } = row;
-      const id = identity(client?.trim() || group.label);
+      const id = todayClientKey(client?.trim() || group.label);
       const review = clients.get(id) ?? { id, name: group.label, cards: [] };
       review.cards.push(row);
       clients.set(id, review);

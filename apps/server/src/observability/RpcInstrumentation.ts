@@ -242,7 +242,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.deviceDetail]: "device",
   [WS_METHODS.deviceAction]: "device",
   [WS_METHODS.subscribeDeviceState]: "device",
-  [WS_METHODS.todayReviewAnswer]: "server",
+  [WS_METHODS.todayOpenReview]: "server",
   [WS_METHODS.todayView]: "server",
   [WS_METHODS.spokenRoom]: "server",
   [WS_METHODS.spokenCommand]: "server",

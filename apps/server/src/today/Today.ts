@@ -2,16 +2,16 @@
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
-import type { TodayReviewAnswer, TodayReviewResult, TodaySnapshot } from "@t3tools/contracts";
+import type { TodaySnapshot } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as EffectSchedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import type { ServerConfig } from "../config.ts";
 import type { AuthenticatedSession } from "../auth/EnvironmentAuth.ts";
-import { readBackground, type TodaySource } from "./TodayBackground.ts";
-import { answerReview, readReview } from "./TodayReview.ts";
-import { execute, readT3, todayQuery as remoteQuery } from "./TodayT3.ts";
+import { readBackground } from "./TodayBackground.ts";
+import { readReview } from "./TodayReview.ts";
+import { easternDay, execute, readT3, todayQuery } from "./TodayT3.ts";
 
 const ELORA = "https://elora-1.taila26515.ts.net:3774";
 const MILLIE = "https://millies-macbook-pro.taila26515.ts.net";
@@ -36,14 +36,14 @@ export async function gatherToday(
     await NodeFSP.readFile(NodePath.join(config.stateDir, "environment-id"), "utf8")
   ).trim();
   const liveHome = NodePath.resolve(config.baseDir) === NodePath.join(home, ".t3");
-  const sources: [string, Promise<TodaySource>][] = [
+  const sources: [string, Promise<TodaySnapshot>][] = [
     [
       mac,
       readT3(
         (sql) => execute("/usr/bin/sqlite3", ["-readonly", config.dbPath], sql),
         { name: mac, environmentId, webOrigin: mac === "Elora" ? ELORA : MILLIE },
         now,
-      ).then((entries) => ({ entries, unavailable: [] })),
+      ),
     ],
   ];
   if (mac === "Elora" && liveHome) {
@@ -61,37 +61,53 @@ export async function gatherToday(
               "millie-codex",
               'cat "$HOME/.t3/userdata/environment-id" && printf "\\n" && /usr/bin/sqlite3 -readonly "$HOME/.t3/userdata/statev2.sqlite"',
             ],
-            remoteQuery,
+            todayQuery(now),
           );
           const newline = response.indexOf("\n");
           const peer = response.slice(0, newline).trim();
           if (!/^[a-z0-9:_-]{1,128}$/i.test(peer)) throw new Error("Millie unavailable");
-          const entries = await readT3(
+          return readT3(
             async () => response.slice(newline + 1),
             { name: "Millie", environmentId: peer, webOrigin: MILLIE },
             now,
             true,
           );
-          return { entries, unavailable: [] };
         })(),
       ],
       ["background work", readBackground()],
-      ["Dragon Review", readReview()],
+      ["Dragon Review", readReview(now)],
     );
   }
   const settled = await Promise.allSettled(sources.map(([, source]) => source));
   const entries: TodaySnapshot["entries"][number][] = [];
   const unavailable: string[] = [];
+  let reviewProgress: TodaySnapshot["reviewProgress"];
+  let reviewCompletions: TodaySnapshot["reviewCompletions"];
+  let scheduledSources = 0;
+  const dayProgress = { done: 0, total: 0 };
   settled.forEach((result, i) => {
     if (result.status === "fulfilled") {
       entries.push(...result.value.entries);
       unavailable.push(...result.value.unavailable);
+      reviewProgress ??= result.value.reviewProgress;
+      reviewCompletions ??= result.value.reviewCompletions;
+      if (result.value.dayProgress) {
+        scheduledSources++;
+        dayProgress.done += result.value.dayProgress.done;
+        dayProgress.total += result.value.dayProgress.total;
+      }
     } else {
       unavailable.push(sources[i]![0]);
     }
   });
   if (mac === "Millie" && liveHome) unavailable.push("Elora", "Dragon Review");
-  return { entries, unavailable };
+  return {
+    entries,
+    unavailable,
+    ...(reviewProgress ? { reviewProgress } : {}),
+    ...(reviewCompletions ? { reviewCompletions } : {}),
+    ...(scheduledSources === (liveHome ? 2 : 1) ? { dayProgress } : {}),
+  };
 }
 
 function todayUser(session: AuthenticatedSession) {
@@ -103,24 +119,6 @@ function todayUser(session: AuthenticatedSession) {
   );
 }
 
-export function saveTodayReview(
-  config: ServerConfig["Service"],
-  session: AuthenticatedSession,
-  input: TodayReviewAnswer,
-) {
-  return Effect.promise(async (): Promise<TodayReviewResult> => {
-    if (
-      !todayUser(session) ||
-      todayMachine() !== "Elora" ||
-      NodePath.resolve(config.baseDir) !== NodePath.join(NodeOS.homedir(), ".t3")
-    )
-      return "unavailable";
-    const result = await answerReview(input);
-    if (result === "saved" || result === "changed") todayByHome.delete(config.dbPath);
-    return result;
-  });
-}
-
 export function todayView(config: ServerConfig["Service"], session: AuthenticatedSession) {
   if (!todayUser(session))
     return Stream.succeed({ entries: [], unavailable: ["this view"] } satisfies TodaySnapshot);
@@ -130,7 +128,7 @@ export function todayView(config: ServerConfig["Service"], session: Authenticate
         const mac = todayMachine();
         if (!mac) return { entries: [], unavailable: ["this Mac"] };
         let cached = todayByHome.get(config.dbPath);
-        if (!cached || now - cached.at >= 30_000) {
+        if (!cached || now - cached.at >= 30_000 || easternDay(cached.at) !== easternDay(now)) {
           cached = {
             at: now,
             snapshot: gatherToday(config, mac, now).catch(() => ({

@@ -1,3 +1,4 @@
+import { recordTodayResponse } from "../today/todayRewardActions";
 import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
 import {
   AuthOrchestrationOperateScope,
@@ -373,6 +374,7 @@ export function usePendingThreadRequests(input: {
         ...(feedback === undefined ? {} : { feedback }),
       },
     });
+    if (result._tag === "Success") recordTodayResponse(environmentId, activeThreadId, requestId);
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);
       setThreadError(
@@ -478,6 +480,7 @@ export function usePendingThreadRequests(input: {
             : {}),
         },
       });
+      if (result._tag === "Success") recordTodayResponse(environmentId, activeThreadId, requestId);
       if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
         const error = squashAtomCommandFailure(result);
         setThreadError(
@@ -503,6 +506,7 @@ export function usePendingThreadRequests(input: {
       environmentId,
       input: { threadId: activeThreadId, requestId },
     });
+    if (result._tag === "Success") recordTodayResponse(environmentId, activeThreadId, requestId);
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);
       setThreadError(

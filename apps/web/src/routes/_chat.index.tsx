@@ -5,6 +5,7 @@ import {
   createEnvironmentRpcSubscriptionAtomFamily,
 } from "@t3tools/client-runtime/state/runtime";
 import { WS_METHODS } from "@t3tools/contracts";
+import { isElectron } from "../env";
 import { TodayPage } from "../components/today/TodayPage";
 import { waitingRow } from "../components/today/todayLogic";
 import { resolveWaitingOnYou } from "../components/sidebar/waitingOnYou.logic";
@@ -22,9 +23,9 @@ const today = createEnvironmentRpcSubscriptionAtomFamily(connectionAtomRuntime, 
   idleTtlMs: 0,
 });
 
-const reviewAnswer = createEnvironmentRpcCommand(connectionAtomRuntime, {
-  label: "today-review-answer",
-  tag: WS_METHODS.todayReviewAnswer,
+const openReview = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "today-open-review",
+  tag: WS_METHODS.todayOpenReview,
 });
 
 function TodayRoute() {
@@ -32,8 +33,8 @@ function TodayRoute() {
   const { environments, isReady } = useEnvironments();
   const now = Date.parse(useNowMinute() + ":00Z");
   const primary = usePrimaryEnvironmentId();
-  const canAnswer = useAtomValue(reviewAnswer.permissionAtom(primary));
-  const answer = useAtomCommand(reviewAnswer);
+  const canOpenReview = useAtomValue(openReview.permissionAtom(primary));
+  const open = useAtomCommand(openReview);
   const environment = environments.find((item) => item.environmentId === primary);
   const projects = useProjects();
   const threads = useVisibleThreadShells();
@@ -70,11 +71,12 @@ function TodayRoute() {
       connected={connected}
       loading={!isReady || query.isPending || (!!primary && !query.error && !query.data)}
       now={now}
-      {...(canAnswer && primary
+      progress={query.data ?? undefined}
+      {...(isElectron && canOpenReview && primary && !unavailable.has("Dragon Review")
         ? {
-            saveReview: async (input) => {
-              const result = await answer({ environmentId: primary, input });
-              return result._tag === "Success" ? result.value : "unavailable";
+            openReview: async () => {
+              const result = await open({ environmentId: primary, input: {} });
+              return result._tag === "Success" && result.value;
             },
           }
         : {})}

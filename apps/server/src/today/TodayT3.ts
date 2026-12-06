@@ -1,10 +1,15 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Uses the same read-only SQLite snapshot on each Mac.
 import * as NodeChildProcess from "node:child_process";
-import { ScheduledTaskSchedule, type TodayEntry } from "@t3tools/contracts";
+import {
+  MIN_SCHEDULED_TASK_INTERVAL_MS,
+  ScheduledTaskSchedule,
+  type TodayEntry,
+  type TodaySnapshot,
+} from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { nextScheduledRunAt } from "../scheduledTasks/Schedule.ts";
+import { isMissedFixedTimeRun, nextScheduledRunAt } from "../scheduledTasks/Schedule.ts";
 
 const decodeSchedule = Schema.decodeUnknownOption(Schema.fromJsonString(ScheduledTaskSchedule));
 const currentRuns = "('queued', 'requested', 'starting', 'running')";
@@ -20,7 +25,9 @@ const details = `
    FROM orchestration_v2_projection_messages u
    WHERE u.message_id = json_extract(r.payload_json, '$.userMessageId')) AS taskId
 `;
-export const todayQuery = `
+export function todayQuery(now: number) {
+  const cutoff = DateTime.formatIso(DateTime.makeUnsafe(now - 2 * 24 * 60 * 60_000));
+  return `
 WITH runs AS MATERIALIZED (
   SELECT ${details},
     (SELECT m.message_id FROM orchestration_v2_projection_messages m INDEXED BY orchestration_v2_projection_messages_run_idx
@@ -35,7 +42,7 @@ WITH runs AS MATERIALIZED (
   WHERE t.deleted_at IS NULL AND (
     (t.archived_at IS NULL AND r.status IN ${currentRuns}) OR
     (r.status IN ('completed', 'failed', 'cancelled', 'interrupted')
-       AND r.completed_at >= strftime('%Y-%m-%dT%H:%M:%S.000Z', 'now', '-2 days'))
+       AND r.completed_at >= '${cutoff}')
   )
 ), tasks AS (
   SELECT task_id AS id, title, project_id AS projectId, section_id AS sectionId,
@@ -53,7 +60,7 @@ SELECT json_object(
   'waiting', json((SELECT json_group_array(json_object(
     'threadId', t.thread_id, 'title', t.title, 'projectId', t.project_id,
     'sectionId', json_extract(t.payload_json, '$.sectionId'), 'createdAt', waiting.created_at,
-    'kind', waiting.kind,
+    'kind', waiting.kind, 'requestId', waiting.runtime_request_id,
     'detail', (SELECT COALESCE(NULLIF(trim(json_extract(i.payload_json, '$.questions[0].question')), ''),
       NULLIF(trim(json_extract(i.payload_json, '$.reason')), ''),
       CASE WHEN waiting.kind <> 'command' THEN NULLIF(trim(json_extract(i.payload_json, '$.prompt')), '') END)
@@ -79,6 +86,15 @@ SELECT json_object(
      'text', (SELECT substr(json_extract(m.payload_json, '$.text'), 1, 1200)
        FROM orchestration_v2_projection_messages m WHERE m.message_id = q.messageId)
    )) FROM runs q)),
+  'scheduledRequests', json((SELECT json_group_array(json_object(
+    'messageId', m.message_id, 'taskId', json_extract(m.payload_json, '$.scheduledTaskId'),
+    'runId', r.run_id, 'runStatus', r.status, 'completedAt', r.completed_at
+  )) FROM orchestration_v2_projection_messages m
+    LEFT JOIN orchestration_v2_projection_runs r ON r.run_id = m.run_id AND r.thread_id = m.thread_id
+    WHERE m.role = 'user' AND m.message_id >= 'scheduled-task-message:'
+      AND m.message_id < 'scheduled-task-message;'
+      AND substr(m.message_id, -10) = ':scheduled'
+      AND m.created_at >= '${cutoff}')),
   'tasks', json((SELECT json_group_array(json_object(
     'id', a.id, 'title', a.title, 'projectId', a.projectId, 'sectionId', a.sectionId,
     'threadId', COALESCE(t.thread_id, a.threadId), 'nextAt', a.nextAt, 'lastAt', a.lastAt,
@@ -93,6 +109,7 @@ SELECT json_object(
      LEFT JOIN orchestration_v2_projection_threads p ON p.thread_id = t.thread_id AND p.deleted_at IS NULL))
 ) AS snapshot;
 `;
+}
 
 export const EASTERN = "America/New_York";
 const localDay = new Intl.DateTimeFormat("en-CA", { timeZone: EASTERN });
@@ -151,6 +168,14 @@ type Task = {
   runProjectId: string | null;
 };
 
+type ScheduledRequest = {
+  messageId: string;
+  taskId: string | null;
+  runId: string | null;
+  runStatus: string | null;
+  completedAt: string | null;
+};
+
 function nextOccurrence(
   task: Pick<Task, "nextAt" | "lastAt">,
   schedule: ScheduledTaskSchedule | undefined,
@@ -178,9 +203,10 @@ export async function readT3(
   mac: Mac,
   now: number,
   includeWaiting = false,
-): Promise<TodayEntry[]> {
-  const data = JSON.parse(await read(todayQuery)) as {
+): Promise<Required<Pick<TodaySnapshot, "entries" | "unavailable" | "dayProgress">>> {
+  const data = JSON.parse(await read(todayQuery(now))) as {
     runs: Run[];
+    scheduledRequests: ScheduledRequest[];
     tasks: (Omit<Task, "trigger"> & { scheduleJson: string })[];
     waiting: {
       threadId: string;
@@ -190,10 +216,11 @@ export async function readT3(
       createdAt: string;
       kind: string;
       detail: string | null;
+      requestId: string;
     }[];
   };
   const easternNow = DateTime.makeZonedUnsafe(now, { timeZone: EASTERN });
-  const tasks = new Map<string, Task>(
+  const tasks = new Map(
     data.tasks.map(({ scheduleJson, ...task }) => {
       const schedule = Option.getOrUndefined(decodeSchedule(scheduleJson));
       return [
@@ -201,15 +228,18 @@ export async function readT3(
         {
           ...task,
           trigger: schedule?.type ?? null,
+          schedule,
+          dueAt: task.nextAt,
           nextAt: nextOccurrence(task, schedule, easternNow),
         },
-      ];
+      ] as const;
     }),
   );
   const waiting: TodayEntry[] = includeWaiting
     ? data.waiting.map((row) => ({
         ...emptyEntry,
         id: "remote-waiting:" + row.threadId,
+        requestId: row.requestId,
         area: "needs",
         machine: mac.name,
         title: row.title,
@@ -223,15 +253,101 @@ export async function readT3(
         chat: chatTarget(mac, row.threadId, null),
       }))
     : [];
-  return [
-    ...waiting,
-    ...data.runs.flatMap((run) =>
-      runEntry(run, mac, now, run.taskId ? tasks.get(run.taskId) : undefined),
-    ),
-    ...[...tasks.values()]
-      .filter((task) => task.nextAt !== null || task.trigger === "webhook")
-      .map((task) => taskEntry(task, mac)),
-  ];
+  const today = easternDay(now);
+  const midnight = DateTime.toEpochMillis(
+    DateTime.startOf(DateTime.add(easternNow, { days: 1 }), "day"),
+  );
+  const latestDispatch = new Map<string, number>();
+  const completed = new Map<string, { id: string; at: number }>();
+  const recordCompleted = (messageId: string, id: string, at: string | null) => {
+    const time = Date.parse(at ?? "");
+    if (!Number.isFinite(time) || time > now) return;
+    const existing = completed.get(messageId);
+    if (!existing || time < existing.at) completed.set(messageId, { id, at: time });
+  };
+
+  // A resumed run may keep the same original scheduled request. Its first
+  // successful result counts once, using the exact run that produced it.
+  for (const run of data.runs) {
+    if (run.status === "completed" && run.userMessageId)
+      recordCompleted(run.userMessageId, run.id, run.completedAt);
+  }
+  const countedRuns = new Set<string>();
+  let dispatchedToday = 0;
+  for (const request of data.scheduledRequests ?? []) {
+    const match = /:(\d+):scheduled$/.exec(request.messageId);
+    if (!match || !request.taskId) continue;
+    const dispatchedAt = Number(match[1]);
+    if (!Number.isFinite(dispatchedAt) || dispatchedAt > now) continue;
+    latestDispatch.set(
+      request.taskId,
+      Math.max(latestDispatch.get(request.taskId) ?? 0, dispatchedAt),
+    );
+    if (easternDay(dispatchedAt) !== today) continue;
+    dispatchedToday++;
+    if (request.runStatus === "completed" && request.runId)
+      recordCompleted(request.messageId, request.runId, request.completedAt);
+    const result = completed.get(request.messageId);
+    if (result) countedRuns.add(result.id);
+  }
+  let remainingToday = 0;
+  for (const task of tasks.values()) {
+    remainingToday += remainingOccurrences(task, easternNow, midnight, latestDispatch.get(task.id));
+  }
+  return {
+    entries: [
+      ...waiting,
+      ...data.runs.flatMap((run) =>
+        runEntry(
+          run,
+          mac,
+          now,
+          run.taskId ? tasks.get(run.taskId) : undefined,
+          countedRuns.has(run.id),
+        ),
+      ),
+      ...[...tasks.values()]
+        .filter((task) => task.nextAt !== null || task.trigger === "webhook")
+        .map((task) => taskEntry(task, mac)),
+    ],
+    unavailable: [],
+    dayProgress: { done: countedRuns.size, total: dispatchedToday + remainingToday },
+  };
+}
+
+function remainingOccurrences(
+  task: Pick<Task, "lastAt" | "nextAt"> & {
+    dueAt: string | null;
+    schedule: ScheduledTaskSchedule | undefined;
+  },
+  now: DateTime.Zoned,
+  midnight: number,
+  lastDispatch: number | undefined,
+): number {
+  const { schedule } = task;
+  if (!schedule || schedule.type === "webhook") return 0;
+  const nowMs = DateTime.toEpochMillis(now);
+  const storedDue = Date.parse(task.dueAt ?? "");
+  const currentSlotDispatched =
+    lastDispatch !== undefined &&
+    lastDispatch === Date.parse(task.lastAt ?? "") &&
+    storedDue <= lastDispatch;
+  const nextAt = Date.parse(task.nextAt ?? "");
+  if (schedule.type === "interval") {
+    const interval = Math.max(schedule.everyMs, MIN_SCHEDULED_TASK_INTERVAL_MS);
+    // The scheduler advances this slot just after publishing the dispatch.
+    const first = Math.max(nowMs, currentSlotDispatched ? lastDispatch + interval : nextAt);
+    return first < midnight ? Math.ceil((midnight - first) / interval) : 0;
+  }
+  const due =
+    schedule.type === "fixed_time" &&
+    !currentSlotDispatched &&
+    Number.isFinite(storedDue) &&
+    storedDue <= nowMs &&
+    !isMissedFixedTimeRun(schedule, DateTime.makeUnsafe(storedDue), now)
+      ? storedDue
+      : nextAt;
+  return Number.isFinite(due) && due < midnight && easternDay(due) === easternDay(nowMs) ? 1 : 0;
 }
 
 export const emptyEntry = {
@@ -304,10 +420,17 @@ export function plainResult(text: string | null): string {
   return "The result is in the final reply";
 }
 
-function runEntry(run: Run, mac: Mac, now: number, task: Task | undefined): TodayEntry[] {
+function runEntry(
+  run: Run,
+  mac: Mac,
+  now: number,
+  task: Task | undefined,
+  countsTowardDay: boolean,
+): TodayEntry[] {
   const common = {
     ...emptyEntry,
     id: run.id,
+    watchable: true,
     machine: mac.name,
     title: run.title,
     projectId: run.projectId,
@@ -347,6 +470,7 @@ function runEntry(run: Run, mac: Mac, now: number, task: Task | undefined): Toda
     {
       ...common,
       area: "done",
+      ...(countsTowardDay ? { countsTowardDay: true } : {}),
       status: "Finished",
       lastAt: run.completedAt,
       detail: plainResult(run.text),

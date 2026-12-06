@@ -67,7 +67,7 @@ describe("Today schedules", () => {
         },
       ],
     };
-    const entries = await readT3(async () => JSON.stringify(snapshot), mac, Date.parse(now));
+    const { entries } = await readT3(async () => JSON.stringify(snapshot), mac, Date.parse(now));
     expect(entries).toMatchObject([
       { id: "schedule:fixed", nextAt, detail: null },
       { id: "schedule:interval", nextAt: intervalAt },
@@ -80,7 +80,7 @@ describe("Today schedules", () => {
       const now = "2026-12-06T14:00:00.000Z";
       const future = "2026-12-06T15:00:00.000Z";
       const past = "2026-12-06T13:00:00.000Z";
-      const userMessageId = "scheduled-task-message:dispatching:occurrence";
+      const userMessageId = `scheduled-task-message:dispatching:${Date.parse(past)}:scheduled`;
       for (const { id, enabled, runAt, nextAt, lastAt, status } of [
         {
           id: "disabled",
@@ -174,14 +174,16 @@ describe("Today schedules", () => {
         updated_at: past,
         payload_json: '{"scheduledTaskId":"dispatching"}',
       })}`;
-      const [row] = yield* sql.unsafe<{ snapshot: string }>(todayQuery);
-      const entries = yield* Effect.promise(() =>
+      const [row] = yield* sql.unsafe<{ snapshot: string }>(todayQuery(Date.parse(now)));
+      const { entries, dayProgress } = yield* Effect.promise(() =>
         readT3(async () => row!.snapshot, mac, Date.parse(now)),
       );
+      expect(dayProgress).toEqual({ done: 0, total: 3 });
       expect(entries.toSorted((left, right) => left.id.localeCompare(right.id))).toMatchObject([
         {
           id: "active-run",
           status: "Running",
+          watchable: true,
           nextAt: null,
           chat: { threadId: "thread", messageId: userMessageId },
         },
@@ -189,5 +191,129 @@ describe("Today schedules", () => {
         { id: "schedule:still-due", nextAt: past },
       ]);
     }).pipe(Effect.provide(Sqlite.layerMemory)),
+  );
+
+  it("counts each real scheduled occurrence and remaining interval slot once", async () => {
+    const now = "2026-12-07T02:25:00.000Z";
+    const active = "2026-12-07T02:20:00.000Z";
+    const taskId = "hourly";
+    const run = (id: string, at: string, status: string, trigger = "scheduled") => ({
+      id,
+      threadId: "thread",
+      title: "Hourly",
+      taskId,
+      status,
+      requestedAt: at,
+      completedAt: status === "completed" ? now : null,
+      userMessageId: `scheduled-task-message:${taskId}:${Date.parse(at)}:${trigger}`,
+      messageId: "message:" + id,
+    });
+    const runs = [
+      run("completed", "2026-12-06T23:20:00.000Z", "completed"),
+      run("failed", "2026-12-07T00:20:00.000Z", "failed"),
+      run("cancelled", "2026-12-07T01:20:00.000Z", "cancelled"),
+      run("active", active, "running"),
+      run("manual", "2026-12-06T22:00:00.000Z", "completed", "manual"),
+      run("yesterday", "2026-12-06T04:59:59.000Z", "completed"),
+    ];
+    const continuation = {
+      ...runs[1]!,
+      id: "resumed",
+      messageId: "message:resumed",
+      status: "completed",
+      completedAt: now,
+    };
+    const pendingAt = Date.parse("2026-12-07T02:23:00.000Z");
+    const result = await readT3(
+      async () =>
+        JSON.stringify({
+          runs: [...runs, continuation],
+          waiting: [
+            { threadId: "waiting", requestId: "exact-request", kind: "user_input", detail: null },
+          ],
+          scheduledRequests: [
+            ...runs
+              .filter((entry) => entry.userMessageId.endsWith(":scheduled"))
+              .map((entry) => ({
+                messageId: entry.userMessageId,
+                taskId,
+                runId: entry.id,
+                runStatus: entry.status,
+                completedAt: entry.completedAt,
+              })),
+            {
+              messageId: `scheduled-task-message:separate:${pendingAt}:scheduled`,
+              taskId: "separate",
+              runId: null,
+              runStatus: null,
+              completedAt: null,
+            },
+          ],
+          tasks: [
+            {
+              id: taskId,
+              title: "Hourly",
+              status: "running",
+              scheduleJson: '{"type":"interval","everyMs":3600000}',
+              nextAt: active,
+              lastAt: active,
+            },
+          ],
+        }),
+      mac,
+      Date.parse(now),
+      true,
+    );
+    expect(result.dayProgress).toEqual({ done: 2, total: 7 });
+    expect(result.entries.find((entry) => entry.id === "completed")).toMatchObject({
+      watchable: true,
+      countsTowardDay: true,
+      chat: { threadId: "thread", messageId: "message:completed" },
+    });
+    expect(result.entries.find((entry) => entry.id === "manual")).toMatchObject({
+      watchable: true,
+      chat: { threadId: "thread", messageId: "message:manual" },
+    });
+    expect(result.entries.find((entry) => entry.id === "resumed")).toMatchObject({
+      countsTowardDay: true,
+      chat: { threadId: "thread", messageId: "message:resumed" },
+    });
+    expect(result.entries.find((entry) => entry.id === "manual")).not.toHaveProperty(
+      "countsTowardDay",
+    );
+    expect(result.entries.find((entry) => entry.id === "schedule:" + taskId)).not.toHaveProperty(
+      "watchable",
+    );
+    expect(result.entries.find((entry) => entry.id === "remote-waiting:waiting")).toMatchObject({
+      requestId: "exact-request",
+    });
+  });
+
+  it.each([
+    ["2026-03-08T05:00:00Z", "2026-03-08T06:00:00Z", 22],
+    ["2026-11-01T04:00:00Z", "2026-11-01T05:00:00Z", 24],
+  ])(
+    "counts hourly occurrences through the Eastern daylight-saving change at %s",
+    async (now, nextAt, total) => {
+      const { dayProgress } = await readT3(
+        async () =>
+          JSON.stringify({
+            runs: [],
+            waiting: [],
+            scheduledRequests: [],
+            tasks: [
+              {
+                id: "interval",
+                status: "never",
+                scheduleJson: '{"type":"interval","everyMs":3600000}',
+                nextAt,
+              },
+            ],
+          }),
+        mac,
+        Date.parse(now),
+      );
+      expect(dayProgress).toEqual({ done: 0, total });
+    },
   );
 });
