@@ -1,6 +1,6 @@
 // @effect-diagnostics globalFetch:off nodeBuiltinImport:off -- The internal Desk bridge is loopback-only.
-import { homedir } from "node:os";
-import { join } from "node:path";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
 import type { TodayEntry, TodayReviewAnswer, TodayReviewResult } from "@t3tools/contracts";
 import { emptyEntry, execute } from "./TodayT3.ts";
 import type { TodaySource } from "./TodayBackground.ts";
@@ -86,11 +86,11 @@ export async function readReview(): Promise<TodaySource> {
           noteRequired: choice.k === "mine" || Boolean(choice.note),
         })),
         facts: [
-          ...(card.facts ?? []).map(([name, value]) => `${name} — ${value}`),
+          ...(card.facts ?? []).map(([name, value]) => `${name} · ${value}`),
           ...(card.rows ?? []).map((row) =>
             row
               .map((value, index) =>
-                card.cols?.[index] ? `${card.cols[index]} — ${value}` : value,
+                card.cols?.[index] ? `${card.cols[index]} · ${value}` : value,
               )
               .join(" · "),
           ),
@@ -142,7 +142,7 @@ export async function answerReview(input: TodayReviewAnswer): Promise<TodayRevie
     if (!card || card.version !== input.version || prior?.choice) return "changed";
     const choice = choicesFor(card).find((option) => option.k === input.choice);
     if (!choice || ((choice.note || choice.k === "mine") && !input.note.trim())) return "invalid";
-    const home = homedir();
+    const home = NodeOS.homedir();
     const request = {
       card: card.id,
       client: card.client,
@@ -163,8 +163,8 @@ export async function answerReview(input: TodayReviewAnswer): Promise<TodayRevie
         "-B",
         "-c",
         submit,
-        join(home, "Codex_Workroom/Automation_Harnesses/fix_review"),
-        join(home, "Library/Logs/otis-pair"),
+        NodePath.join(home, "Codex_Workroom/Automation_Harnesses/fix_review"),
+        NodePath.join(home, "Library/Logs/otis-pair"),
       ],
       JSON.stringify(request),
     ).catch(() => "");

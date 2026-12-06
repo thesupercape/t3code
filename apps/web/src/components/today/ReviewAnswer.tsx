@@ -1,3 +1,4 @@
+/* oxlint-disable shadcn/no-unknown-classes -- These classes are defined in today.css. */
 import type { TodayEntry, TodayReviewAnswer, TodayReviewResult } from "@t3tools/contracts";
 import { useId, useState } from "react";
 
@@ -33,8 +34,8 @@ export function ReviewAnswer({
       <summary>Review and answer</summary>
       {review.facts.length ? (
         <ul>
-          {review.facts.map((fact, i) => (
-            <li key={i}>{fact}</li>
+          {[...new Set(review.facts)].map((fact) => (
+            <li key={fact}>{fact}</li>
           ))}
         </ul>
       ) : null}

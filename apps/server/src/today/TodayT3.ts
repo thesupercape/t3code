@@ -1,5 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Uses the same read-only SQLite snapshot on each Mac.
-import { execFile } from "node:child_process";
+import * as NodeChildProcess from "node:child_process";
 import type { TodayEntry } from "@t3tools/contracts";
 
 const currentRuns = "('queued', 'requested', 'starting', 'running')";
@@ -96,7 +96,7 @@ export function easternDay(at: number | Date) {
 
 export function execute(file: string, args: readonly string[], input?: string): Promise<string> {
   return new Promise((resolve, reject) => {
-    const child = execFile(
+    const child = NodeChildProcess.execFile(
       file,
       [...args],
       { timeout: 8_000, maxBuffer: 8 * 1024 * 1024 },
@@ -253,7 +253,7 @@ export function plainResult(text: string | null): string {
       sentence &&
       sentence.length >= 24 &&
       sentence.length <= 300 &&
-      !/^(I['’]ll\b|https?:)|\b(?:tokens?|quota|model|profiles?)\b|[\/\\]{2}|\|.*\|/i.test(sentence)
+      !/^(I['’]ll\b|https?:)|\b(?:tokens?|quota|model|profiles?)\b|[/\\]{2}|\|.*\|/i.test(sentence)
     ) {
       return sentence.replace(/[.!?]+$/, "");
     }

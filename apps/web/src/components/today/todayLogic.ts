@@ -77,7 +77,7 @@ export function waitingRow({ thread, since, kind, sectionId }: WaitingOnYouEntry
   };
 }
 
-type Group = { id: string; label: string; client: string; rows: TodayEntry[] };
+type Group = { id: string; label: string; clientName: string; rows: TodayEntry[] };
 const identity = (name: string) =>
   name
     .normalize("NFKC")
@@ -114,7 +114,7 @@ export function groupBySidebar(
       groups.set(id, {
         id,
         label: section.name,
-        client: match?.clientName ?? match?.name ?? section.name,
+        clientName: match?.clientName ?? match?.name ?? section.name,
         rows: [],
       });
       remember(sections, `${project.id}:${section.id}`, id);
@@ -124,14 +124,16 @@ export function groupBySidebar(
     }
   }
   for (const row of rows) {
+    // oxlint-disable-next-line t3code/no-rpc-permission-bypass -- This field is the bookkeeping client name.
+    const { client: rowClient } = row;
     const exact = `${row.chat?.environmentId}:${row.projectId}:${row.sectionId}`;
     const groupId = groups.has(exact)
       ? exact
       : (sections.get(`${row.projectId}:${row.sectionId}`) ??
-        (row.client ? aliases.get(identity(row.client)) : null));
-    const client = row.client ?? (row.chat || row.projectId ? "Unsorted" : "General work");
+        (rowClient ? aliases.get(identity(rowClient)) : null));
+    const client = rowClient ?? (row.chat || row.projectId ? "Unsorted" : "General work");
     const id = groupId ?? `other:${identity(client)}`;
-    const group = groups.get(id) ?? { id, label: client, client, rows: [] };
+    const group = groups.get(id) ?? { id, label: client, clientName: client, rows: [] };
     group.rows.push(row);
     groups.set(id, group);
   }

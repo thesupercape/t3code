@@ -9,6 +9,7 @@ import { TodayPage } from "../components/today/TodayPage";
 import { waitingRow } from "../components/today/todayLogic";
 import { resolveWaitingOnYou } from "../components/sidebar/waitingOnYou.logic";
 import { HostedEmptyState } from "../components/HostedEmptyState";
+import { useNowMinute } from "../hooks/useNowMinute";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { useProjects, useVisibleThreadShells } from "../state/entities";
 import { useEnvironments, usePrimaryEnvironmentId } from "../state/environments";
@@ -29,6 +30,7 @@ const reviewAnswer = createEnvironmentRpcCommand(connectionAtomRuntime, {
 function TodayRoute() {
   const { authGateState } = Route.useRouteContext();
   const { environments, isReady } = useEnvironments();
+  const now = Date.parse(useNowMinute() + ":00Z");
   const primary = usePrimaryEnvironmentId();
   const canAnswer = useAtomValue(reviewAnswer.permissionAtom(primary));
   const answer = useAtomCommand(reviewAnswer);
@@ -67,7 +69,7 @@ function TodayRoute() {
       unavailable={[...unavailable]}
       connected={connected}
       loading={!isReady || query.isPending || (!!primary && !query.error && !query.data)}
-      now={Date.now()}
+      now={now}
       {...(canAnswer && primary
         ? {
             saveReview: async (input) => {

@@ -1,3 +1,4 @@
+/* oxlint-disable shadcn/no-unknown-classes -- These classes are defined in today.css. */
 import { Link } from "@tanstack/react-router";
 import { ArrowUpRightIcon, ChevronRightIcon } from "lucide-react";
 import type { TodayEntry } from "@t3tools/contracts";
@@ -85,9 +86,11 @@ function Row({
   client: string;
   saveReview: SaveReview | undefined;
 }) {
+  // oxlint-disable-next-line t3code/no-rpc-permission-bypass -- This field is the bookkeeping client name.
+  const { client: rowClient } = row;
   const detail =
     row.area === "done"
-      ? `${row.client ?? client}: ${row.detail}. See ${row.destination.toLowerCase()}.`
+      ? `${rowClient ?? client}: ${row.detail}. See ${row.destination.toLowerCase()}.`
       : row.detail;
   return (
     <article className="today-row">
@@ -207,7 +210,7 @@ export function TodayPage(props: Props) {
                       row={row}
                       now={props.now}
                       connected={props.connected}
-                      client={group.client}
+                      client={group.clientName}
                       saveReview={props.saveReview}
                     />
                   ))}

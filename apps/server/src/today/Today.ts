@@ -1,7 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off -- This adapter identifies the private workstation and runs fixed read-only commands.
-import { readFile } from "node:fs/promises";
-import { homedir, hostname, userInfo } from "node:os";
-import { join, resolve } from "node:path";
+import * as NodeFSP from "node:fs/promises";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
 import type { TodayReviewAnswer, TodayReviewResult, TodaySnapshot } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
@@ -18,8 +18,8 @@ const MILLIE = "https://millies-macbook-pro.taila26515.ts.net";
 const todayByHome = new Map<string, { at: number; snapshot: Promise<TodaySnapshot> }>();
 
 export function todayMachine() {
-  const host = hostname().toLowerCase();
-  const user = userInfo().username;
+  const host = NodeOS.hostname().toLowerCase();
+  const user = NodeOS.userInfo().username;
   if (host === "elora.local" && user === "christinesmith") return "Elora";
   if ((host === "millie.local" || host === "millies-macbook-pro.local") && user === "millie")
     return "Millie";
@@ -31,9 +31,11 @@ export async function gatherToday(
   mac: "Elora" | "Millie",
   now: number,
 ): Promise<TodaySnapshot> {
-  const home = homedir();
-  const environmentId = (await readFile(join(config.stateDir, "environment-id"), "utf8")).trim();
-  const liveHome = resolve(config.baseDir) === join(home, ".t3");
+  const home = NodeOS.homedir();
+  const environmentId = (
+    await NodeFSP.readFile(NodePath.join(config.stateDir, "environment-id"), "utf8")
+  ).trim();
+  const liveHome = NodePath.resolve(config.baseDir) === NodePath.join(home, ".t3");
   const sources: [string, Promise<TodaySource>][] = [
     [
       mac,
@@ -110,7 +112,7 @@ export function saveTodayReview(
     if (
       !todayUser(session) ||
       todayMachine() !== "Elora" ||
-      resolve(config.baseDir) !== join(homedir(), ".t3")
+      NodePath.resolve(config.baseDir) !== NodePath.join(NodeOS.homedir(), ".t3")
     )
       return "unavailable";
     const result = await answerReview(input);
