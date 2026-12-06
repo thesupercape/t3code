@@ -475,3 +475,219 @@
     outline: 1px solid ButtonText;
   }
 }
+
+.today-my-clients {
+  display: grid;
+  gap: 0.65rem;
+  margin-bottom: 1rem;
+  padding: 0.85rem;
+  border: 1px solid var(--today-line);
+  border-radius: 1rem;
+  background: var(--today-panel);
+  box-shadow: var(--today-shadow);
+}
+.today-pins-heading,
+.today-pin-actions,
+.today-pin-controls,
+.today-pin-colors,
+.today-pin-links {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+.today-pins-heading {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+.today-pins-heading h2 {
+  font: 600 1.55rem/1.15 var(--today-display);
+}
+.today-pins-heading h2 span {
+  font-size: 0.85em;
+  color: var(--today-muted);
+}
+.today-my-clients .today-open,
+.today-pin-review .today-open {
+  min-height: 2.75rem;
+  white-space: normal;
+}
+.today-pin-actions img {
+  inline-size: 1.5rem;
+  block-size: 1.5rem;
+  object-fit: contain;
+}
+.today-pin-list {
+  display: grid;
+  gap: 0.45rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.today-pin {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.4rem 0.75rem;
+  padding: 0.6rem 0.65rem 0.6rem 0.75rem;
+  border: 1px solid var(--today-line);
+  border-inline-start: 4px solid var(--pin-dot);
+  border-radius: 0.75rem;
+  background: var(--today-paper);
+}
+.today-pin[data-color="orange"] {
+  background: color-mix(in srgb, var(--pin-tint) 57%, var(--today-panel));
+}
+.today-pin [data-color="green"],
+.today-pin[data-color="green"] {
+  --pin-dot: #348060;
+  --pin-tint: #dcefe5;
+  --pin-text: #1d5540;
+}
+.today-pin [data-color="yellow"],
+.today-pin[data-color="yellow"] {
+  --pin-dot: #b68a20;
+  --pin-tint: #f8edc6;
+  --pin-text: #6b4d04;
+}
+.today-pin [data-color="orange"],
+.today-pin[data-color="orange"] {
+  --pin-dot: #c56724;
+  --pin-tint: #fce8d6;
+  --pin-text: #803c12;
+}
+.dark .today-pin [data-color="green"],
+.dark .today-pin[data-color="green"] {
+  --pin-dot: #8bd4ae;
+  --pin-tint: #273d32;
+  --pin-text: #b0e4c7;
+}
+.dark .today-pin [data-color="yellow"],
+.dark .today-pin[data-color="yellow"] {
+  --pin-dot: #e6bd54;
+  --pin-tint: #44371a;
+  --pin-text: #f4d686;
+}
+.dark .today-pin [data-color="orange"],
+.dark .today-pin[data-color="orange"] {
+  --pin-dot: #f3a769;
+  --pin-tint: #503123;
+  --pin-text: #fac49c;
+}
+.today-pin-copy h3 {
+  overflow-wrap: anywhere;
+  font-size: 0.98rem;
+  font-weight: 700;
+}
+.today-pin-copy h3 img {
+  display: inline-block;
+  width: 1.15rem;
+  height: 1.15rem;
+  object-fit: contain;
+  vertical-align: text-bottom;
+}
+.today-pin-copy p,
+.today-pins-empty,
+.today-pin-no-chat {
+  font-size: 0.78rem;
+  color: var(--today-muted);
+}
+.today-pin-controls,
+.today-pin-links {
+  flex-wrap: wrap;
+}
+.today-pin-colors button,
+.today-unpin {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.32rem;
+  min-width: 2.75rem;
+  min-height: 2.75rem;
+  padding-inline: 0.5rem;
+  border: 1px solid transparent;
+  border-radius: 0.55rem;
+  color: var(--today-muted);
+  font-size: 0.78rem;
+  font-weight: 650;
+  cursor: pointer;
+}
+.today-pin-colors button span {
+  inline-size: 0.59rem;
+  block-size: 0.59rem;
+  border-radius: 100%;
+  background: var(--pin-dot);
+}
+.today-pin-colors button[aria-pressed="true"] {
+  border-color: var(--pin-dot);
+  color: var(--pin-text);
+  background: var(--pin-tint);
+}
+.today-pin-colors button:hover,
+.today-unpin:hover {
+  border-color: var(--today-line);
+  color: var(--today-ink);
+}
+.today-unpin svg {
+  width: 1rem;
+  height: 1rem;
+}
+.today-pin-picker,
+.today-dragon-picker {
+  display: grid;
+  gap: 0.45rem;
+  padding: 0.6rem;
+  border: 1px solid var(--today-line);
+  border-radius: 0.75rem;
+  background: var(--today-paper);
+}
+.today-pin-picker h3,
+.today-pin-picker summary {
+  font-size: 0.88rem;
+  font-weight: 640;
+}
+.today-pin-picker summary {
+  min-height: 2.75rem;
+  padding-block: 0.7rem;
+  cursor: pointer;
+}
+.today-pin-choices,
+.today-dragon-picker {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+.today-dragon-picker button {
+  flex-direction: column;
+  min-width: 7.5rem;
+  padding: 0.5rem;
+}
+.today-dragon-picker button[aria-pressed="true"] {
+  border-color: var(--today-accent);
+}
+.today-dragon-picker img {
+  inline-size: 3.1rem;
+  block-size: 3.1rem;
+  object-fit: contain;
+}
+.today-pin-review {
+  margin-block-end: 1rem;
+}
+@media (max-width: 640px) {
+  .today-my-clients {
+    padding: 0.65rem;
+  }
+  .today-pin-controls {
+    display: grid;
+    width: 100%;
+    gap: 0;
+  }
+  .today-pin-colors button {
+    flex: 1;
+  }
+  .today-pin-links .today-open {
+    flex: 1;
+    justify-content: center;
+  }
+}

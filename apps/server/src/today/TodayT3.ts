@@ -6,6 +6,7 @@ import {
   type TodayEntry,
   type TodaySnapshot,
 } from "@t3tools/contracts";
+import { clientActivity, clientActivityQuery, type ClientActivity } from "./TodayClients.ts";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -86,6 +87,7 @@ SELECT json_object(
      'text', (SELECT substr(json_extract(m.payload_json, '$.text'), 1, 1200)
        FROM orchestration_v2_projection_messages m WHERE m.message_id = q.messageId)
    )) FROM runs q)),
+  ${clientActivityQuery},
   'scheduledRequests', json((SELECT json_group_array(json_object(
     'messageId', m.message_id, 'taskId', json_extract(m.payload_json, '$.scheduledTaskId'),
     'runId', r.run_id, 'runStatus', r.status, 'completedAt', r.completed_at
@@ -203,8 +205,12 @@ export async function readT3(
   mac: Mac,
   now: number,
   includeWaiting = false,
-): Promise<Required<Pick<TodaySnapshot, "entries" | "unavailable" | "dayProgress">>> {
-  const data = JSON.parse(await read(todayQuery(now))) as {
+): Promise<
+  Required<Pick<TodaySnapshot, "entries" | "unavailable" | "dayProgress" | "clients">> & {
+    clientByThread: ReadonlyMap<string, string>;
+  }
+> {
+  const data = JSON.parse(await read(todayQuery(now))) as ClientActivity & {
     runs: Run[];
     scheduledRequests: ScheduledRequest[];
     tasks: (Omit<Task, "trigger"> & { scheduleJson: string })[];
@@ -311,6 +317,7 @@ export async function readT3(
         .map((task) => taskEntry(task, mac)),
     ],
     unavailable: [],
+    ...clientActivity(data, mac),
     dayProgress: { done: countedRuns.size, total: dispatchedToday + remainingToday },
   };
 }

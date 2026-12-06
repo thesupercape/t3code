@@ -317,3 +317,76 @@ describe("Today schedules", () => {
     },
   );
 });
+
+describe("Today client chats", () => {
+  it.effect("jumps to the latest work in the active client section", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const early = "2026-12-05T12:00:00.000Z";
+      const recent = "2026-12-06T12:00:00.000Z";
+      const newer = "2026-12-06T13:00:00.000Z";
+      const now = "2026-12-06T14:00:00.000Z";
+      yield* sql`INSERT INTO projection_projects ${sql.insert({
+        project_id: "project",
+        title: "Clients",
+        workspace_root: "/work",
+        scripts_json: "[]",
+        created_at: early,
+        updated_at: early,
+        sections_json: JSON.stringify([
+          { id: "alpha", name: "HT AL Alpha", collapsed: false },
+          { id: "alpha-child", name: "Bank work", parentSectionId: "alpha", collapsed: false },
+          { id: "beta", name: "HT BE Beta", collapsed: false },
+        ]),
+      })}`;
+      for (const [id, section, activity, archived, settled, deleted] of [
+        ["older", "alpha", early, false, false, false],
+        ["latest", "alpha-child", recent, false, false, false],
+        ["archived", "alpha", newer, true, false, false],
+        ["settled", "alpha", newer, false, true, false],
+        ["deleted", "alpha", now, false, false, true],
+        ["beta", "beta", newer, false, false, false],
+      ] as const) {
+        yield* sql`INSERT INTO orchestration_v2_projection_threads ${sql.insert({
+          thread_id: id,
+          title: id,
+          project_id: "project",
+          default_provider: "codex",
+          runtime_mode: "full-access",
+          interaction_mode: "default",
+          created_at: early,
+          updated_at: id === "older" ? now : activity,
+          archived_at: archived ? activity : null,
+          deleted_at: deleted ? activity : null,
+          payload_json: JSON.stringify({
+            sectionId: section,
+            settledOverride: settled ? "settled" : null,
+          }),
+        })}`;
+        yield* sql`INSERT INTO orchestration_v2_projection_messages ${sql.insert({
+          message_id: "message-" + id,
+          thread_id: id,
+          role: "user",
+          streaming: 0,
+          created_at: activity,
+          updated_at: activity,
+          payload_json: "{}",
+        })}`;
+      }
+      const [row] = yield* sql.unsafe<{ snapshot: string }>(todayQuery(Date.parse(now)));
+      const { clients } = yield* Effect.promise(() =>
+        readT3(async () => row!.snapshot, mac, Date.parse(now)),
+      );
+      expect(clients).toMatchObject([
+        {
+          key: "code:HT AL",
+          name: "HT AL Alpha",
+          lastAt: newer,
+          chatAt: recent,
+          chat: { threadId: "latest" },
+        },
+        { key: "code:HT BE", chat: { threadId: "beta" } },
+      ]);
+    }).pipe(Effect.provide(Sqlite.layerMemory)),
+  );
+});

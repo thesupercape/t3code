@@ -1,12 +1,12 @@
 /* oxlint-disable shadcn/no-unknown-classes -- These classes are defined in today.css. */
 import { Link } from "@tanstack/react-router";
 import { ArrowUpRightIcon, ChevronRightIcon } from "lucide-react";
-import type { TodayEntry, TodaySnapshot } from "@t3tools/contracts";
+import type { TodayEntry, TodayPreferencesChange, TodaySnapshot } from "@t3tools/contracts";
 import type {
   EnvironmentProject,
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/models";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { isElectron } from "../../env";
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
 import { SidebarInset, useSidebarVisibility } from "../ui/sidebar";
@@ -32,7 +32,10 @@ import {
 import { recentTodayResponses } from "./todayRewardActions";
 import { ReviewAnswer } from "./ReviewAnswer";
 import { TodayRewardBurst } from "./TodayRewardBurst";
-import headerDragon from "./assets/header-dragon.webp";
+import { MyClients } from "./MyClients";
+import { myClients } from "./todayPinnedClients";
+import { todayDragons } from "./todayDragons";
+import { useTodayGamepad } from "./useTodayGamepad";
 import "./today.css";
 
 const areas = [
@@ -51,6 +54,7 @@ type Props = {
   now: number;
   progress?: TodaySnapshot | undefined;
   openReview?: () => Promise<boolean>;
+  onPreferencesChange?: (change: TodayPreferencesChange) => Promise<boolean>;
 };
 type RowProps = Pick<Props, "now" | "connected"> & {
   openReview: Props["openReview"];
@@ -286,9 +290,26 @@ function ReviewClient({
   );
 }
 
+function focusClientReview(element: HTMLHeadingElement | null) {
+  element?.focus();
+}
+
 export function TodayPage(props: Props) {
   const [areaId, setArea] = useState<(typeof areas)[number]["id"]>("needs");
   const visibleSidebar = useSidebarVisibility();
+  const [clientReviewKey, setClientReview] = useState<string | null>(null);
+  const reviewTrigger = useRef<HTMLElement | null>(null);
+  const gamepadRoot = useRef<HTMLDivElement>(null);
+  useTodayGamepad(gamepadRoot);
+  const clientReview = clientReviewKey
+    ? myClients(
+        props.progress?.clients ?? [],
+        props.progress?.preferences,
+        props.rows,
+        props.now,
+      ).pins.find((pin) => pin.key === clientReviewKey)
+    : undefined;
+  const dragon = todayDragons[props.progress?.preferences?.dragon ?? "egg"];
   const day = todayDay(props.now);
   const [watched, setWatched] = useState(() =>
     watchDay === day ? watchedRuns : new Set<string>(),
@@ -363,7 +384,7 @@ export function TodayPage(props: Props) {
       className="h-dvh min-w-0 overflow-hidden"
     >
       {isElectron ? <WorkspacePageHeader electron /> : null}
-      <div className="today-scroll">
+      <div className="today-scroll" ref={gamepadRoot}>
         <div className={visibleSidebar ? "today-page" : "today-page today-menu-inset"}>
           <header className="today-heading">
             <div className="today-heading-copy">
@@ -381,8 +402,60 @@ export function TodayPage(props: Props) {
                 </div>
               ) : null}
             </div>
-            <img className="today-header-dragon" src={headerDragon} alt="" />
+            <img className="today-header-dragon" src={dragon.header} alt="" />
           </header>
+          <MyClients
+            snapshot={props.progress}
+            rows={props.rows}
+            now={props.now}
+            connected={props.connected}
+            onChange={props.onPreferencesChange}
+            onReview={(key) => {
+              reviewTrigger.current =
+                document.activeElement instanceof HTMLElement ? document.activeElement : null;
+              setClientReview(key);
+            }}
+          />
+          {clientReview ? (
+            <section
+              className="today-groups today-pin-review"
+              aria-labelledby="today-pin-review-heading"
+            >
+              <div className="today-pins-heading">
+                <h2
+                  id="today-pin-review-heading"
+                  tabIndex={-1}
+                  key={clientReview.key}
+                  ref={focusClientReview}
+                >
+                  Dragon Review <span>· {clientReview.name}</span>
+                </h2>
+                <button
+                  type="button"
+                  className="today-open"
+                  onClick={() => {
+                    setClientReview(null);
+                    reviewTrigger.current?.focus();
+                  }}
+                >
+                  Back to My clients
+                </button>
+              </div>
+              {clientReview.questions.length ? (
+                <div className="today-group">
+                  {clientReview.questions.map((row) => (
+                    <Row key={row.id} {...rowProps} row={row} client={clientReview.name} />
+                  ))}
+                </div>
+              ) : (
+                <p className="today-empty">
+                  {props.unavailable.includes("Dragon Review")
+                    ? "Dragon Review is unavailable right now."
+                    : "No open review questions."}
+                </p>
+              )}
+            </section>
+          ) : null}
           <nav aria-label="Today sections" className="today-tabs">
             {areas.map((item) => (
               <button
@@ -503,7 +576,9 @@ export function TodayPage(props: Props) {
           ) : null}
         </div>
       </div>
-      {reward ? <TodayRewardBurst key={reward.id} reward={reward} /> : null}
+      {reward ? (
+        <TodayRewardBurst key={reward.id} reward={reward} dragon={dragon.portrait} />
+      ) : null}
     </SidebarInset>
   );
 }

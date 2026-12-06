@@ -1,6 +1,5 @@
 /* oxlint-disable shadcn/no-unknown-classes -- These classes are defined in rewardBurst.css. */
 import { useEffect, useRef, useState, type CSSProperties } from "react";
-import babyDragon from "./assets/baby-dragon.webp";
 import type { TodayReward } from "./rewardPolicy";
 import "./rewardBurst.css";
 
@@ -57,7 +56,7 @@ function drawGlitter(canvas: HTMLCanvasElement, duration: number, milestone: boo
   return () => window.cancelAnimationFrame(animation);
 }
 
-export function TodayRewardBurst({ reward }: { reward: TodayReward }) {
+export function TodayRewardBurst({ reward, dragon }: { reward: TodayReward; dragon: string }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [visible, setVisible] = useState(true);
   const duration = reward.milestone ? 1850 : 1450;
@@ -87,7 +86,7 @@ export function TodayRewardBurst({ reward }: { reward: TodayReward }) {
       style={{ "--today-reward-time": `${duration}ms` } as CSSProperties}
       role="status"
     >
-      <img className="today-reward-dragon" src={babyDragon} alt="" />
+      <img className="today-reward-dragon" src={dragon} alt="" />
       <canvas aria-hidden className="today-reward-glitter" ref={canvasRef} />
       <span aria-hidden className="today-reward-static">
         ✦

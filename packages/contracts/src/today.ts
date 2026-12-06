@@ -46,9 +46,42 @@ export const TodayEntry = Schema.Struct({
 });
 export type TodayEntry = typeof TodayEntry.Type;
 
+export const TodayClientStatus = Schema.Literals(["green", "yellow", "orange"]);
+export type TodayClientStatus = typeof TodayClientStatus.Type;
+export const TodayDragon = Schema.Literals(["egg", "lavender"]);
+export type TodayDragon = typeof TodayDragon.Type;
+const ClientKey = Text.check(Schema.isMinLength(1), Schema.isMaxLength(300));
+const TodayPin = Schema.Struct({ key: ClientKey, name: Text, color: TodayClientStatus });
+export const TodayPreferences = Schema.Struct({
+  revision: Schema.Int,
+  pins: Schema.Array(TodayPin),
+  dragon: TodayDragon,
+});
+export type TodayPreferences = typeof TodayPreferences.Type;
+export const TodayPreferencesChange = Schema.Union([
+  Schema.Struct({ action: Schema.Literal("pin"), key: ClientKey }),
+  Schema.Struct({ action: Schema.Literal("unpin"), key: ClientKey }),
+  Schema.Struct({ action: Schema.Literal("color"), key: ClientKey, color: TodayClientStatus }),
+  Schema.Struct({ action: Schema.Literal("dragon"), dragon: TodayDragon }),
+]);
+export type TodayPreferencesChange = typeof TodayPreferencesChange.Type;
+
+const TodayClient = Schema.Struct({
+  key: ClientKey,
+  name: Text,
+  aliases: Schema.Array(Text),
+  sections: Schema.Array(Schema.Struct({ environmentId: Text, projectId: Text, sectionId: Text })),
+  lastAt: MaybeText,
+  chatAt: MaybeText,
+  chat: Schema.NullOr(TodayChat),
+});
+export type TodayClient = typeof TodayClient.Type;
+
 export const TodaySnapshot = Schema.Struct({
   entries: Schema.Array(TodayEntry),
   unavailable: Schema.Array(Text),
+  clients: Schema.optionalKey(Schema.Array(TodayClient)),
+  preferences: Schema.optionalKey(TodayPreferences),
   reviewProgress: Schema.optionalKey(
     Schema.Array(Schema.Struct({ client: Text, start: Schema.Int, answered: Schema.Int })),
   ),

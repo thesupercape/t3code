@@ -117,7 +117,7 @@ import { RpcGroup, RpcSerialization, RpcServer } from "effect/rpc";
 import * as CheckpointDiffQuery from "./checkpointing/CheckpointDiffQuery.ts";
 import * as NativeChildWorkQuery from "./orchestration-v2/NativeChildWorkQuery.ts";
 import * as ServerConfig from "./config.ts";
-import { todayView } from "./today/Today.ts";
+import { setTodayPreferences, todayView } from "./today/Today.ts";
 import { openTodayReview } from "./today/TodayReviewLink.ts";
 import * as EnvironmentTheme from "./environmentTheme.ts";
 import * as Keybindings from "./keybindings.ts";
@@ -2362,6 +2362,8 @@ export const layerWsRpc = (
             Effect.andThen(scheduledTasks.getWebhookDelivery(input)),
           ),
         [WS_METHODS.todayView]: () => todayView(config, currentSession),
+        [WS_METHODS.todaySetPreferences]: (input) =>
+          setTodayPreferences(config, currentSession, input),
         [WS_METHODS.todayOpenReview]: () => openTodayReview(config, currentSession),
         [WS_METHODS.spokenRoom]: (input) => spoken.view(input),
         [WS_METHODS.spokenCommand]: (input) => spoken.command(input),

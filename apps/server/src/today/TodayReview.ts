@@ -22,6 +22,7 @@ type ReviewCards = {
   cards: ReviewCard[];
   decide: ReviewCard[];
   originals: ReviewCard[];
+  chats?: Record<string, { client?: string; thread?: string } | null>;
 };
 type Answer = {
   card: string;
@@ -52,12 +53,17 @@ function isAnswered(answer: Answer | undefined) {
   return Boolean(answer?.choice && answer.choice !== "withdrawn");
 }
 
-export async function readReview(now: number): Promise<ReviewSnapshot> {
+export async function readReview(now: number) {
   const [data, answers] = await Promise.all([
     readDesk<ReviewCards>("cards"),
     readDesk<ReviewAnswers>("answers"),
   ]);
-  return reviewSnapshot(data, answers, now);
+  const reviewChats = Object.values(data.chats ?? {}).flatMap((chat) =>
+    typeof chat?.thread === "string" && typeof chat.client === "string"
+      ? [{ client: chat.client, thread: chat.thread }]
+      : [],
+  );
+  return { ...reviewSnapshot(data, answers, now), reviewChats };
 }
 
 export function reviewSnapshot(

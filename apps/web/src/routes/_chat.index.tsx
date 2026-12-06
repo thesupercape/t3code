@@ -1,10 +1,11 @@
+import { useState } from "react";
 import { useAtomValue } from "@effect/atom-react";
 import { createFileRoute } from "@tanstack/react-router";
 import {
   createEnvironmentRpcCommand,
   createEnvironmentRpcSubscriptionAtomFamily,
 } from "@t3tools/client-runtime/state/runtime";
-import { WS_METHODS } from "@t3tools/contracts";
+import { WS_METHODS, type TodayPreferences } from "@t3tools/contracts";
 import { isElectron } from "../env";
 import { TodayPage } from "../components/today/TodayPage";
 import { waitingRow } from "../components/today/todayLogic";
@@ -28,6 +29,11 @@ const openReview = createEnvironmentRpcCommand(connectionAtomRuntime, {
   tag: WS_METHODS.todayOpenReview,
 });
 
+const setPreferences = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "today-set-preferences",
+  tag: WS_METHODS.todaySetPreferences,
+});
+
 function TodayRoute() {
   const { authGateState } = Route.useRouteContext();
   const { environments, isReady } = useEnvironments();
@@ -35,6 +41,9 @@ function TodayRoute() {
   const primary = usePrimaryEnvironmentId();
   const canOpenReview = useAtomValue(openReview.permissionAtom(primary));
   const open = useAtomCommand(openReview);
+  const canSetPreferences = useAtomValue(setPreferences.permissionAtom(primary));
+  const save = useAtomCommand(setPreferences);
+  const [saved, setSaved] = useState<{ environmentId: string; preferences: TodayPreferences }>();
   const environment = environments.find((item) => item.environmentId === primary);
   const projects = useProjects();
   const threads = useVisibleThreadShells();
@@ -62,8 +71,15 @@ function TodayRoute() {
   ) {
     unavailable.add(environment?.label.includes("Millie") ? "Millie" : "Elora");
   }
+  const snapshot = query.data;
+  const local = saved?.environmentId === primary ? saved?.preferences : undefined;
+  const preferences =
+    local && local.revision > (snapshot?.preferences?.revision ?? -1)
+      ? local
+      : snapshot?.preferences;
   return (
     <TodayPage
+      key={primary}
       rows={rows}
       projects={projects}
       threads={threads}
@@ -71,7 +87,23 @@ function TodayRoute() {
       connected={connected}
       loading={!isReady || query.isPending || (!!primary && !query.error && !query.data)}
       now={now}
-      progress={query.data ?? undefined}
+      progress={snapshot ? { ...snapshot, ...(preferences ? { preferences } : {}) } : undefined}
+      {...(canSetPreferences && primary && connected.has(primary)
+        ? {
+            onPreferencesChange: async (change) => {
+              const result = await save({ environmentId: primary, input: change });
+              if (result._tag !== "Success" || !result.value) return false;
+              const preferences = result.value;
+              setSaved((previous) =>
+                previous?.environmentId === primary &&
+                previous.preferences.revision > preferences.revision
+                  ? previous
+                  : { environmentId: primary, preferences },
+              );
+              return true;
+            },
+          }
+        : {})}
       {...(isElectron && canOpenReview && primary && !unavailable.has("Dragon Review")
         ? {
             openReview: async () => {

@@ -2,13 +2,15 @@
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
-import type { TodaySnapshot } from "@t3tools/contracts";
+import type { TodayClient, TodayPreferencesChange, TodaySnapshot } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as EffectSchedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import type { ServerConfig } from "../config.ts";
 import type { AuthenticatedSession } from "../auth/EnvironmentAuth.ts";
+import { addReviewAliases, mergeTodayClients } from "./TodayClients.ts";
+import { readTodayPreferences, saveTodayPreferences } from "./TodayPreferences.ts";
 import { readBackground } from "./TodayBackground.ts";
 import { readReview } from "./TodayReview.ts";
 import { easternDay, execute, readT3, todayQuery } from "./TodayT3.ts";
@@ -36,7 +38,11 @@ export async function gatherToday(
     await NodeFSP.readFile(NodePath.join(config.stateDir, "environment-id"), "utf8")
   ).trim();
   const liveHome = NodePath.resolve(config.baseDir) === NodePath.join(home, ".t3");
-  const sources: [string, Promise<TodaySnapshot>][] = [
+  type Source = TodaySnapshot & {
+    clientByThread?: ReadonlyMap<string, string>;
+    reviewChats?: readonly { client: string; thread: string }[];
+  };
+  const sources: [string, Promise<Source>][] = [
     [
       mac,
       readT3(
@@ -81,6 +87,9 @@ export async function gatherToday(
   const settled = await Promise.allSettled(sources.map(([, source]) => source));
   const entries: TodaySnapshot["entries"][number][] = [];
   const unavailable: string[] = [];
+  const clients: TodayClient[] = [];
+  const threadMaps: ReadonlyMap<string, string>[] = [];
+  let reviewChats: NonNullable<Source["reviewChats"]> = [];
   let reviewProgress: TodaySnapshot["reviewProgress"];
   let reviewCompletions: TodaySnapshot["reviewCompletions"];
   let scheduledSources = 0;
@@ -88,6 +97,9 @@ export async function gatherToday(
   settled.forEach((result, i) => {
     if (result.status === "fulfilled") {
       entries.push(...result.value.entries);
+      clients.push(...(result.value.clients ?? []));
+      if (result.value.clientByThread) threadMaps.push(result.value.clientByThread);
+      if (result.value.reviewChats) reviewChats = result.value.reviewChats;
       unavailable.push(...result.value.unavailable);
       reviewProgress ??= result.value.reviewProgress;
       reviewCompletions ??= result.value.reviewCompletions;
@@ -104,6 +116,7 @@ export async function gatherToday(
   return {
     entries,
     unavailable,
+    clients: addReviewAliases(mergeTodayClients(clients), threadMaps, reviewChats),
     ...(reviewProgress ? { reviewProgress } : {}),
     ...(reviewCompletions ? { reviewCompletions } : {}),
     ...(scheduledSources === (liveHome ? 2 : 1) ? { dayProgress } : {}),
@@ -119,6 +132,38 @@ function todayUser(session: AuthenticatedSession) {
   );
 }
 
+function cachedToday(config: ServerConfig["Service"], mac: "Elora" | "Millie", now: number) {
+  let cached = todayByHome.get(config.dbPath);
+  if (!cached || now - cached.at >= 30_000 || easternDay(cached.at) !== easternDay(now)) {
+    cached = {
+      at: now,
+      snapshot: gatherToday(config, mac, now).catch(() => ({ entries: [], unavailable: [mac] })),
+    };
+    todayByHome.set(config.dbPath, cached);
+  }
+  return cached.snapshot;
+}
+
+export function setTodayPreferences(
+  config: ServerConfig["Service"],
+  session: AuthenticatedSession,
+  change: TodayPreferencesChange,
+) {
+  return Effect.flatMap(Clock.currentTimeMillis, (now) =>
+    Effect.promise(async () => {
+      const mac = todayMachine();
+      if (!mac || !todayUser(session)) return null;
+      try {
+        const clients =
+          change.action === "pin" ? (await cachedToday(config, mac, now)).clients : [];
+        return await saveTodayPreferences(config.stateDir, change, clients ?? []);
+      } catch {
+        return null;
+      }
+    }),
+  );
+}
+
 export function todayView(config: ServerConfig["Service"], session: AuthenticatedSession) {
   if (!todayUser(session))
     return Stream.succeed({ entries: [], unavailable: ["this view"] } satisfies TodaySnapshot);
@@ -127,22 +172,22 @@ export function todayView(config: ServerConfig["Service"], session: Authenticate
       Effect.promise(async (): Promise<TodaySnapshot> => {
         const mac = todayMachine();
         if (!mac) return { entries: [], unavailable: ["this Mac"] };
-        let cached = todayByHome.get(config.dbPath);
-        if (!cached || now - cached.at >= 30_000 || easternDay(cached.at) !== easternDay(now)) {
-          cached = {
-            at: now,
-            snapshot: gatherToday(config, mac, now).catch(() => ({
-              entries: [],
-              unavailable: [mac],
-            })),
-          };
-          todayByHome.set(config.dbPath, cached);
-        }
-        return cached.snapshot;
+        const [snapshot, preferences] = await Promise.all([
+          cachedToday(config, mac, now),
+          readTodayPreferences(config.stateDir).catch(() => null),
+        ]);
+        return preferences
+          ? { ...snapshot, preferences }
+          : { ...snapshot, unavailable: [...snapshot.unavailable, "My clients preferences"] };
       }),
     ),
   ).pipe(Stream.schedule(EffectSchedule.spaced("30 seconds")));
   return session.subject === "desktop-bootstrap"
-    ? Stream.unwrap(Effect.logInfo("Desktop opened Today").pipe(Effect.as(snapshots)))
+    ? Stream.unwrap(
+        Effect.logInfo("Desktop opened Today").pipe(
+          Effect.withSpan("Today.desktopOpened"),
+          Effect.as(snapshots),
+        ),
+      )
     : snapshots;
 }

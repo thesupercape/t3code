@@ -1,4 +1,4 @@
-import { TodaySnapshot } from "./today.ts";
+import { TodayPreferences, TodayPreferencesChange, TodaySnapshot } from "./today.ts";
 import { SpokenRoomView, SpokenRoomRequest, SpokenCommand } from "./spoken.ts";
 import { UsageReportInput, UsageReport } from "./usage.ts";
 import {
@@ -543,6 +543,7 @@ export const WS_METHODS = {
   serverProbe: "server.probe",
   todayView: "today.view",
   todayOpenReview: "today.openReview",
+  todaySetPreferences: "today.setPreferences",
   spokenRoom: "spoken.room",
   spokenCommand: "spoken.command",
   serverGetConfig: "server.getConfig",
@@ -2243,6 +2244,10 @@ export const WsRpcGroup = RpcGroup.make(
     payload: Schema.Struct({}),
     success: TodaySnapshot,
     stream: true,
+  }),
+  Rpc.make(WS_METHODS.todaySetPreferences, {
+    payload: TodayPreferencesChange,
+    success: Schema.NullOr(TodayPreferences),
   }),
   Rpc.make(WS_METHODS.todayOpenReview, {
     payload: Schema.Struct({}),
