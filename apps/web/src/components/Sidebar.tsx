@@ -3560,6 +3560,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         className="min-h-full"
         fixedHeader={
           <SidebarGroup className="z-[1]">
+            <SidebarMenuButton
+              onClick={() => {
+                if (isMobile) setOpenMobile(false);
+                void router.navigate({ to: "/" });
+              }}
+            >
+              <Clock3Icon aria-hidden />
+              <span>Today</span>
+            </SidebarMenuButton>
             {otisEnabled ? (
               <OtisButton environmentId={primaryEnvironmentId} onOpen={navigateToThread} />
             ) : null}

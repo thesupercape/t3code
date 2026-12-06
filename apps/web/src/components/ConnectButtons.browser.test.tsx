@@ -20,7 +20,7 @@ vi.mock(import("../state/session"), async (importOriginal) => ({
   readEnvironmentScope: () => true,
 }));
 vi.mock(import("~/hooks/useThreadActionMenu"), () => ({
-  useThreadActionMenu: () => ({ openMenu: () => {}, closeMenu: () => {} }),
+  useThreadActionMenu: () => ({ openMenu: () => {}, closeMenu: () => {}, archive: async () => {} }),
 }));
 
 import { render } from "../../test/render";

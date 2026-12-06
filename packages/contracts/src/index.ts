@@ -82,3 +82,5 @@ export * from "./resetCheck.ts";
 export * from "./communityCheck.ts";
 export * from "./codexDesktop.ts";
 export * from "./speech.ts";
+export * from "./today.ts";
+export * from "./connectClientSection.ts";

@@ -117,6 +117,7 @@ import { RpcGroup, RpcSerialization, RpcServer } from "effect/rpc";
 import * as CheckpointDiffQuery from "./checkpointing/CheckpointDiffQuery.ts";
 import * as NativeChildWorkQuery from "./orchestration-v2/NativeChildWorkQuery.ts";
 import * as ServerConfig from "./config.ts";
+import { saveTodayReview, todayView } from "./today/Today.ts";
 import * as EnvironmentTheme from "./environmentTheme.ts";
 import * as Keybindings from "./keybindings.ts";
 import * as ExternalLauncher from "./process/externalLauncher.ts";
@@ -2359,6 +2360,8 @@ export const layerWsRpc = (
           Effect.annotateCurrentSpan({ "scheduled_task.id": input.id }).pipe(
             Effect.andThen(scheduledTasks.getWebhookDelivery(input)),
           ),
+        [WS_METHODS.todayView]: () => todayView(config, currentSession),
+        [WS_METHODS.todayReviewAnswer]: (input) => saveTodayReview(config, currentSession, input),
         [WS_METHODS.spokenRoom]: (input) => spoken.view(input),
         [WS_METHODS.spokenCommand]: (input) => spoken.command(input),
         [WS_METHODS.serverProbe]: (_input) => Effect.succeed({}),
