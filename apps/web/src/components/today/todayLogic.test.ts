@@ -90,6 +90,19 @@ describe("Needs you", () => {
     );
     expect(needsCount({ chats: [], answers: 0, reviews: [] })).toBe("Nothing waiting");
   });
+
+  it("shows the sidebar section name when a review client matches it", () => {
+    const review = { id: "card", version: "1", choices: [], facts: [] };
+    const { reviews } = needsYou([
+      {
+        id: "section",
+        label: "BE NH New Hope",
+        clientName: "New Hope, LLC",
+        rows: [entry("review", { client: "New Hope, LLC", review })],
+      },
+    ]);
+    expect(reviews[0]?.name).toBe("BE NH New Hope");
+  });
 });
 
 describe("Working and scheduled", () => {

@@ -154,9 +154,8 @@ export function needsYou(groups: readonly Group[]) {
       }
       // oxlint-disable-next-line t3code/no-rpc-permission-bypass -- This field is the bookkeeping client name.
       const { client } = row;
-      const name = client?.trim() || group.label;
-      const id = identity(name);
-      const review = clients.get(id) ?? { id, name, cards: [] };
+      const id = identity(client?.trim() || group.label);
+      const review = clients.get(id) ?? { id, name: group.label, cards: [] };
       review.cards.push(row);
       clients.set(id, review);
       answers += 1;
