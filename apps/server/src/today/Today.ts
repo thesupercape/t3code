@@ -90,7 +90,7 @@ export async function gatherToday(
       unavailable.push(sources[i]![0]);
     }
   });
-  if (mac === "Millie" && liveHome) unavailable.push("Elora", "Dragon Review", "background work");
+  if (mac === "Millie" && liveHome) unavailable.push("Elora", "Dragon Review");
   return { entries, unavailable };
 }
 

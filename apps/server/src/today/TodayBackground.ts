@@ -21,7 +21,7 @@ type FleetMac = {
   status: string;
   agents: Job[];
   services: string[];
-  sources: { name: string; status: string }[];
+  sources: { name: string; status: string; detail?: string }[];
 };
 
 const serviceNames: Record<string, string> = {
@@ -84,7 +84,9 @@ export async function readBackground(): Promise<TodaySource> {
       } catch {
         unavailable.push(`${name}’s background services`);
       }
-      if (mac.sources.find((s) => s.name === "Background runner")?.status !== "ok") {
+      const runner = mac.sources.find((source) => source.name === "Background runner");
+      // Fleet represents Millie's unpublished history with an empty unavailable runner entry.
+      if (runner?.status !== "ok" && (name === "Elora" || runner?.detail)) {
         unavailable.push(`${name}’s background jobs`);
       }
       const services = [...new Set([...mac.services, ...launchStatus.keys()])]
@@ -93,7 +95,7 @@ export async function readBackground(): Promise<TodaySource> {
           const state = launchStatus.get(label);
           const status =
             state === undefined
-              ? "Status unavailable"
+              ? null
               : state.pid !== "-"
                 ? "Running"
                 : state.exit === "0"
@@ -107,11 +109,13 @@ export async function readBackground(): Promise<TodaySource> {
             title: serviceNames[label.slice("com.christine.".length)] ?? human(label),
             status,
             nextAction:
-              state?.pid !== "-" && state !== undefined
-                ? "The service is running."
-                : state?.exit === "0"
-                  ? "This starts automatically."
-                  : "Otis checks this service.",
+              state === undefined
+                ? ""
+                : state.pid !== "-"
+                  ? "The service is running."
+                  : state.exit === "0"
+                    ? "This starts automatically."
+                    : "Otis checks this service.",
             destination: `Background work on ${name}`,
           };
         });
@@ -119,9 +123,7 @@ export async function readBackground(): Promise<TodaySource> {
         .filter((job) => job.kind === "Background")
         .map((job): TodayEntry => {
           const ended = job.state === "finished";
-          const failed =
-            job.activity.at(-1)?.label.match(/status ([1-9]\d*)$/) !== null &&
-            /status [1-9]\d*$/.test(job.activity.at(-1)?.label ?? "");
+          const failed = /status [1-9]\d*$/.test(job.activity.at(-1)?.label ?? "");
           return {
             ...emptyEntry,
             id: job.id,
@@ -136,12 +138,13 @@ export async function readBackground(): Promise<TodaySource> {
               : job.state === "stuck"
                 ? "Quiet for a while"
                 : "Running",
+            detail: job.state === "stuck" ? "No new activity for at least 30 minutes." : null,
             lastAt: iso(ended ? job.ended : (job.started ?? job.last)),
             nextAction:
               failed || job.state === "stuck"
                 ? "Otis checks this job."
                 : ended
-                  ? "No next run is scheduled here."
+                  ? ""
                   : "The agent is working.",
             destination: job.result ? `Job report on ${name}` : `Background work on ${name}`,
           };

@@ -11,7 +11,17 @@ import { isElectron } from "../../env";
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
 import { SidebarInset, useSidebarVisibility } from "../ui/sidebar";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
-import { chatHref, easternTime, elapsedTime, groupBySidebar, todayHeadingDate } from "./todayLogic";
+import {
+  chatHref,
+  easternTime,
+  elapsedTime,
+  groupBySidebar,
+  needsCount,
+  needsYou,
+  reviewCount,
+  todayHeadingDate,
+  workingTimeline,
+} from "./todayLogic";
 import { ReviewAnswer, type SaveReview } from "./ReviewAnswer";
 import "./today.css";
 
@@ -31,6 +41,7 @@ type Props = {
   now: number;
   saveReview?: SaveReview;
 };
+type RowProps = Pick<Props, "now" | "connected"> & { saveReview: SaveReview | undefined };
 
 function RowLink({ row, connected }: { row: TodayEntry; connected: ReadonlySet<string> }) {
   const label =
@@ -81,22 +92,38 @@ function Row({
   connected,
   client,
   saveReview,
-}: Pick<Props, "now" | "connected"> & {
+}: RowProps & {
   row: TodayEntry;
   client: string;
-  saveReview: SaveReview | undefined;
 }) {
   // oxlint-disable-next-line t3code/no-rpc-permission-bypass -- This field is the bookkeeping client name.
   const { client: rowClient } = row;
   const detail =
     row.area === "done"
-      ? `${rowClient ?? client}: ${row.detail}. See ${row.destination.toLowerCase()}.`
+      ? `${rowClient?.trim() || client}: ${row.detail}. See ${row.destination.toLowerCase()}.`
       : row.detail;
+  const last = row.lastAt ? easternTime(row.lastAt, now) : null;
+  const next = row.nextAt ? easternTime(row.nextAt, now) : null;
+  const timeline = row.area === "working";
+  const decision = row.area === "needs";
+  const footer = timeline
+    ? [row.nextAction, row.destination].filter(Boolean).join(" · ")
+    : row.area === "done"
+      ? row.nextAction
+      : "";
   return (
     <article className="today-row">
+      {timeline || (decision && !row.review) ? (
+        <p className="today-row-context">
+          {timeline && next && row.status === "Scheduled" ? (
+            <time dateTime={row.nextAt ?? undefined}>{next}</time>
+          ) : null}
+          <span>{client}</span>
+        </p>
+      ) : null}
       <div className="today-row-top">
         <h4>{row.title}</h4>
-        {row.status ? (
+        {row.status && !(timeline && row.status === "Scheduled" && next) ? (
           <span className="today-status" data-state={row.status}>
             {row.status}
           </span>
@@ -104,40 +131,90 @@ function Row({
       </div>
       {detail ? <p className="today-detail">{detail}</p> : null}
       {row.review ? (
-        <ReviewAnswer key={row.review.version} review={row.review} save={saveReview} />
+        <>
+          {row.nextAction ? <p className="today-detail">{row.nextAction}</p> : null}
+          <ReviewAnswer key={row.review.version} review={row.review} save={saveReview} />
+        </>
       ) : null}
-      <dl className="today-meta">
-        {row.machine ? (
-          <div>
-            <dt>Where</dt>
-            <dd>{row.machine}</dd>
-          </div>
-        ) : null}
-        <div>
-          <dt>
-            {row.status === "Running" ? "Started" : row.area === "done" ? "Finished" : "Last"}
-          </dt>
-          <dd>{row.lastAt ? easternTime(row.lastAt, now) : "Time unavailable"}</dd>
+      {!decision && (row.machine || last || next) ? (
+        <dl className="today-meta">
+          {row.machine ? (
+            <div>
+              <dt>Where</dt>
+              <dd>{row.machine}</dd>
+            </div>
+          ) : null}
+          {last ? (
+            <div>
+              <dt>
+                {row.status === "Running" ? "Started" : row.area === "done" ? "Finished" : "Last"}
+              </dt>
+              <dd>{last}</dd>
+            </div>
+          ) : null}
+          {row.status === "Running" && last && row.lastAt ? (
+            <div>
+              <dt>Running for</dt>
+              <dd>{elapsedTime(row.lastAt, now)}</dd>
+            </div>
+          ) : null}
+          {next && !(timeline && row.status === "Scheduled") ? (
+            <div>
+              <dt>Next run</dt>
+              <dd>{next}</dd>
+            </div>
+          ) : null}
+        </dl>
+      ) : null}
+      {!decision || row.chat || row.url ? (
+        <div className="today-row-foot">
+          {footer ? <p>{footer}</p> : null}
+          <RowLink row={row} connected={connected} />
         </div>
-        {row.status === "Running" && row.lastAt ? (
-          <div>
-            <dt>Running for</dt>
-            <dd>{elapsedTime(row.lastAt, now)}</dd>
-          </div>
-        ) : null}
-        <div>
-          <dt>Next run</dt>
-          <dd>{row.nextAt ? easternTime(row.nextAt, now) : "No time listed"}</dd>
-        </div>
-      </dl>
-      <div className="today-row-foot">
-        <p>
-          {row.nextAction}
-          {row.area === "done" ? "" : ` \u00B7 ${row.destination}`}
-        </p>
-        <RowLink row={row} connected={connected} />
-      </div>
+      ) : null}
     </article>
+  );
+}
+
+function ReviewClient({
+  review,
+  initiallyOpen,
+  ...rowProps
+}: RowProps & {
+  review: ReturnType<typeof needsYou>["reviews"][number];
+  initiallyOpen: boolean;
+}) {
+  const [open, setOpen] = useState(initiallyOpen);
+  const [cards, setCards] = useState<"unopened" | "shown" | "hidden">("unopened");
+  return (
+    <details
+      className="today-group"
+      open={open}
+      onToggle={(event) => setOpen(event.currentTarget.open)}
+    >
+      <summary>
+        <ChevronRightIcon aria-hidden />
+        <h3>{review.name}</h3>
+        <span>{reviewCount(review.cards.length)} waiting</span>
+      </summary>
+      <div className="today-review-client">
+        <button
+          className="today-open"
+          type="button"
+          aria-expanded={cards === "shown"}
+          onClick={() => setCards(cards === "shown" ? "hidden" : "shown")}
+        >
+          {cards === "shown" ? "Hide review cards" : "Show review cards"}
+        </button>
+        {cards !== "unopened" ? (
+          <div hidden={cards === "hidden"}>
+            {review.cards.map((row) => (
+              <Row key={row.id} {...rowProps} row={row} client={review.name} />
+            ))}
+          </div>
+        ) : null}
+      </div>
+    </details>
   );
 }
 
@@ -147,6 +224,17 @@ export function TodayPage(props: Props) {
   const area = areas.find((item) => item.id === areaId)!;
   const current = props.rows.filter((row) => row.area === areaId);
   const groups = groupBySidebar(current, props.projects, props.threads, props.now);
+  const needs = needsYou(
+    areaId === "needs"
+      ? groups
+      : groupBySidebar(
+          props.rows.filter((row) => row.area === "needs"),
+          props.projects,
+          props.threads,
+          props.now,
+        ),
+  );
+  const rowProps = { now: props.now, connected: props.connected, saveReview: props.saveReview };
   return (
     <SidebarInset
       {...workspaceAreaProps("home", 1, "Today")}
@@ -170,17 +258,17 @@ export function TodayPage(props: Props) {
                 aria-pressed={item.id === areaId}
                 onClick={() => setArea(item.id)}
               >
-                {item.label} <span>{props.rows.filter((row) => row.area === item.id).length}</span>
+                {item.label}{" "}
+                {item.id === "needs" ? (
+                  <span className="today-needs-count">
+                    {props.loading ? "" : needsCount(needs)}
+                  </span>
+                ) : (
+                  <span>{props.rows.filter((row) => row.area === item.id).length}</span>
+                )}
               </button>
             ))}
           </nav>
-          {props.unavailable.length > 0 ? (
-            <div className="today-source" role="status">
-              {props.unavailable.map((source) => (
-                <p key={source}>Couldn't check {source} right now.</p>
-              ))}
-            </div>
-          ) : null}
           {props.loading ? (
             <p className="today-source" role="status">
               Checking today’s work…
@@ -192,32 +280,87 @@ export function TodayPage(props: Props) {
                 {props.unavailable.length ? "No other items to show." : area.empty}
               </p>
             ) : null}
-            {groups.map((group, index) => (
-              <details
-                key={group.id}
-                className="today-group"
-                open={index < 3 || group.rows.some((row) => row.status === "Stuck")}
-              >
-                <summary>
-                  <ChevronRightIcon />
-                  <h3>{group.label}</h3>
-                  <span>{group.rows.length}</span>
-                </summary>
-                <div>
-                  {group.rows.map((row) => (
+            {areaId === "needs" && needs.chats.length ? (
+              <section className="today-timeline">
+                <h2>Chats waiting for you</h2>
+                <div className="today-group">
+                  {needs.chats.map(({ row, clientName }) => (
                     <Row
-                      key={`${row.machine}:${row.id}`}
+                      key={`${row.chat?.environmentId}:${row.id}`}
+                      {...rowProps}
                       row={row}
-                      now={props.now}
-                      connected={props.connected}
-                      client={group.clientName}
-                      saveReview={props.saveReview}
+                      client={clientName}
                     />
                   ))}
                 </div>
-              </details>
-            ))}
+              </section>
+            ) : null}
+            {areaId === "needs" && needs.reviews.length ? (
+              <section className="today-groups">
+                <h2>Dragon Review</h2>
+                {needs.reviews.map((review, index) => (
+                  <ReviewClient
+                    key={review.id}
+                    {...rowProps}
+                    review={review}
+                    initiallyOpen={index < 3}
+                  />
+                ))}
+              </section>
+            ) : null}
+            {areaId === "working" &&
+              workingTimeline(groups, props.now).map(({ label, items }) => {
+                const rows = items.map(({ row, clientName }) => (
+                  <Row
+                    key={`${row.machine}:${row.id}`}
+                    {...rowProps}
+                    row={row}
+                    client={clientName}
+                  />
+                ));
+                return label === "Other work" || label === "Later dates" ? (
+                  <details className="today-group" key={label}>
+                    <summary>
+                      <ChevronRightIcon aria-hidden />
+                      <h3>{label}</h3>
+                    </summary>
+                    {rows}
+                  </details>
+                ) : (
+                  <section className="today-timeline" key={label}>
+                    <h2>{label}</h2>
+                    <div className="today-group">{rows}</div>
+                  </section>
+                );
+              })}
+            {areaId === "done" &&
+              groups.map((group, index) => (
+                <details key={group.id} className="today-group" open={index < 3}>
+                  <summary>
+                    <ChevronRightIcon />
+                    <h3>{group.label}</h3>
+                    <span>{group.rows.length}</span>
+                  </summary>
+                  <div>
+                    {group.rows.map((row) => (
+                      <Row
+                        key={`${row.machine}:${row.id}`}
+                        row={row}
+                        {...rowProps}
+                        client={group.clientName}
+                      />
+                    ))}
+                  </div>
+                </details>
+              ))}
           </section>
+          {props.unavailable.length > 0 ? (
+            <div className="today-source today-source-note" role="status">
+              {[...new Set(props.unavailable)].map((source) => (
+                <p key={source}>Couldn't check {source} right now.</p>
+              ))}
+            </div>
+          ) : null}
         </div>
       </div>
     </SidebarInset>

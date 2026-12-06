@@ -1,7 +1,12 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Uses the same read-only SQLite snapshot on each Mac.
 import * as NodeChildProcess from "node:child_process";
-import type { TodayEntry } from "@t3tools/contracts";
+import { ScheduledTaskSchedule, type TodayEntry } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import { nextScheduledRunAt } from "../scheduledTasks/Schedule.ts";
 
+const decodeSchedule = Schema.decodeUnknownOption(Schema.fromJsonString(ScheduledTaskSchedule));
 const currentRuns = "('queued', 'requested', 'starting', 'running')";
 const details = `
   r.run_id AS id, r.thread_id AS threadId, t.title,
@@ -35,7 +40,7 @@ WITH runs AS MATERIALIZED (
 ), tasks AS (
   SELECT task_id AS id, title, project_id AS projectId, section_id AS sectionId,
     thread_id AS threadId, next_run_at AS nextAt, last_run_at AS lastAt,
-    last_run_status AS status, last_run_error AS error, json_extract(schedule_json, '$.type') AS trigger
+    last_run_status AS status, schedule_json AS scheduleJson
   FROM scheduled_tasks WHERE enabled = 1
 ), lastTaskRuns AS (
   SELECT a.id AS taskId, (SELECT r.run_id FROM orchestration_v2_projection_messages u
@@ -45,14 +50,16 @@ WITH runs AS MATERIALIZED (
     ORDER BY r.requested_at DESC LIMIT 1) AS runId FROM tasks a
 )
 SELECT json_object(
-  'waiting', (SELECT json_group_array(json_object(
+  'waiting', json((SELECT json_group_array(json_object(
     'threadId', t.thread_id, 'title', t.title, 'projectId', t.project_id,
     'sectionId', json_extract(t.payload_json, '$.sectionId'), 'createdAt', waiting.created_at,
     'kind', waiting.kind,
-    'detail', (SELECT COALESCE(json_extract(i.payload_json, '$.questions[0].question'),
-      NULLIF(json_extract(i.payload_json, '$.reason'), ''))
+    'detail', (SELECT COALESCE(NULLIF(trim(json_extract(i.payload_json, '$.questions[0].question')), ''),
+      NULLIF(trim(json_extract(i.payload_json, '$.reason')), ''),
+      CASE WHEN waiting.kind <> 'command' THEN NULLIF(trim(json_extract(i.payload_json, '$.prompt')), '') END)
       FROM orchestration_v2_projection_turn_items i
       WHERE i.thread_id = t.thread_id AND json_extract(i.payload_json, '$.requestId') = waiting.runtime_request_id
+        AND i.type IN ('approval_request', 'user_input_request')
       ORDER BY i.updated_at DESC LIMIT 1)
   )) FROM orchestration_v2_projection_threads t
     JOIN orchestration_v2_projection_runtime_requests waiting ON waiting.runtime_request_id = (
@@ -62,8 +69,8 @@ SELECT json_object(
       ORDER BY (w.kind = 'user_input'), w.created_at DESC LIMIT 1
     )
     WHERE t.deleted_at IS NULL AND t.archived_at IS NULL
-      AND json_extract(t.payload_json, '$.settledOverride') IS NOT 'settled'),
-  'runs', (SELECT json_group_array(json_object(
+      AND json_extract(t.payload_json, '$.settledOverride') IS NOT 'settled')),
+  'runs', json((SELECT json_group_array(json_object(
      'id', q.id, 'threadId', q.threadId, 'title', q.title, 'projectId', q.projectId,
      'sectionId', q.sectionId, 'requestedAt', q.requestedAt, 'startedAt', q.startedAt,
      'completedAt', q.completedAt, 'status', q.status, 'held', q.held, 'paused', q.paused,
@@ -71,11 +78,11 @@ SELECT json_object(
      'messageId', q.messageId,
      'text', (SELECT substr(json_extract(m.payload_json, '$.text'), 1, 1200)
        FROM orchestration_v2_projection_messages m WHERE m.message_id = q.messageId)
-   )) FROM runs q),
-  'tasks', (SELECT json_group_array(json_object(
+   )) FROM runs q)),
+  'tasks', json((SELECT json_group_array(json_object(
     'id', a.id, 'title', a.title, 'projectId', a.projectId, 'sectionId', a.sectionId,
     'threadId', COALESCE(t.thread_id, a.threadId), 'nextAt', a.nextAt, 'lastAt', a.lastAt,
-    'status', a.status, 'error', a.error, 'trigger', a.trigger, 'runStatus', t.status,
+    'status', a.status, 'scheduleJson', a.scheduleJson, 'runStatus', t.status,
     'runAt', t.requested_at, 'finishedAt', t.completed_at,
     'runSectionId', json_extract(p.payload_json, '$.sectionId'),
     'runProjectId', p.project_id,
@@ -83,8 +90,8 @@ SELECT json_object(
    )) FROM tasks a
      JOIN lastTaskRuns l ON l.taskId = a.id
      LEFT JOIN orchestration_v2_projection_runs t ON t.run_id = l.runId
-     LEFT JOIN orchestration_v2_projection_threads p ON p.thread_id = t.thread_id AND p.deleted_at IS NULL)
-);
+     LEFT JOIN orchestration_v2_projection_threads p ON p.thread_id = t.thread_id AND p.deleted_at IS NULL))
+) AS snapshot;
 `;
 
 export const EASTERN = "America/New_York";
@@ -135,8 +142,7 @@ type Task = {
   nextAt: string | null;
   lastAt: string | null;
   status: string;
-  error: string | null;
-  trigger: string | null;
+  trigger: ScheduledTaskSchedule["type"] | null;
   runStatus: string | null;
   runAt: string | null;
   finishedAt: string | null;
@@ -144,6 +150,28 @@ type Task = {
   runSectionId: string | null;
   runProjectId: string | null;
 };
+
+function nextOccurrence(
+  task: Pick<Task, "nextAt" | "lastAt">,
+  schedule: ScheduledTaskSchedule | undefined,
+  now: DateTime.Zoned,
+): string | null {
+  if (!schedule || schedule.type === "webhook") return null;
+  if (schedule.type === "fixed_time") {
+    const next = nextScheduledRunAt(schedule, now);
+    return next ? DateTime.formatIso(DateTime.toUtc(next)) : null;
+  }
+  // Intervals advance from the last dispatch. An early manual run leaves the one-time due time intact.
+  if (task.nextAt === null || !Number.isFinite(Date.parse(task.nextAt))) return null;
+  if (
+    schedule.type === "once" &&
+    task.lastAt !== null &&
+    Date.parse(task.lastAt) >= Date.parse(schedule.runAt)
+  ) {
+    return null;
+  }
+  return task.nextAt;
+}
 
 export async function readT3(
   read: (sql: string) => Promise<string>,
@@ -153,7 +181,7 @@ export async function readT3(
 ): Promise<TodayEntry[]> {
   const data = JSON.parse(await read(todayQuery)) as {
     runs: Run[];
-    tasks: Task[];
+    tasks: (Omit<Task, "trigger"> & { scheduleJson: string })[];
     waiting: {
       threadId: string;
       title: string;
@@ -164,7 +192,20 @@ export async function readT3(
       detail: string | null;
     }[];
   };
-  const tasks = new Map(data.tasks.map((task) => [task.id, task]));
+  const easternNow = DateTime.makeZonedUnsafe(now, { timeZone: EASTERN });
+  const tasks = new Map<string, Task>(
+    data.tasks.map(({ scheduleJson, ...task }) => {
+      const schedule = Option.getOrUndefined(decodeSchedule(scheduleJson));
+      return [
+        task.id,
+        {
+          ...task,
+          trigger: schedule?.type ?? null,
+          nextAt: nextOccurrence(task, schedule, easternNow),
+        },
+      ];
+    }),
+  );
   const waiting: TodayEntry[] = includeWaiting
     ? data.waiting.map((row) => ({
         ...emptyEntry,
@@ -176,7 +217,7 @@ export async function readT3(
         sectionId: row.sectionId,
         lastAt: row.createdAt,
         status: row.kind === "user_input" ? "Needs your answer" : "Needs your approval",
-        detail: row.detail || "Open the chat to see the request.",
+        detail: row.detail?.trim().replace(/\s+/g, " ").slice(0, 180) || null,
         nextAction: "Christine answers.",
         destination: "Request in T3",
         chat: chatTarget(mac, row.threadId, null),
@@ -187,7 +228,9 @@ export async function readT3(
     ...data.runs.flatMap((run) =>
       runEntry(run, mac, now, run.taskId ? tasks.get(run.taskId) : undefined),
     ),
-    ...data.tasks.map((task) => taskEntry(task, mac)),
+    ...[...tasks.values()]
+      .filter((task) => task.nextAt !== null || task.trigger === "webhook")
+      .map((task) => taskEntry(task, mac)),
   ];
 }
 
@@ -271,7 +314,7 @@ function runEntry(run: Run, mac: Mac, now: number, task: Task | undefined): Toda
     sectionId: run.sectionId ?? task?.sectionId ?? null,
     nextAt: task?.nextAt ?? null,
   };
-  if (run.status === "running" && run.startedAt)
+  if (run.status === "running")
     return [
       {
         ...common,
@@ -307,9 +350,7 @@ function runEntry(run: Run, mac: Mac, now: number, task: Task | undefined): Toda
       status: "Finished",
       lastAt: run.completedAt,
       detail: plainResult(run.text),
-      nextAction: task?.nextAt
-        ? "T3 runs it again at the scheduled time."
-        : "No next run is scheduled.",
+      nextAction: task?.nextAt ? "T3 runs it again at the scheduled time." : "",
       destination: run.messageId ? "Final reply in T3" : "Run request in T3",
       chat: chatTarget(mac, run.threadId, run.messageId ?? run.userMessageId),
     },
@@ -331,7 +372,6 @@ function taskEntry(task: Task, mac: Mac): TodayEntry {
     queued: "Waiting to start",
     requested: "Waiting to start",
     starting: "Starting",
-    never: "Has not run",
   };
   const outcome = last ?? task.status;
   return {
@@ -343,17 +383,15 @@ function taskEntry(task: Task, mac: Mac): TodayEntry {
     status: "Scheduled",
     projectId: task.runProjectId ?? task.projectId,
     sectionId: task.runSectionId ?? task.sectionId,
-    lastAt: task.finishedAt ?? task.lastAt,
+    lastAt: (last ? task.finishedAt : null) ?? task.lastAt,
     nextAt: task.nextAt,
-    detail: "Last run: " + (statuses[outcome] ?? "Outcome unavailable") + ".",
+    detail: statuses[outcome] ? `Last run: ${statuses[outcome]}.` : null,
     nextAction:
       outcome === "failed" || outcome === "interrupted"
         ? "Otis checks why it stopped."
-        : task.nextAt
-          ? "T3 starts the next run."
-          : task.trigger === "webhook"
-            ? "It runs when requested."
-            : "The next time is unavailable.",
+        : task.trigger === "webhook"
+          ? "It runs when requested."
+          : "T3 starts the next run.",
     destination: task.threadId ? "Chat in T3" : "Scheduled tasks in T3",
     chat: task.threadId ? chatTarget(mac, task.threadId, task.messageId) : null,
   };

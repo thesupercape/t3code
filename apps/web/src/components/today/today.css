@@ -29,6 +29,7 @@
 .today-tabs {
   display: flex;
   flex-wrap: wrap;
+  align-items: flex-start;
   gap: 0.4rem;
   margin-bottom: 1.25rem;
   border-bottom: 1px solid var(--border);
@@ -47,6 +48,13 @@
   color: var(--foreground);
   border-bottom-color: var(--foreground);
 }
+.today-tabs .today-needs-count {
+  display: block;
+  margin-inline-start: 0;
+  font-size: 0.75rem;
+  font-weight: 400;
+  line-height: 1.4;
+}
 .today-tabs span,
 .today-group summary > span {
   color: var(--muted-foreground);
@@ -61,6 +69,13 @@
   font-size: 0.85rem;
   color: var(--foreground);
 }
+.today-source-note {
+  background: transparent;
+  padding: 0;
+  margin: 1.75rem 0 0;
+  color: var(--muted-foreground);
+  font-size: 0.75rem;
+}
 .today-empty {
   padding-block: 1.5rem;
   color: var(--muted-foreground);
@@ -68,6 +83,15 @@
 .today-groups {
   display: grid;
   gap: 0.6rem;
+}
+.today-groups h2 {
+  margin-block: 0.55rem 0.2rem;
+  font-size: 1rem;
+  font-weight: 650;
+}
+.today-timeline + .today-timeline,
+.today-timeline + .today-groups {
+  margin-top: 0.5rem;
 }
 .today-group {
   min-width: 0;
@@ -92,7 +116,7 @@
   flex: 0 0 0.95rem;
   color: var(--muted-foreground);
 }
-.today-group[open] summary svg {
+.today-group[open] > summary svg {
   transform: rotate(90deg);
 }
 .today-group summary h3 {
@@ -104,9 +128,31 @@
 .today-group summary span {
   font-size: 0.75rem;
 }
+.today-review-client > button {
+  min-height: 2rem;
+  margin: 0 0.85rem 0.35rem 2.4rem;
+  cursor: pointer;
+}
 .today-row {
   padding: 0.85rem clamp(0.75rem, 2.4vw, 1.2rem);
   border-top: 1px solid var(--border);
+}
+.today-timeline .today-row:first-child {
+  border-top: 0;
+}
+.today-row-context {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.28rem 0.65rem;
+  margin-bottom: 0.25rem;
+  color: var(--muted-foreground);
+  font-size: 0.8rem;
+  overflow-wrap: anywhere;
+}
+.today-row-context time {
+  color: var(--foreground);
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
 }
 .today-row-top {
   display: flex;
@@ -191,6 +237,9 @@
   }
   .today-tabs button {
     font-size: 0.75rem;
+  }
+  .today-tabs .today-needs-count {
+    max-width: 10rem;
   }
 }
 

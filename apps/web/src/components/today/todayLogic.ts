@@ -7,6 +7,7 @@ import { sortProjectSections } from "../sidebar/projectSections.logic";
 import type { WaitingOnYouEntry } from "../sidebar/waitingOnYou.logic";
 
 const zone = "America/New_York";
+const dayMs = 86_400_000;
 const dayKey = new Intl.DateTimeFormat("en-CA", { timeZone: zone });
 const weekday = new Intl.DateTimeFormat("en-US", { timeZone: zone, weekday: "short" });
 const clock = new Intl.DateTimeFormat("en-US", {
@@ -29,13 +30,13 @@ export const todayHeadingDate = new Intl.DateTimeFormat("en-US", {
 
 export function easternTime(value: string, now: number) {
   const at = Date.parse(value);
-  if (!Number.isFinite(at)) return "Time unavailable";
+  if (!Number.isFinite(at)) return null;
   const day = dayKey.format(at);
   const today = dayKey.format(now);
   const prefix =
     day === today
       ? "Today"
-      : Math.abs(at - now) < 6 * 86_400_000
+      : Math.abs(at - now) < 6 * dayMs
         ? weekday.format(at)
         : calendar.format(at);
   return prefix + " " + clock.format(at);
@@ -61,7 +62,7 @@ export function waitingRow({ thread, since, kind, sectionId }: WaitingOnYouEntry
     projectId: thread.projectId,
     sectionId,
     title: thread.title,
-    detail: text ?? "Open the chat to see the question.",
+    detail: text || "Open the chat to see the request.",
     status: kind === "approval" ? "Needs your approval" : "Needs your answer",
     lastAt: since,
     nextAt: null,
@@ -125,19 +126,109 @@ export function groupBySidebar(
   }
   for (const row of rows) {
     // oxlint-disable-next-line t3code/no-rpc-permission-bypass -- This field is the bookkeeping client name.
-    const { client: rowClient } = row;
+    const { client: rawClient } = row;
+    const rowClient = rawClient?.trim();
     const exact = `${row.chat?.environmentId}:${row.projectId}:${row.sectionId}`;
     const groupId = groups.has(exact)
       ? exact
       : (sections.get(`${row.projectId}:${row.sectionId}`) ??
         (rowClient ? aliases.get(identity(rowClient)) : null));
-    const client = rowClient ?? (row.chat || row.projectId ? "Unsorted" : "General work");
+    const client = rowClient || (row.chat || row.projectId ? "Unsorted" : "General work");
     const id = groupId ?? `other:${identity(client)}`;
     const group = groups.get(id) ?? { id, label: client, clientName: client, rows: [] };
     group.rows.push(row);
     groups.set(id, group);
   }
   return [...groups.values()].filter((group) => group.rows.length > 0);
+}
+
+export function needsYou(groups: readonly Group[]) {
+  const chats: { row: TodayEntry; clientName: string }[] = [];
+  const clients = new Map<string, { id: string; name: string; cards: TodayEntry[] }>();
+  let answers = 0;
+  for (const group of groups) {
+    for (const row of group.rows) {
+      if (!row.review) {
+        chats.push({ row, clientName: group.label });
+        continue;
+      }
+      // oxlint-disable-next-line t3code/no-rpc-permission-bypass -- This field is the bookkeeping client name.
+      const { client } = row;
+      const name = client?.trim() || group.label;
+      const id = identity(name);
+      const review = clients.get(id) ?? { id, name, cards: [] };
+      review.cards.push(row);
+      clients.set(id, review);
+      answers += 1;
+    }
+  }
+  return { chats, reviews: [...clients.values()], answers };
+}
+
+function counted(count: number, singular: string) {
+  return `${count.toLocaleString("en-US")} ${singular}${count === 1 ? "" : "s"}`;
+}
+
+export function reviewCount(answers: number) {
+  return counted(answers, "review answer");
+}
+
+export function needsCount({ chats, answers, reviews }: ReturnType<typeof needsYou>) {
+  const summary = [];
+  if (chats.length) summary.push(counted(chats.length, "chat"));
+  if (answers) summary.push(`${reviewCount(answers)} in ${counted(reviews.length, "client")}`);
+  return summary.join(", ") || "Nothing waiting";
+}
+
+const timelineLabels = [
+  "Stuck",
+  "Running now",
+  "Next today",
+  "Later this week",
+  "Later dates",
+  "Other work",
+] as const;
+type TimelineLabel = (typeof timelineLabels)[number];
+
+export function workingTimeline(groups: readonly Group[], now: number) {
+  const buckets = new Map(
+    timelineLabels.map((label) => [label, [] as { row: TodayEntry; clientName: string }[]]),
+  );
+  const today = dayKey.format(now);
+  // Compare Eastern calendar days, so the cutoff stays put through a clock change.
+  const weekEnd = new Date(Date.parse(today) + 7 * dayMs).toISOString().slice(0, 10);
+  for (const group of groups) {
+    for (const row of group.rows) {
+      const at = row.nextAt ? Date.parse(row.nextAt) : NaN;
+      let label: TimelineLabel = "Other work";
+      if (row.status === "Stuck") {
+        label = "Stuck";
+      } else if (
+        row.status === "Waiting to start" ||
+        (row.status === "Running" && (row.chat || row.lastAt))
+      ) {
+        label = "Running now";
+      } else if (Number.isFinite(at)) {
+        const due = dayKey.format(at);
+        if (due === today) label = "Next today";
+        else if (due > today) label = due <= weekEnd ? "Later this week" : "Later dates";
+      }
+      buckets.get(label)!.push({ row, clientName: group.label });
+    }
+  }
+  return [...buckets].flatMap(([label, items]) => {
+    if (items.length === 0) return [];
+    const sortKey = label === "Stuck" || label === "Running now" ? "lastAt" : "nextAt";
+    items.sort((a, b) => compareTimes(a.row[sortKey], b.row[sortKey]));
+    return [{ label, items }];
+  });
+}
+
+function compareTimes(a: string | null, b: string | null) {
+  const first = a ? Date.parse(a) : NaN;
+  const second = b ? Date.parse(b) : NaN;
+  if (Number.isFinite(first) && Number.isFinite(second)) return first - second;
+  return Number(Number.isFinite(second)) - Number(Number.isFinite(first));
 }
 
 export function chatHref(

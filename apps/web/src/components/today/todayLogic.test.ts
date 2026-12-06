@@ -1,5 +1,36 @@
 import { describe, expect, it } from "vite-plus/test";
-import { chatHref, easternTime } from "./todayLogic";
+import type { TodayEntry } from "@t3tools/contracts";
+import {
+  chatHref,
+  easternTime,
+  groupBySidebar,
+  needsCount,
+  needsYou,
+  workingTimeline,
+} from "./todayLogic";
+
+const now = Date.parse("2026-12-06T15:00:00Z");
+
+function entry(id: string, fields: Partial<TodayEntry> = {}): TodayEntry {
+  return {
+    id,
+    area: "needs",
+    machine: "Elora",
+    projectId: null,
+    sectionId: null,
+    client: null,
+    title: id,
+    detail: null,
+    status: null,
+    lastAt: null,
+    nextAt: null,
+    nextAction: "",
+    destination: "",
+    chat: null,
+    url: null,
+    ...fields,
+  };
+}
 
 describe("Today links and times", () => {
   const chat = {
@@ -8,8 +39,6 @@ describe("Today links and times", () => {
     messageId: "last:message/19",
     webOrigin: "https://example.invalid",
   };
-  const now = Date.parse("2026-12-06T15:00:00Z");
-
   it("opens the same message on desktop and web", () => {
     expect(chatHref(chat, true, true)).toBe(
       "t3code://thread/mcp%3Achat-1?message=last%3Amessage%2F19",
@@ -23,5 +52,67 @@ describe("Today links and times", () => {
   it("shows today's and weekday run times in Eastern", () => {
     expect(easternTime("2026-12-06T21:00:00Z", now)).toBe("Today 4:00 PM");
     expect(easternTime("2026-12-08T12:00:00Z", now)).toBe("Tue 7:00 AM");
+  });
+});
+
+describe("Needs you", () => {
+  it("keeps chats separate and combines review cards into one row per client", () => {
+    const review = { id: "card", version: "1", choices: [], facts: [] };
+    const chatsAndReviews = needsYou(
+      groupBySidebar(
+        [
+          entry("review-1", { client: "New Hope", review }),
+          entry("review-2", { client: "New Hope", review }),
+          entry("chat-1", { client: "New Hope", detail: "Which account should I use?" }),
+          entry("review-3", { client: "Pillar", review }),
+          entry("chat-2", { client: "Pillar" }),
+        ],
+        [],
+        [],
+        now,
+      ),
+    );
+    expect(chatsAndReviews.chats.map(({ row }) => row.id)).toEqual(["chat-1", "chat-2"]);
+    expect(chatsAndReviews.chats[0]?.row.detail).toBe("Which account should I use?");
+    expect(chatsAndReviews.reviews.map(({ name, cards }) => [name, cards.length])).toEqual([
+      ["New Hope", 2],
+      ["Pillar", 1],
+    ]);
+    expect(needsCount(chatsAndReviews)).toBe("2 chats, 3 review answers in 2 clients");
+  });
+
+  it("uses plain counts when only chats, only reviews, or neither is waiting", () => {
+    const chat = { row: entry("chat"), clientName: "New Hope" };
+    const client = { id: "client", name: "New Hope", cards: [] };
+    expect(needsCount({ chats: [chat], answers: 0, reviews: [] })).toBe("1 chat");
+    expect(needsCount({ chats: [], answers: 1, reviews: [client] })).toBe(
+      "1 review answer in 1 client",
+    );
+    expect(needsCount({ chats: [], answers: 0, reviews: [] })).toBe("Nothing waiting");
+  });
+});
+
+describe("Working and scheduled", () => {
+  it("orders the day across clients and keeps undated and later work accessible", () => {
+    const work = [
+      entry("next-week", { client: "New Hope", nextAt: "2026-12-18T16:00:00Z" }),
+      entry("four", { client: "New Hope", nextAt: "2026-12-06T21:00:00Z" }),
+      entry("stuck", { client: "New Hope", status: "Stuck" }),
+      entry("webhook", { client: " ", status: "Scheduled" }),
+      entry("two", { client: "Pillar", nextAt: "2026-12-06T19:00:00Z" }),
+      entry("running", { client: "Pillar", status: "Running", lastAt: "2026-12-06T14:55:00Z" }),
+      entry("tuesday", { client: "Pillar", nextAt: "2026-12-08T12:00:00Z" }),
+    ];
+    const timeline = workingTimeline(groupBySidebar(work, [], [], now), now);
+    expect(timeline.map(({ label, items }) => [label, items.map(({ row }) => row.id)])).toEqual([
+      ["Stuck", ["stuck"]],
+      ["Running now", ["running"]],
+      ["Next today", ["two", "four"]],
+      ["Later this week", ["tuesday"]],
+      ["Later dates", ["next-week"]],
+      ["Other work", ["webhook"]],
+    ]);
+    expect(timeline[2]?.items[0]?.clientName).toBe("Pillar");
+    expect(timeline.at(-1)?.items[0]?.clientName).toBe("General work");
   });
 });

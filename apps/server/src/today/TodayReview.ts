@@ -74,7 +74,7 @@ export async function readReview(): Promise<TodaySource> {
       client: card.client,
       detail: [card.q, card.detail].filter(Boolean).join(" ") || null,
       status: "Ready for your answer",
-      nextAction: card.due ? `Christine answers. Due ${card.due}.` : "Christine answers.",
+      nextAction: card.due ? `Due ${card.due}.` : "",
       destination: "Dragon Review",
       machine: null,
       review: {
