@@ -16,6 +16,40 @@ import {
 const checkedAt = "2026-07-18T10:00:00.000Z";
 
 describe("codexRateLimitsToLimits", () => {
+  it("keeps the banked count and next expiry on the native Codex limits row", () => {
+    const snapshot = {
+      limitId: "codex",
+      secondary: { usedPercent: 82, windowDurationMins: 10080 },
+    };
+    const limits = codexRateLimitsToLimits({
+      checkedAt,
+      snapshot,
+      resetCredits: {
+        availableCount: 2,
+        credits: [
+          { status: "available", expiresAt: 1_784_500_000 },
+          { status: "available", expiresAt: 1_784_000_000 },
+          { status: "consumed", expiresAt: 1_783_000_000 },
+        ],
+      },
+    });
+
+    expect(limits.windows[0]?.usedPercent).toBe(82);
+    expect(limits.resetCredits).toEqual({
+      availableCount: 2,
+      nextExpiresAt: new Date(1_784_000_000 * 1000).toISOString(),
+    });
+  });
+
+  it.each([null, { availableCount: -1 }, { availableCount: NaN }])(
+    "leaves the reset balance unavailable for %j",
+    (resetCredits) => {
+      expect(codexRateLimitsToLimits({ checkedAt, snapshot: {}, resetCredits }).resetCredits).toBe(
+        undefined,
+      );
+    },
+  );
+
   it("shows an Enterprise monthly credit allowance in reads and notifications without a duration", () => {
     const snapshot = {
       limitId: "codex",
