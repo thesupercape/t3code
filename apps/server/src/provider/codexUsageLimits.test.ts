@@ -37,7 +37,7 @@ describe("codexRateLimitsToLimits", () => {
     expect(limits.windows[0]?.usedPercent).toBe(82);
     expect(limits.resetCredits).toEqual({
       availableCount: 2,
-      nextExpiresAt: new Date(1_784_000_000 * 1000).toISOString(),
+      nextExpiresAt: DateTime.formatIso(DateTime.makeUnsafe(1_784_000_000 * 1000)),
     });
   });
 
