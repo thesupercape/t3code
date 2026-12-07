@@ -36,6 +36,8 @@ const launcher = (
   ) => Effect.Effect<void>,
 ) =>
   ExternalLauncher.ExternalLauncher.of({
+    resolveSettledAvailableEditors: () => Effect.succeed([]),
+    resolveSettledFileManagerRevealKind: () => Effect.undefined,
     resolveAvailableEditors: () => Effect.succeed([]),
     resolveFileManagerRevealKind: () => Effect.undefined,
     launchBrowser,

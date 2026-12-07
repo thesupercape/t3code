@@ -20,6 +20,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
+import { ChildProcessSpawner } from "effect/process";
 
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
@@ -89,6 +90,7 @@ const claudeSettingsFor = Effect.fn("ClaudeQuotaSampler.claudeSettingsFor")(func
 });
 
 export const make = Effect.gen(function* () {
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const config = yield* ServerConfig;
@@ -117,6 +119,7 @@ export const make = Effect.gen(function* () {
     yield* writeFileStringAtomically({ filePath: historyPath, contents });
     return reading._tag === "Windows";
   }).pipe(
+    Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
     Effect.provideService(FileSystem.FileSystem, fileSystem),
     Effect.provideService(Path.Path, path),
     lock.withPermits(1),

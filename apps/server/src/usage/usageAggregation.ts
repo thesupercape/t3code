@@ -449,7 +449,18 @@ export class UsageAggregator {
       this.#options.groupBy === "session" || this.#options.groupBy === "turn" ? safeSessionId : "";
     const turnId = this.#options.groupBy === "turn" ? (record.turnId ?? "") : "";
     const runId = this.#options.groupBy === "run" ? safeRunId : "";
-    const key = `${day}\u0000${hourStart}\u0000${record.provider}\u0000${record.model}\u0000${record.serviceTier ?? "unknown"}\u0000${record.serviceTierSource ?? "unknown"}\u0000${sessionId}\u0000${turnId}\u0000${runId}\u0000${record.sourcePath ?? ""}`;
+    const key = JSON.stringify([
+      day,
+      hourStart,
+      record.provider,
+      record.model,
+      record.serviceTier ?? "unknown",
+      record.serviceTierSource ?? "unknown",
+      sessionId,
+      turnId,
+      runId,
+      record.sourcePath ?? "",
+    ]);
     let bucket = this.#buckets.get(key);
     if (bucket === undefined) {
       bucket = {
@@ -504,7 +515,7 @@ export class UsageAggregator {
         turnId = "",
         runId = "",
         sourcePath = "",
-      ] = key.split("\u0000");
+      ] = JSON.parse(key) as readonly string[];
       buckets.push({
         day: day as UsageDay,
         ...(hourStart === "" ? {} : { hourStart }),

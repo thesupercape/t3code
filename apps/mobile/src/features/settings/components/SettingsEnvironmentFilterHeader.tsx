@@ -1,3 +1,4 @@
+import { useGT, plural, part } from "gt-react-native";
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts";
 
 import type { AppBarMenu } from "../../../components/ui/AppBar.types";
@@ -6,6 +7,7 @@ import { useSettingsEnvironmentFilter } from "../settings-environment-filter";
 
 /** The settings scope filter, as an `AppBar` menu. */
 export function useSettingsEnvironmentMenu(includeProjects = true): AppBarMenu {
+  const gt = useGT();
   const {
     availableTargets,
     selectedTargets,
@@ -17,7 +19,9 @@ export function useSettingsEnvironmentMenu(includeProjects = true): AppBarMenu {
     selectProject,
   } = useSettingsEnvironmentFilter();
   return {
-    title: includeProjects ? "Filter settings environments and projects" : "Filter environments",
+    title: includeProjects
+      ? gt`Filter settings environments and projects`
+      : gt`Filter environments`,
     icon:
       selectedIds === null && selectedProjectKey === null
         ? "line.3.horizontal.decrease"
@@ -27,12 +31,18 @@ export function useSettingsEnvironmentMenu(includeProjects = true): AppBarMenu {
         id: "environments",
         title:
           selectedIds === null
-            ? "All environments"
-            : `${selectedTargets.length} ${selectedTargets.length === 1 ? "environment" : "environments"}`,
+            ? gt`All environments`
+            : gt`${plural(
+                { count: selectedTargets.length },
+                {
+                  one: part`${{ count: selectedTargets.length }} environment`,
+                  other: part`${{ count: selectedTargets.length }} environments`,
+                },
+              )}`,
         items: [
           {
             id: "all",
-            title: "All connected environments",
+            title: gt`All connected environments`,
             selected: selectedIds === null,
             onPress: selectAll,
           },
@@ -52,17 +62,17 @@ export function useSettingsEnvironmentMenu(includeProjects = true): AppBarMenu {
               id: "projects",
               title:
                 selectableProjectGroups.find((group) => group.key === selectedProjectKey)?.label ??
-                (selectedProjectKey === null ? "All projects" : "Unavailable project"),
+                (selectedProjectKey === null ? gt`All projects` : gt`Unavailable project`),
               items: [
                 {
                   id: "project:all",
-                  title: "All projects",
+                  title: gt`All projects`,
                   selected: selectedProjectKey === null,
                   onPress: () => selectProject(null),
                 },
                 ...selectableProjectGroups.map((group) => ({
                   id: `project:${group.key}`,
-                  title: projectMenuLabel(group),
+                  title: group.archived ? gt`${{ project: group.label }} · Archived` : group.label,
                   selected: selectedProjectKey === group.key,
                   onPress: () => selectProject(group.key),
                 })),
@@ -73,6 +83,3 @@ export function useSettingsEnvironmentMenu(includeProjects = true): AppBarMenu {
     ],
   };
 }
-
-const projectMenuLabel = (group: { readonly label: string; readonly archived: boolean }) =>
-  group.archived ? `${group.label} · Archived` : group.label;

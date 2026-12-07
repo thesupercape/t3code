@@ -5,6 +5,7 @@ import {
   PREVIEW_STREAM_HOST_SETUP_CLOSE_CODE,
   PreviewStreamHostSetup,
 } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
@@ -20,10 +21,12 @@ import {
 } from "effect/http";
 import * as Socket from "effect/socket/Socket";
 
-import { authenticateMediaRequest } from "../auth/http.ts";
+import { authenticateMediaRequest, failEnvironmentInternal } from "../auth/http.ts";
+import * as SessionStore from "../auth/SessionStore.ts";
 import { assetResponseHeaders } from "../http.ts";
 import * as PreviewBrowserHost from "./PreviewBrowserHost.ts";
 import * as AgentBrowserObserver from "./AgentBrowserObserver.ts";
+import { makePreviewFrameWindow } from "./PreviewFrameWindow.ts";
 import * as ServerBrowser from "./ServerBrowser.ts";
 import { requestUrl } from "../requestUrl.ts";
 
@@ -32,6 +35,7 @@ const TAB_GONE_CODE = 4404;
 
 const DEFAULT_QUALITY = 70;
 const MAX_SOCKET_BUFFER_BYTES = 8 * 1024 * 1024;
+const LATENCY_PROBE = new Uint8Array(0);
 const textDecoder = new TextDecoder();
 
 const intParam = (params: URLSearchParams, name: string, fallback: number, max: number) => {
@@ -43,6 +47,12 @@ type Frame = Extract<ServerBrowser.ServerBrowserViewerOutput, { readonly _tag: "
 
 const isAck = (message: unknown) =>
   typeof message === "object" && message !== null && "type" in message && message.type === "ack";
+
+const isPause = (message: unknown) =>
+  typeof message === "object" && message !== null && "type" in message && message.type === "pause";
+
+const isResume = (message: unknown) =>
+  typeof message === "object" && message !== null && "type" in message && message.type === "resume";
 
 const parseMessage = (chunk: Uint8Array | string): unknown => {
   try {
@@ -88,6 +98,7 @@ const makeHandler = Effect.fnUntraced(function* (
   }
   const session = yield* authenticateMediaRequest(AuthOrchestrationReadScope);
   const params = url.value.searchParams;
+  const paused = params.get("paused") === "true";
   const threadId = params.get("threadId") ?? "";
   const tabId = params.get("tabId") ?? "";
   const leasedPage = tabId.startsWith("agent-lease:");
@@ -98,7 +109,8 @@ const makeHandler = Effect.fnUntraced(function* (
   if (threadId.length === 0 || tabId.length === 0) {
     return HttpServerResponse.text("Not Found", { status: 404 });
   }
-  return yield* Effect.scoped(
+  const sessions = yield* SessionStore.SessionStore;
+  const stream = Effect.scoped(
     Effect.gen(function* () {
       const attachment = leasedPage
         ? observer.attachViewer({ threadId, tabId })
@@ -109,6 +121,7 @@ const makeHandler = Effect.fnUntraced(function* (
             maxWidth: intParam(params, "maxWidth", 1280, 7680),
             maxHeight: intParam(params, "maxHeight", 800, 4320),
             quality: intParam(params, "quality", DEFAULT_QUALITY, 100),
+            ...(paused ? { paused: true } : {}),
           });
       const attached = yield* attachment.pipe(
         Effect.map((viewer) => ({ _tag: "attached" as const, viewer })),
@@ -118,7 +131,7 @@ const makeHandler = Effect.fnUntraced(function* (
             const setup = hostSetup(error.cause);
             return setup === undefined
               ? Effect.fail(error)
-              : Effect.succeed({ _tag: "hostSetup" as const, reason: encodeHostSetup(setup) });
+              : Effect.succeed({ _tag: "hostSetup" as const, setup });
           },
         }),
       );
@@ -138,42 +151,68 @@ const makeHandler = Effect.fnUntraced(function* (
         return HttpServerResponse.empty();
       }
       if (attached._tag === "hostSetup") {
+        yield* writer.write(encodeJson({ type: "hostSetup", ...attached.setup }));
         yield* writer.write(
-          new Socket.CloseEvent(PREVIEW_STREAM_HOST_SETUP_CLOSE_CODE, attached.reason),
+          new Socket.CloseEvent(PREVIEW_STREAM_HOST_SETUP_CLOSE_CODE, closeReason(attached.setup)),
         );
         return HttpServerResponse.empty();
       }
       const viewer = attached.viewer;
-      // `write` returns once the frame is queued, so Chromium's ack for each
-      // frame waits for the viewer's `ack` message instead. Only one frame
-      // is on the wire and only the newest waits behind it, so replies never
-      // queue behind stale images on a slow link.
-      let inFlight: Effect.Effect<void> | null = null;
+      // `write` returns once the frame is queued, so the viewer's `ack` messages say when
+      // the link is done with it. One frame is on the wire and only the newest waits behind
+      // it, so replies never queue behind stale images on a slow link. Only a link measured
+      // as fast carries several unacked frames.
+      const window = makePreviewFrameWindow();
+      let streamPaused = paused;
       let pending: Frame | null = null;
+      // Chromium's ack for each unacked frame, or null once it has been released.
+      const held: Array<Effect.Effect<void> | null> = [];
       const disconnectSlowViewer = Effect.sync(() => transport.destroy()).pipe(
         Effect.andThen(Effect.interrupt),
       );
-      const write = (data: Uint8Array | string) =>
+      const writeAll = (messages: Parameters<typeof writer.writeAll>[0]) =>
         Effect.suspend(() => {
-          const bytes = typeof data === "string" ? Buffer.byteLength(data) : data.byteLength;
-          if (transport.writableLength + bytes + 14 > MAX_SOCKET_BUFFER_BYTES) {
+          let bytes = 0;
+          for (const data of messages) {
+            bytes += (typeof data === "string" ? Buffer.byteLength(data) : data.byteLength) + 14;
+          }
+          if (transport.writableLength + bytes > MAX_SOCKET_BUFFER_BYTES) {
             return disconnectSlowViewer;
           }
-          return writer.write(data);
+          return writer.writeAll(messages);
         });
-      const sendFrame = (frame: Frame) => {
-        inFlight = frame.ack;
-        return write(frame.data);
-      };
-      const sendOutput = Queue.take(viewer.output).pipe(
-        Effect.flatMap((output) => {
+      const write = (data: Uint8Array | string) => writeAll([data]);
+      // Frames are frequent and share the session span.
+      const sendFrame = Effect.fnUntraced(function* (frame: Frame, now: number) {
+        // Viewers ack every binary message and cannot decode an empty one, so it paints
+        // nothing and its ack times the link without an image on it.
+        const probing = window.idle();
+        if (probing) window.sent(now, true);
+        window.sent(now, false);
+        // On a fast link Chromium is released at once: waiting for the viewer would cap
+        // capture at the frames Chromium leaves unacked per round trip.
+        const release = window.fast();
+        held.push(release ? null : frame.ack);
+        // One write, so no other frame can come between the empty message and its image.
+        yield* writeAll(probing ? [LATENCY_PROBE, frame.data] : [frame.data]);
+        if (release) yield* Effect.forkScoped(frame.ack);
+      });
+      const sendOutput = Effect.zip(Queue.take(viewer.output), Clock.currentTimeMillis).pipe(
+        Effect.flatMap(([output, now]) => {
           switch (output._tag) {
             case "frame": {
-              if (inFlight === null) return sendFrame(output);
+              if (streamPaused) {
+                return Effect.forkScoped(output.ack).pipe(Effect.asVoid);
+              }
+              // A waiting frame is older, so a newer one replaces it and never follows it.
               const superseded = pending;
-              pending = output;
+              const sending = window.canSend(now);
+              pending = sending ? null : output;
               // Never sent, but Chromium still waits for its ack.
-              return superseded ? Effect.forkScoped(superseded.ack) : Effect.void;
+              return Effect.andThen(
+                superseded ? Effect.forkScoped(superseded.ack) : Effect.void,
+                sending ? sendFrame(output, now) : Effect.void,
+              );
             }
             case "viewport":
             case "control":
@@ -181,6 +220,8 @@ const makeHandler = Effect.fnUntraced(function* (
             case "download":
             case "fileChooser":
             case "fileChooserClosed":
+            case "selectMenu":
+            case "selectMenuClosed":
             case "popup":
             case "pointer":
             case "probe": {
@@ -202,26 +243,38 @@ const makeHandler = Effect.fnUntraced(function* (
       // Incoming messages share the session span; frame acknowledgements are frequent.
       const receive = Effect.fnUntraced(function* (chunk: Uint8Array | string) {
         const message = parseMessage(chunk);
+        if (isPause(message) || isResume(message)) {
+          const nextPaused = isPause(message);
+          streamPaused = nextPaused;
+          const dropped = nextPaused ? pending : null;
+          if (nextPaused) pending = null;
+          return yield* Effect.andThen(
+            dropped ? Effect.forkScoped(dropped.ack) : Effect.void,
+            viewer.setPaused(nextPaused).pipe(Effect.forkScoped, Effect.asVoid),
+          );
+        }
         // Ownership serializes actions in the service. Keep reading so dialog
         // replies and takeover can unblock an action already waiting on the page.
         if (!isAck(message))
           return yield* canOperate
             ? viewer.input(message).pipe(Effect.forkScoped, Effect.asVoid)
             : Effect.void;
-        const ack = inFlight;
-        const next = pending;
-        inFlight = null;
-        pending = null;
+        const now = yield* Clock.currentTimeMillis;
+        const ack = window.acked(now) === "frame" ? held.shift() : null;
+        const next = !streamPaused && window.canSend(now) ? pending : null;
+        if (next !== null) pending = null;
         // Forked: Chromium acks are paced and must not hold up input.
         return yield* Effect.andThen(
           ack ? Effect.forkScoped(ack) : Effect.void,
-          next ? sendFrame(next) : Effect.void,
+          next ? sendFrame(next, now) : Effect.void,
         );
       });
       const receiveInput = reader.pull.pipe(
         Effect.flatMap((chunks) => Effect.forEach(chunks, receive, { discard: true })),
       );
-      return yield* Effect.raceFirst(Effect.forever(sendOutput), Effect.forever(receiveInput));
+      return yield* Effect.raceFirst(Effect.forever(sendOutput), Effect.forever(receiveInput)).pipe(
+        Effect.onInterrupt(() => Effect.sync(() => transport.destroy())),
+      );
     }),
   ).pipe(
     Effect.catchTags({
@@ -232,6 +285,16 @@ const makeHandler = Effect.fnUntraced(function* (
         ).pipe(Effect.as(HttpServerResponse.text("Service Unavailable", { status: 503 }))),
     }),
     Effect.orElseSucceed(() => HttpServerResponse.empty()),
+  );
+  return yield* Effect.raceFirst(
+    stream,
+    sessions.awaitInvalidation(session.sessionId).pipe(
+      Effect.as(HttpServerResponse.empty()),
+      Effect.catchTags({
+        SessionCredentialVerificationError: (error) =>
+          failEnvironmentInternal("internal_error", error),
+      }),
+    ),
   );
 });
 
@@ -244,6 +307,14 @@ const hostSetup = (cause: unknown): PreviewStreamHostSetup | undefined =>
 const isSandboxError = Schema.is(PreviewBrowserHost.PreviewBrowserSandboxError);
 const isLibrariesError = Schema.is(PreviewBrowserHost.PreviewBrowserLibrariesError);
 const encodeHostSetup = Schema.encodeSync(Schema.fromJsonString(PreviewStreamHostSetup));
+const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
+// ws throws on a close reason over 123 bytes; the full command goes ahead as a message.
+const closeReason = (setup: PreviewStreamHostSetup) => {
+  const reason = encodeHostSetup(setup);
+  return Buffer.byteLength(reason) <= 123
+    ? reason
+    : encodeHostSetup({ need: setup.need, command: "sudo npx t3 browser setup" });
+};
 
 // The request span already covers this download route.
 const serveDownload = Effect.fnUntraced(function* (
@@ -280,6 +351,8 @@ const receiveUpload = Effect.fnUntraced(
           maxParts: UPLOAD_MAX_FILES,
           maxFileSize: UPLOAD_MAX_FILE_BYTES,
           maxTotalSize: UPLOAD_MAX_FILE_BYTES,
+          // By default a JSON part is read as a field, which would drop an uploaded `.json` file.
+          fieldMimeTypes: [],
         }),
       ),
     );

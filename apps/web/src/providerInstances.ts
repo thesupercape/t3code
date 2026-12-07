@@ -1,3 +1,5 @@
+import { msg } from "gt-react";
+import { m, type MessageResolver } from "./i18n/messages";
 import { pipe } from "effect/Function";
 import { isAutomaticModelFallbackAllowed } from "@t3tools/shared/model";
 import {
@@ -59,9 +61,14 @@ export function isDesktopBackedProviderInstanceReady(entry: ProviderInstanceEntr
 }
 
 /** Name the runtime, not just the Codex brand, on existing thread chrome. */
-export function codexThreadRuntimeLabel(entry: ProviderInstanceEntry | null): string | null {
+export function codexThreadRuntimeLabel(
+  entry: ProviderInstanceEntry | null,
+  resolve: MessageResolver = m,
+): string | null {
   if (entry?.driverKind !== "codex") return null;
-  return entry.useDesktopAppDaemon === true ? "Codex desktop" : "Codex CLI";
+  return entry.useDesktopAppDaemon === true
+    ? resolve(msg("Codex desktop"))
+    : resolve(msg("Codex CLI"));
 }
 
 /** Keep an explicitly selected desktop-backed instance bound while it is unavailable. */
@@ -73,16 +80,42 @@ export function hasInstanceBadge(entries: ReadonlyArray<ProviderInstanceEntry>):
   return entries.some((entry) => shouldShowInstanceBadge(entry, entries));
 }
 
-/** Disabled instances may retain ready status until reconciliation. */
+/**
+ * Disabled instances may retain ready status until reconciliation. A warning still offers
+ * the models of sub-providers that report no problem of their own.
+ */
+function isProviderInstanceHealthy(entry: ProviderInstanceEntry): boolean {
+  if (!entry.enabled || !entry.isAvailable) return false;
+  if (entry.status === "ready") return true;
+  if (entry.status !== "warning") return false;
+  const usable = new Set(
+    entry.snapshot.subProviders?.flatMap((subProvider) =>
+      subProvider.unavailableReason === undefined ? [subProvider.name] : [],
+    ),
+  );
+  return entry.models.some(
+    (model) => model.subProvider !== undefined && usable.has(model.subProvider),
+  );
+}
+
+/** Also true after a check that only failed or ran late: an earlier check's models stay offered. */
 export function isProviderInstancePickerReady(entry: ProviderInstanceEntry): boolean {
+  if (isProviderInstanceHealthy(entry)) return true;
+  const { subProviders, auth, modelsRetained } = entry.snapshot;
+  if (!entry.enabled || !entry.isAvailable || subProviders !== undefined) return false;
+  if (modelsRetained === true) {
+    return (
+      entry.installed &&
+      auth.status !== "unauthenticated" &&
+      entry.models.some((model) => !model.isCustom)
+    );
+  }
+  // The sign-in was confirmed, so the warning is about something else, such as a late catalog.
   return (
-    entry.enabled &&
-    entry.isAvailable &&
-    (entry.status === "ready" ||
-      (entry.status === "warning" &&
-        entry.installed &&
-        entry.snapshot.auth.status !== "unauthenticated" &&
-        entry.models.some((model) => !model.isCustom)))
+    entry.status === "warning" &&
+    entry.installed &&
+    auth.status === "authenticated" &&
+    entry.models.length > 0
   );
 }
 

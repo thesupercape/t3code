@@ -4,6 +4,8 @@ import {
   USAGE_CONTRACT_VERSION,
   type UsageProviderKind,
 } from "@t3tools/contracts";
+import { AsyncResult } from "effect/reactivity";
+import * as Cause from "effect/Cause";
 import { useLayoutEffect } from "react";
 import { render } from "../../test/render";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -14,6 +16,17 @@ const testState = vi.hoisted(() => ({ environments: [] as EnvironmentUsageStatus
 vi.mock("@effect/atom-react", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@effect/atom-react")>()),
   useAtomValue: () => testState.environments,
+}));
+
+// Offline retries see the same grant as the simulated subscription.
+vi.mock("./session", async (original) => ({
+  ...(await original<typeof import("./session")>()),
+  readEnvironmentScope: (id: EnvironmentId) =>
+    testState.environments.some((entry) => entry.environmentId === id && entry.canReadDiagnostics),
+}));
+vi.mock("@t3tools/client-runtime/state/runtime", async (original) => ({
+  ...(await original<typeof import("@t3tools/client-runtime/state/runtime")>()),
+  executeAtomQuery: () => Promise.resolve(AsyncResult.failure(Cause.fail(new Error("Offline")))),
 }));
 
 const input = {
@@ -37,6 +50,8 @@ function environment(
     isConnected: true,
     error: null,
     needsCursorKeychainAccess: false,
+    pinned: false,
+    accessRequests: [],
     summary:
       cost === null
         ? null
@@ -195,6 +210,34 @@ describe("usage environment selection", () => {
     expect(fixture.latest.merged.costUsd).toBe(10);
     expect(fixture.latest.isPending).toBe(false);
     expect(fixture.latest.isPartial).toBe(false);
+  });
+
+  it("discards cached usage when a computer leaves the selection or its diagnostics permission is revoked", async () => {
+    await using fixture = await setup();
+    testState.environments = [environment("a", 10), environment("b", 20)];
+    await fixture.rerender({ selected: null });
+    expect(fixture.latest.shown?.merged.costUsd).toBe(30);
+
+    const offline = {
+      ...environment("a", null),
+      isConnected: false,
+      connection: { phase: "reconnecting" as const, error: "Offline", traceId: null },
+      error: "Offline",
+      isPending: false,
+    };
+    testState.environments = [offline];
+    await fixture.rerender({ selected: null });
+    expect(fixture.latest.shown?.merged.costUsd).toBe(0);
+
+    testState.environments = [environment("a", 10)];
+    await fixture.rerender({ selected: null });
+    expect(fixture.latest.shown?.merged.costUsd).toBe(10);
+    testState.environments = [{ ...offline, canReadDiagnostics: false }];
+    await fixture.rerender({ selected: null });
+    expect(fixture.latest.shown?.merged.costUsd).toBe(0);
+    testState.environments = [offline];
+    await fixture.rerender({ selected: null });
+    expect(fixture.latest.shown?.merged.costUsd).toBe(0);
   });
 
   it("shows the last answered usage until the next window answers, for the same selection", async () => {

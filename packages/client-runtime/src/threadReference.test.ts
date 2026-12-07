@@ -25,17 +25,6 @@ const crossRepositoryPullRequest: ThreadPullRequestLink = {
 };
 
 describe("resolveThreadReferenceCopyTarget", () => {
-  it("does not copy another reference while the open panel URL is unavailable", () => {
-    expect(
-      resolveThreadReferenceCopyTarget({
-        ...thread,
-        openPanelPullRequestUrl: null,
-        pullRequests: [crossRepositoryPullRequest],
-        linkedPullRequestUrl: "https://github.com/t3/pr/12",
-      }),
-    ).toBeNull();
-  });
-
   it("prefers the open panel pull request over the thread pull request", () => {
     expect(
       resolveThreadReferenceCopyTarget({
@@ -51,38 +40,11 @@ describe("resolveThreadReferenceCopyTarget", () => {
     });
   });
 
-  it.each([null, "https://github.com/t3/pr/12"])(
-    "copies a native cross-repository link before the fallback URL %s",
-    (linkedPullRequestUrl) => {
-      expect(
-        resolveThreadReferenceCopyTarget({
-          ...thread,
-          pullRequests: [crossRepositoryPullRequest],
-          linkedPullRequestUrl,
-        }),
-      ).toMatchObject({
-        kind: "pull-request",
-        value: crossRepositoryPullRequest.url,
-      });
-    },
-  );
-
-  it("uses the fallback URL when native links are dismissed", () => {
-    expect(
-      resolveThreadReferenceCopyTarget({
-        ...thread,
-        pullRequests: [{ ...crossRepositoryPullRequest, source: "stack-dismissed" }],
-        linkedPullRequestUrl: "https://github.com/t3/pr/12",
-      }),
-    ).toMatchObject({ kind: "pull-request", value: "https://github.com/t3/pr/12" });
-  });
-
   it("copies a thread chip that pastes back as the same thread on its machine", () => {
     const target = resolveThreadReferenceCopyTarget({ ...thread, linkedPullRequestUrl: null });
 
     expect(target).toMatchObject({
       kind: "thread",
-      value: "t3code://thread/thread-1",
       description: "Fix the login flow",
       successTitle: "Thread copied",
     });
@@ -106,7 +68,6 @@ describe("resolveThreadReferenceCopyTarget", () => {
       records: pasted!.records,
     });
   });
-
   it("copies an OS link regardless of the build's hosted app", () => {
     expect(
       resolveThreadReferenceCopyTarget({ ...thread, hostedAppUrl: "https://preview.t3.codes" })

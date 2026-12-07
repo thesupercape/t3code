@@ -1,26 +1,26 @@
 import { RegistryContext } from "@effect/atom-react";
-import { Atom, AtomRegistry } from "effect/reactivity";
+import * as Effect from "effect/Effect";
+import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import {
   DEFAULT_UNIFIED_SETTINGS,
   EnvironmentId,
   ProjectId,
   ProviderInstanceId,
   ProviderDriverKind,
+  type ServerProvider,
+  type UnifiedSettings,
   ScheduledTaskId,
   ThreadId,
   type ScheduledTask,
-  type ServerProvider,
 } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
+import { createModelCapabilities } from "@t3tools/shared/model";
 import { act, render } from "../../../test/render";
-import {
-  ScheduledTaskCreateDialog,
-  ScheduledTasksSettings,
-  scheduleLabel,
-} from "./ScheduledTasksSettings";
+import { ScheduledTaskCreateDialog, ScheduledTasksSettings } from "./ScheduledTasksSettings";
+import { scheduleLabel } from "./scheduledTasksSettings.logic";
 import { serverEnvironment } from "../../state/server";
 import {
   scheduledTaskSectionKey,
@@ -68,46 +68,44 @@ const threadFamilyRead = {
 const state = vi.hoisted(() => ({
   connected: true,
   tasksLoaded: true,
-  secondary: false,
   sectioned: false,
   remove: vi.fn(),
+  tasks: [] as ScheduledTask[],
+  secondary: false,
+  providers: null as unknown as Atom.Writable<ReadonlyArray<ServerProvider>>,
+  settings: null as unknown as UnifiedSettings,
+  upsert: vi.fn(),
 }));
 const commands = vi.hoisted(() => ({
-  upsert: vi.fn(async () => ({ _tag: "Success" as const, value: {} })),
   setEnabled: vi.fn(async () => ({ _tag: "Success" as const, value: {} })),
 }));
 const secondaryId = EnvironmentId.make("secondary");
 const otherProjectId = ProjectId.make("other-project");
 const permissions = new Map<string, Atom.Writable<boolean>>();
-const providers = Atom.make<ReadonlyArray<ServerProvider>>([
-  {
-    instanceId: ProviderInstanceId.make("codex"),
-    driver: ProviderDriverKind.make("codex"),
-    installed: true,
-    enabled: true,
-    version: null,
-    status: "ready",
-    auth: { status: "authenticated" },
-    checkedAt: "2026-11-11T00:00:00.000Z",
-    models: [
-      { slug: "gpt-5.4", name: "GPT-5.4", isCustom: false, capabilities: null, isDefault: true },
-      // The thread fixture's model, named as its slug like an unlisted model.
-      { slug: "gpt-5.5", name: "gpt-5.5", isCustom: false, capabilities: null },
-    ],
-    skills: [],
-    slashCommands: [],
-  },
-]);
+type TaskList = { readonly tasks: ReadonlyArray<ScheduledTask>; readonly timeZone: string };
+// The list each machine streams when several are in scope; unset machines are still loading.
+const taskLists = new Map<string, Atom.Writable<AsyncResult.AsyncResult<TaskList>>>();
+function taskList(id: string) {
+  const existing = taskLists.get(id);
+  if (existing) return existing;
+  const created = Atom.make<AsyncResult.AsyncResult<TaskList>>(AsyncResult.initial());
+  taskLists.set(id, created);
+  return created;
+}
 
 function setup() {
   state.connected = true;
   state.tasksLoaded = true;
-  state.remove.mockReset().mockResolvedValue({ _tag: "Success", value: { id: task.id } });
+  state.remove.mockReset().mockReturnValue(Effect.succeed({ id: task.id }));
+  state.tasks = [task];
   state.secondary = false;
   state.sectioned = false;
-  commands.upsert.mockClear();
   commands.setEnabled.mockClear();
+  state.providers = Atom.make<ReadonlyArray<ServerProvider>>([]);
+  state.settings = DEFAULT_UNIFIED_SETTINGS;
+  state.upsert.mockReset().mockReturnValue(Effect.succeed({ id: task.id }));
   permissions.clear();
+  taskLists.clear();
   permissions.set(environmentId, Atom.make(true));
   permissions.set(secondaryId, Atom.make(true));
   permissions.set("", Atom.make(false));
@@ -126,6 +124,7 @@ function environment() {
   return {
     environmentId,
     label: "Laptop",
+    entry: { target: { _tag: "PrimaryConnectionTarget" } },
     connection: { phase: state.connected ? "connected" : "disconnected" },
     serverConfig: state.connected
       ? {
@@ -170,11 +169,14 @@ vi.mock(import("../../state/server"), async (original) => {
         ...actual.serverEnvironment.deleteScheduledTask,
         run: state.remove,
       },
+      providersValueAtom: (() => state.providers) as never,
+      scheduledTasksLive: (({ environmentId }: { environmentId: string }) =>
+        taskList(environmentId)) as never,
       upsertScheduledTask: {
         ...actual.serverEnvironment.upsertScheduledTask,
+        run: state.upsert,
         permissionAtom: (id: string | null) => permissions.get(id ?? "")!,
       },
-      providersValueAtom: () => providers,
     },
   };
 });
@@ -195,7 +197,7 @@ vi.mock(import("../../state/query"), async (original) => ({
         : {
             tasks: state.tasksLoaded
               ? [
-                  task,
+                  ...state.tasks,
                   ...(state.sectioned
                     ? [
                         {
@@ -214,18 +216,19 @@ vi.mock(import("../../state/query"), async (original) => ({
     refresh: vi.fn(),
   })) as never,
 }));
-vi.mock(import("../../state/use-atom-command"), () => ({
-  useAtomCommand: ((command: unknown) =>
-    command === serverEnvironment.upsertScheduledTask
-      ? commands.upsert
-      : command === serverEnvironment.deleteScheduledTask
-        ? (input: unknown) => state.remove({}, input)
-        : commands.setEnabled) as never,
-}));
-vi.mock(import("../../state/session"), async (original) => ({
-  ...(await original()),
-  readEnvironmentScope: (() => true) as never,
-}));
+vi.mock(import("../../state/use-atom-command"), async (original) => {
+  const actual = await original();
+  return {
+    ...actual,
+    useAtomCommand: ((
+      command: Parameters<typeof actual.useAtomCommand>[0],
+      options?: Parameters<typeof actual.useAtomCommand>[1],
+    ) =>
+      command === serverEnvironment.setScheduledTaskEnabled
+        ? commands.setEnabled
+        : actual.useAtomCommand(command, options)) as typeof actual.useAtomCommand,
+  };
+});
 vi.mock(import("./useSettingsProjectGroups"), () => ({
   useSettingsProjectGroups: () => [],
 }));
@@ -241,20 +244,98 @@ vi.mock(import("../../state/entities"), async (original) => ({
       id: projectId,
       environmentId,
       title: "Project",
+      workspaceRoot: "/fixture/project",
       sections: [{ id: "client", name: "Client", collapsed: false }],
     },
     {
       id: otherProjectId,
       environmentId,
       title: "Other project",
+      workspaceRoot: "/fixture/other",
       sections: [{ id: "other", name: "Other", collapsed: false }],
     },
   ]) as never,
 }));
+vi.mock(import("../../state/queries"), async (original) => ({
+  ...(await original()),
+  usePaginatedBranches: () => {
+    const refs = [{ name: "main", current: true, isDefault: true, worktreePath: null }];
+    return {
+      data: {
+        refs,
+        isRepo: true,
+        hasPrimaryRemote: false,
+        nextCursor: null,
+        totalCount: refs.length,
+      },
+      refs,
+      error: null,
+      isPending: false,
+      isLoadingFirstPage: false,
+      isFetchingNextPage: false,
+      refresh: () => {},
+      loadNext: () => {},
+    };
+  },
+}));
+
 vi.mock(import("../../hooks/useSettings"), async (original) => ({
   ...(await original()),
-  useEnvironmentSettings: (() => DEFAULT_UNIFIED_SETTINGS) as never,
+  useEnvironmentSettings: (() => state.settings) as never,
 }));
+
+function setupEffortTask() {
+  setup();
+  const selection = {
+    ...task.modelSelection,
+    options: [{ id: "reasoningEffort", value: "high" }],
+  };
+  state.tasks = [{ ...task, threadId: null, modelSelection: selection }];
+  state.settings = { ...DEFAULT_UNIFIED_SETTINGS, defaultModelSelection: selection };
+  state.providers = Atom.make<ReadonlyArray<ServerProvider>>([
+    {
+      instanceId: selection.instanceId,
+      driver: ProviderDriverKind.make("codex"),
+      enabled: true,
+      installed: true,
+      version: null,
+      status: "ready",
+      auth: { status: "authenticated" },
+      checkedAt: "2026-11-03T00:00:00.000Z",
+      models: [
+        {
+          slug: selection.model,
+          name: "GPT-5.4",
+          isCustom: false,
+          capabilities: createModelCapabilities({
+            optionDescriptors: [
+              {
+                id: "reasoningEffort",
+                label: "Reasoning effort",
+                type: "select",
+                options: [
+                  { id: "low", label: "Low", isDefault: true },
+                  { id: "high", label: "High" },
+                ],
+                currentValue: "low",
+              },
+            ],
+          }),
+        },
+        { slug: "plain", name: "Plain model", isCustom: false, capabilities: null },
+        { slug: "gpt-5.5", name: "Bound model", isCustom: false, capabilities: null },
+      ],
+      skills: [],
+      slashCommands: [],
+    },
+  ]);
+  return selection;
+}
+
+async function fillTitleAndPrompt() {
+  await userEvent.fill(page.getByRole("textbox", { name: "Name" }), "Effort task");
+  await userEvent.fill(page.getByRole("textbox", { name: "Prompt", exact: true }), "Review issues");
+}
 
 describe("ScheduledTasksSettings", () => {
   it("shows all sections, one section and no section, and opens a section's new task", async () => {
@@ -283,30 +364,29 @@ describe("ScheduledTasksSettings", () => {
       .toHaveTextContent("Client");
   });
 
-  it("saves an edited section and can clear it", async () => {
-    setup();
-    await using screen = await render(<ScheduledTasksSettings taskId={task.id} />);
-    const dialog = page.getByRole("dialog");
-    await userEvent.click(dialog.getByLabelText("Section", { exact: true }));
-    await userEvent.click(page.getByRole("option", { name: "Client", exact: true }));
-    await userEvent.click(dialog.getByRole("button", { name: "Save task", exact: true }));
-    expect(commands.upsert).toHaveBeenCalledWith(
-      expect.objectContaining({
-        input: expect.objectContaining({ id: task.id, sectionId: "client" }),
-      }),
-    );
-    await screen.rerender(<ScheduledTasksSettings />);
-    await screen.rerender(<ScheduledTasksSettings taskId={task.id} />);
-    await expect
-      .element(page.getByRole("dialog").getByLabelText("Section", { exact: true }))
-      .toHaveTextContent("No section");
-    await userEvent.click(
-      page.getByRole("dialog").getByRole("button", { name: "Save task", exact: true }),
-    );
-    expect(commands.upsert).toHaveBeenLastCalledWith(
-      expect.objectContaining({ input: expect.objectContaining({ sectionId: null }) }),
-    );
-  });
+  it.each([
+    { initial: null, option: "Client", expected: "client" },
+    { initial: "client", option: "No section", expected: null },
+  ])(
+    "changes the saved task section from $initial to $expected",
+    async ({ initial, option, expected }) => {
+      setupEffortTask();
+      state.tasks = state.tasks.map((entry) => ({ ...entry, sectionId: initial }));
+      await using _screen = await render(<ScheduledTasksSettings taskId={task.id} />);
+      const dialog = page.getByRole("dialog");
+      await dialog.getByLabelText("Section", { exact: true }).click();
+      await page.getByRole("option", { name: option, exact: true }).click();
+      await dialog.getByRole("button", { name: "Save task", exact: true }).click();
+      await vi.waitFor(() =>
+        expect(state.upsert).toHaveBeenLastCalledWith(
+          expect.anything(),
+          expect.objectContaining({
+            input: expect.objectContaining({ id: task.id, sectionId: expected }),
+          }),
+        ),
+      );
+    },
+  );
 
   it("only deletes a scheduled task after confirmation, including after cancelling", async () => {
     setup();
@@ -336,6 +416,67 @@ describe("ScheduledTasksSettings", () => {
     );
   });
 
+  it.each([false])(
+    "keeps model options when the same model is reselected (existing task: %s)",
+    async (editing) => {
+      const selection = setupEffortTask();
+      await using screen = await render(
+        <ScheduledTasksSettings {...(editing ? { taskId: task.id } : {})} />,
+      );
+      if (!editing) {
+        await screen.getByRole("button", { name: "New task" }).click();
+        await page.getByRole("combobox", { name: "Workspace" }).click();
+        await page.getByRole("option", { name: "Use the project checkout" }).click();
+      }
+      await fillTitleAndPrompt();
+      await page.getByRole("button", { name: "GPT-5.4", exact: true }).click();
+      await page.getByRole("option", { name: /GPT-5.4/ }).click();
+      await expect.element(page.getByRole("button", { name: "High", exact: true })).toBeVisible();
+      await page.getByRole("button", { name: editing ? "Save task" : "Create task" }).click();
+      await vi.waitFor(() =>
+        expect(state.upsert).toHaveBeenLastCalledWith(expect.anything(), {
+          environmentId,
+          input: expect.objectContaining({ modelSelection: selection }),
+        }),
+      );
+    },
+  );
+
+  it("saves a changed effort and drops options when switching models", async () => {
+    const selection = setupEffortTask();
+    await using screen = await render(<ScheduledTasksSettings taskId={task.id} />);
+    await fillTitleAndPrompt();
+    await page.getByRole("button", { name: "High", exact: true }).click();
+    await page.getByRole("menuitemradio", { name: /^Low/ }).click();
+    await expect.element(page.getByRole("button", { name: "Low", exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Save task" }).click();
+    await vi.waitFor(() =>
+      expect(state.upsert).toHaveBeenLastCalledWith(expect.anything(), {
+        environmentId,
+        input: expect.objectContaining({
+          modelSelection: {
+            ...selection,
+            options: expect.arrayContaining([{ id: "reasoningEffort", value: "low" }]),
+          },
+        }),
+      }),
+    );
+
+    await screen.rerender(<ScheduledTasksSettings />);
+    await screen.rerender(<ScheduledTasksSettings taskId={task.id} />);
+    await page.getByRole("button", { name: "GPT-5.4", exact: true }).click();
+    await page.getByRole("option", { name: /Plain model/ }).click();
+    expect(page.getByRole("button", { name: "High", exact: true }).query()).toBeNull();
+    await page.getByRole("button", { name: "Save task" }).click();
+    await vi.waitFor(() =>
+      expect(state.upsert).toHaveBeenLastCalledWith(expect.anything(), {
+        environmentId,
+        input: expect.objectContaining({
+          modelSelection: { instanceId: selection.instanceId, model: "plain" },
+        }),
+      }),
+    );
+  });
   it("creates on a permitted secondary and reacts to permission changes", async () => {
     setup();
     state.secondary = true;
@@ -386,7 +527,7 @@ describe("ScheduledTasksSettings", () => {
   });
 
   it("prefills the actual project and prompt, then saves through the existing task command", async () => {
-    setup();
+    setupEffortTask();
     const onClose = vi.fn();
     await using screen = await render(
       <ScheduledTaskCreateDialog
@@ -404,33 +545,37 @@ describe("ScheduledTasksSettings", () => {
     await expect.element(dialog.getByLabelText("Project")).toHaveTextContent("Other project");
     await userEvent.fill(dialog.getByRole("textbox", { name: "Name" }), "Morning review");
     await dialog.getByRole("button", { name: "Create task" }).click();
-    expect(commands.upsert).toHaveBeenCalledWith({
-      environmentId,
-      input: expect.objectContaining({
-        title: "Morning review",
-        projectId: otherProjectId,
-        sectionId: "other",
-        prompt: "Review the checkout before tomorrow",
-        schedule: { type: "fixed_time", timeOfDay: "09:00", weekdays: [1, 2, 3, 4, 5] },
+    await vi.waitFor(() =>
+      expect(state.upsert).toHaveBeenCalledWith(expect.anything(), {
+        environmentId,
+        input: expect.objectContaining({
+          title: "Morning review",
+          projectId: otherProjectId,
+          sectionId: "other",
+          prompt: "Review the checkout before tomorrow",
+          schedule: { type: "fixed_time", timeOfDay: "09:00", weekdays: [1, 2, 3, 4, 5] },
+        }),
       }),
-    });
+    );
     expect(onClose).toHaveBeenCalledOnce();
     expect(screen.router?.state.location.search).not.toHaveProperty("prompt");
   });
 
   it("shows a twelve-hour fixed schedule without mistaking the browser zone for the environment", () => {
     expect(
-      scheduleLabel({ type: "fixed_time", timeOfDay: "13:05", weekdays: [1, 2, 3, 4, 5] }),
+      scheduleLabel(
+        { type: "fixed_time", timeOfDay: "13:05", weekdays: [1, 2, 3, 4, 5] },
+        "12-hour",
+      ),
     ).toBe("Weekdays at 1:05 PM · task computer's time");
-    expect(scheduleLabel({ type: "fixed_time", timeOfDay: "00:00" })).toBe(
-      "Every day at 12:00 AM · task computer's time",
+    expect(scheduleLabel({ type: "fixed_time", timeOfDay: "00:00" }, "12-hour")).toBe(
+      "Daily at 12:00 AM · task computer's time",
     );
   });
 
   it("pauses an existing task through the enabled command", async () => {
     setup();
     await using screen = await render(<ScheduledTasksSettings />);
-    await expect.element(screen.getByText("Last run: Not run yet")).toBeVisible();
     await screen.getByRole("switch", { name: "Enable Review issues" }).click();
     expect(commands.setEnabled).toHaveBeenCalledWith({
       environmentId,

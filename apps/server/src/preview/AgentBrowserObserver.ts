@@ -146,9 +146,11 @@ const make = Effect.gen(function* () {
       dialog: null,
     });
 
+    let paused = false;
     // Frames are frequent and share the enclosing viewer span.
     const receive = Effect.fnUntraced(function* (event: Sse.Event) {
       if (event.event === "frame") {
+        if (paused) return;
         const frame = yield* decodeFrame(event.data);
         yield* Queue.offer(output, {
           _tag: "viewport",
@@ -174,7 +176,14 @@ const make = Effect.gen(function* () {
       Effect.ignore,
       Effect.forkScoped,
     );
-    return { output, input: () => Effect.void } satisfies ServerBrowserViewer;
+    return {
+      output,
+      input: () => Effect.void,
+      setPaused: (value) =>
+        Effect.sync(() => {
+          paused = value;
+        }),
+    } satisfies ServerBrowserViewer;
   });
 
   return AgentBrowserObserver.of({ list, attachViewer });

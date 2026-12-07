@@ -15,21 +15,37 @@ const makeWindow = (mainInitiallyClosed = false) => {
   const revealed: Array<unknown> = [];
   const currentSpace: boolean[] = [];
   const activations: string[] = [];
-  let available = !mainInitiallyClosed;
-  const webContents = Object.assign(new NodeEvents.EventEmitter(), {
-    isDestroyed: () => false,
-    send: (channel: string, url: string) => {
-      if (channel === WEB_LINK_OPEN_CHANNEL) sent.push(url);
-    },
-  });
-  const window = { webContents } as unknown as Electron.BrowserWindow;
-  const reload = () =>
-    webContents.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false });
+  const open = () => {
+    const webContents = Object.assign(new NodeEvents.EventEmitter(), {
+      isDestroyed: () => false,
+      send: (channel: string, url: string) => {
+        if (channel === WEB_LINK_OPEN_CHANNEL) sent.push(url);
+      },
+    });
+    return { webContents } as unknown as Electron.BrowserWindow;
+  };
+  let window = mainInitiallyClosed ? Option.none<Electron.BrowserWindow>() : Option.some(open());
+  const reload = () => {
+    if (Option.isSome(window)) {
+      window.value.webContents.emit("did-start-navigation", {
+        isMainFrame: true,
+        isSameDocument: false,
+      });
+    }
+  };
+  const close = () => {
+    const closed = window;
+    window = Option.none();
+    if (Option.isSome(closed)) closed.value.webContents.emit("destroyed");
+  };
+  const reopen = () => {
+    window = Option.some(open());
+  };
   const layer = DesktopWebLinks.layer.pipe(
     Layer.provide(
       Layer.succeed(DesktopWindow.DesktopWindow, {
         activate: Effect.sync(() => {
-          available = true;
+          if (Option.isNone(window)) reopen();
           activations.push("activate");
           revealed.push(window);
         }),
@@ -39,7 +55,8 @@ const makeWindow = (mainInitiallyClosed = false) => {
       Layer.succeed(
         ElectronWindow.ElectronWindow,
         ElectronWindow.ElectronWindow.of({
-          currentMainOrFirst: Effect.sync(() => (available ? Option.some(window) : Option.none())),
+          main: Effect.sync(() => window),
+          currentMainOrFirst: Effect.sync(() => window),
           reveal: (target: Electron.BrowserWindow, onCurrentSpace = false) =>
             Effect.sync(() => {
               revealed.push(target);
@@ -49,7 +66,7 @@ const makeWindow = (mainInitiallyClosed = false) => {
       ),
     ),
   );
-  return { sent, revealed, currentSpace, activations, layer, reload };
+  return { sent, revealed, currentSpace, activations, layer, reload, close, reopen };
 };
 
 describe("DesktopWebLinks", () => {
@@ -89,20 +106,34 @@ describe("DesktopWebLinks", () => {
       yield* webLinks.setRendererReady(false);
       yield* webLinks.receive("https://example.com/fourth");
       assert.strictEqual(sent.length, 3);
+      assert.strictEqual(revealed.length, 2);
     }).pipe(Effect.provide(layer));
   });
 
-  it.effect("holds links that arrive while the web app reloads until it listens again", () => {
-    const { sent, layer, reload } = makeWindow();
+  it.effect("asks for a window when a link arrives after the main window closed", () => {
+    const { sent, revealed, layer, close, reopen } = makeWindow();
     return Effect.gen(function* () {
       const webLinks = yield* DesktopWebLinks.DesktopWebLinks;
-      yield* webLinks.setRendererReady(true);
-      reload();
-      yield* webLinks.receive("https://example.com/during-reload");
-      assert.deepStrictEqual(sent, []);
+      close();
+      yield* webLinks.receive("https://example.com/at-launch");
+      assert.strictEqual(revealed.length, 0);
 
+      reopen();
       yield* webLinks.setRendererReady(true);
-      assert.deepStrictEqual(sent, ["https://example.com/during-reload"]);
+      assert.deepStrictEqual(sent, ["https://example.com/at-launch"]);
+      assert.strictEqual(revealed.length, 1);
+
+      close();
+      yield* webLinks.receive("https://example.com/after-close");
+      assert.deepStrictEqual(sent, ["https://example.com/at-launch"]);
+      assert.strictEqual(revealed.length, 2);
+
+      reopen();
+      yield* webLinks.setRendererReady(true);
+      assert.deepStrictEqual(sent, [
+        "https://example.com/at-launch",
+        "https://example.com/after-close",
+      ]);
     }).pipe(Effect.provide(layer));
   });
 });

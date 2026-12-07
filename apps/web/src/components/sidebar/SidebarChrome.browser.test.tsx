@@ -1,4 +1,3 @@
-import type { ReactElement } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 import { render } from "../../../test/render";
@@ -16,6 +15,7 @@ vi.mock("../../state/environments", async (original) => ({
   ...(await original<typeof import("../../state/environments")>()),
   useEnvironments: () => ({ environments: [] }),
   usePullRequestsSupported: () => false,
+  useIssuesSupported: () => false,
 }));
 vi.mock("../ui/sidebar", () => ({
   SidebarFooter: "footer",
@@ -24,12 +24,7 @@ vi.mock("../ui/sidebar", () => ({
   SidebarMenuButton: "button",
   SidebarMenuItem: "div",
   SidebarTrigger: "button",
-  useSidebar: () => ({ isMobile: true, setOpenMobile: state.setOpenMobile }),
-}));
-vi.mock("../ui/tooltip", () => ({
-  Tooltip: "div",
-  TooltipPopup: "span",
-  TooltipTrigger: ({ render }: { render: ReactElement }) => render,
+  useSidebarMobile: () => ({ isMobile: true, setOpenMobile: state.setOpenMobile }),
 }));
 vi.mock("./SidebarUpdatePill", () => ({
   SidebarUpdatePill: () => null,

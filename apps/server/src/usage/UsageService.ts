@@ -1,9 +1,10 @@
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
-import { makeProviderUsageReader } from "./usageProviderReaders.ts";
-import { BUILT_IN_USAGE_DRIVERS } from "../provider/builtInDrivers.ts";
+import { hasUsageAccess, makeProviderUsageReader } from "./usageProviderReaders.ts";
+import { BUILT_IN_USAGE_DRIVERS, type BuiltInUsageReadersEnv } from "../provider/builtInDrivers.ts";
 import * as ProviderScanCache from "./usageProviderScanCache.ts";
+import { DESKTOP_HOST_SCOPE_ENV, readPhysicalSourceId } from "./usageProviderTranscriptReader.ts";
 // Read provider transcripts so usage includes work performed outside T3.
 import * as NodeOS from "node:os";
 
@@ -11,6 +12,10 @@ import {
   USAGE_CONTRACT_VERSION,
   CodexSettings,
   ClaudeSettings,
+  defaultInstanceIdForDriver,
+  ProviderInstanceId,
+  resolveProviderInstanceEnabled,
+  type UsageAccessRequest,
   type UsageProviderKind,
   type UsageRepeatedInputCoverageGap,
   type UsageRepeatedInputCatalogItem,
@@ -25,6 +30,7 @@ import {
   type UsageReport,
   type UsageReportInput,
   type UsageSource,
+  type UsageSourceFingerprint,
   type UsageSummary,
   type UsageSummaryInput,
   UsageReadError,
@@ -539,6 +545,7 @@ export const make = Effect.gen(function* () {
   const path = yield* Path.Path;
   const config = yield* ServerConfig;
   const hostEnvironment = yield* HostProcess.Environment;
+  const usageReadersContext = yield* Effect.context<BuiltInUsageReadersEnv>();
   const hostname = NodeOS.hostname();
   const hostIdPath = path.join(config.baseDir, "usage-host-id");
   const hostId =
@@ -569,6 +576,23 @@ export const make = Effect.gen(function* () {
       Effect.map((value) => value.trim() || hostname),
       Effect.orElseSucceed(() => hostname),
     ));
+  const hostPlatform = yield* HostProcess.Platform;
+  const hostScope = hostEnvironment[DESKTOP_HOST_SCOPE_ENV]?.trim();
+  const physicalSourceIds = new Map<string, string>();
+  const sourceFingerprint = Effect.fnUntraced(function* (
+    provider: UsageProviderKind,
+    dir: string,
+    volumeId: string,
+  ): Effect.fn.Return<UsageSourceFingerprint> {
+    const basic = { hostId, provider, resolvedHomePath: dir, volumeId };
+    if (!hostScope || (hostPlatform !== "win32" && hostPlatform !== "linux")) return basic;
+    const physicalSourceId =
+      physicalSourceIds.get(dir) ??
+      (yield* Effect.promise(() => readPhysicalSourceId(dir, hostScope, hostPlatform)));
+    if (!physicalSourceId) return basic;
+    physicalSourceIds.set(dir, physicalSourceId);
+    return { ...basic, physicalSourceId };
+  });
   const settingsService = yield* ServerSettings.ServerSettingsService;
   const httpClient = yield* HttpClient.HttpClient;
   const readProviderUsage = yield* makeProviderUsageReader;
@@ -764,11 +788,9 @@ export const make = Effect.gen(function* () {
   const resolveTranscriptDirs = Effect.fn("UsageService.resolveTranscriptDirs")(function* (
     settings: ServerSettingsValue,
   ) {
-    const claudeInstances = Object.values(settings.providerInstances).filter(
-      (instance) => instance.driver === "claudeAgent",
+    const claudeConfigs = Object.values(settings.providerInstances).filter(
+      (instance) => instance.driver === "claudeAgent" && hasUsageAccess(instance),
     );
-    const claudeConfigs =
-      claudeInstances.length === 0 ? [{ config: {}, environment: undefined }] : claudeInstances;
     const claudeDirs = yield* Effect.forEach(
       claudeConfigs,
       Effect.fnUntraced(function* (raw) {
@@ -797,18 +819,8 @@ export const make = Effect.gen(function* () {
         codexHomes.add(codexIsolatedHomePath(path, config.baseDir, instanceId));
       }
     });
-    if (
-      !Object.values(settings.providerInstances).some((instance) => instance.driver === "codex")
-    ) {
-      yield* addCodexHome(
-        "codex",
-        yield* decodeCodexSettings({ homePath: hostEnvironment.CODEX_HOME ?? "" }).pipe(
-          Effect.orDie,
-        ),
-      );
-    }
     for (const [instanceId, instance] of Object.entries(settings.providerInstances)) {
-      if (String(instance.driver) !== "codex") continue;
+      if (instance.driver !== "codex" || !hasUsageAccess(instance)) continue;
       const codexConfig = yield* decodeCodexSettings(instance.config ?? {}).pipe(
         Effect.orElseSucceed(() => null),
       );
@@ -825,7 +837,10 @@ export const make = Effect.gen(function* () {
         );
       }
     }
-    const geminiHome = path.join(NodeOS.homedir(), ".gemini");
+    const geminiHome = path.join(yield* HostProcess.HomeDirectory, ".gemini");
+    const geminiAllowed = Object.values(settings.providerInstances).some(
+      (instance) => instance.driver === "antigravity" && hasUsageAccess(instance),
+    );
 
     const imports = yield* fileSystem.readFileString(usageImportsPath).pipe(
       Effect.flatMap((raw) => decodeUsageImports(raw)),
@@ -838,8 +853,12 @@ export const make = Effect.gen(function* () {
         { provider: "codex" as const, dir: path.join(codexHome, "sessions") },
         { provider: "codex" as const, dir: path.join(codexHome, "archived_sessions") },
       ]),
-      { provider: "gemini" as const, dir: path.join(geminiHome, "tmp") },
-      { provider: "gemini" as const, dir: path.join(geminiHome, "antigravity", "brain") },
+      ...(geminiAllowed
+        ? [
+            { provider: "gemini" as const, dir: path.join(geminiHome, "tmp") },
+            { provider: "gemini" as const, dir: path.join(geminiHome, "antigravity", "brain") },
+          ]
+        : []),
 
       ...(imports?.sources ?? [])
         .filter((source) => source.path.trim().length > 0)
@@ -858,6 +877,53 @@ export const make = Effect.gen(function* () {
       seen.add(key);
       return true;
     });
+  });
+
+  const accessRequests = Effect.fn("UsageService.accessRequests")(function* (
+    settings: ServerSettingsValue,
+  ) {
+    const requests: UsageAccessRequest[] = [];
+    for (const driver of BUILT_IN_USAGE_DRIVERS) {
+      const reader = driver.usage;
+      if (!reader) continue;
+      const entries = Object.entries(settings.providerInstances).filter(
+        ([, instance]) => instance.driver === driver.driverKind,
+      );
+      const defaultId = defaultInstanceIdForDriver(driver.driverKind);
+      if (
+        driver.metadata.hasDefaultInstance !== false &&
+        !Object.hasOwn(settings.providerInstances, defaultId)
+      ) {
+        entries.push([defaultId, { driver: driver.driverKind }]);
+      }
+      const decode = Schema.decodeUnknownOption(driver.configSchema);
+      for (const [id, instance] of entries) {
+        if (instance.usageAccess !== undefined || !resolveProviderInstanceEnabled(instance))
+          continue;
+        const instanceId = ProviderInstanceId.make(id);
+        const paths =
+          reader.kind === "transcripts"
+            ? (yield* reader
+                .directories(
+                  {
+                    instanceId,
+                    config: Option.getOrUndefined(decode(instance.config ?? {})),
+                    environment: yield* mergeProviderInstanceEnvironment(
+                      instance.environment,
+                      hostEnvironment,
+                    ),
+                    configured: Object.hasOwn(settings.providerInstances, id),
+                  },
+                  { awaitRefresh: false },
+                )
+                .pipe(Effect.provideContext(usageReadersContext))).flatMap((entry) =>
+                entry.refreshing ? [] : [entry.dir],
+              )
+            : [];
+        requests.push({ instanceId, driver: driver.driverKind, provider: reader.provider, paths });
+      }
+    }
+    return requests;
   });
 
   type UsageReadContext = {
@@ -998,7 +1064,7 @@ export const make = Effect.gen(function* () {
           size: Math.max(0, entry.size),
           mtimeMs: entry.mtimeMs,
           records,
-          malformedRecords: entry.malformedRecords,
+          malformedRecords: entry.malformedRecords.length,
           ...(entry.size > 0 ? { scanCursor: 0 } : {}),
         });
         yield* Effect.yieldNow;
@@ -1629,25 +1695,16 @@ export const make = Effect.gen(function* () {
             }
           }
         }
+        const fingerprint = yield* sourceFingerprint(provider, dir, retainedVolumeId);
         for (const { start: _start, end: _end, ...cost } of quota.rows) {
           quotaCosts.push({
             ...cost,
             complete: false,
-            fingerprint: {
-              hostId,
-              provider,
-              resolvedHomePath: dir,
-              volumeId: retainedVolumeId,
-            },
+            fingerprint,
           });
         }
         sources.push({
-          fingerprint: {
-            hostId,
-            provider,
-            resolvedHomePath: dir,
-            volumeId: retainedVolumeId,
-          },
+          fingerprint,
           status: retainedFiles.length > 0 ? "partial" : "missing",
           scannedFiles,
           skippedFiles: 0,
@@ -2085,15 +2142,16 @@ export const make = Effect.gen(function* () {
         }
       }
 
+      const fingerprint = yield* sourceFingerprint(provider, dir, volumeId);
       for (const { start: _start, end: _end, ...cost } of quota.rows) {
         quotaCosts.push({
           ...cost,
           complete: scanCompleted,
-          fingerprint: { hostId, provider, resolvedHomePath: dir, volumeId },
+          fingerprint,
         });
       }
       sources.push({
-        fingerprint: { hostId, provider, resolvedHomePath: dir, volumeId },
+        fingerprint,
         status: !scanCompleted || malformedRecords > 0 ? "partial" : "ok",
         scannedFiles,
         skippedFiles,
@@ -2171,8 +2229,10 @@ export const make = Effect.gen(function* () {
     const providerScans = yield* readProviderUsage({
       settings,
       windowStartMs,
+      window: aggregator.window(),
       retentionCutoffMs: startedAtMs - CACHE_RETENTION_DAYS * 24 * 60 * 60 * 1000,
       awaitRefresh: input.awaitRefresh === true,
+      ...(input.maxStaleMs === undefined ? {} : { maxStaleMs: input.maxStaleMs }),
       ...(additionalProviders === undefined ? {} : { providers: additionalProviders }),
     });
     for (const scan of providerScans) {
@@ -2192,12 +2252,19 @@ export const make = Effect.gen(function* () {
         }
       }
       sources.push({
-        fingerprint: {
-          hostId: scan.hostId ?? hostId,
-          provider: scan.provider,
-          resolvedHomePath: scan.dir,
-          volumeId: scan.volumeId ?? (yield* Effect.promise(() => readDirectoryVolumeId(scan.dir))),
-        },
+        fingerprint:
+          scan.hostId === undefined && (scan.volumeId === undefined || scan.localDirectory)
+            ? yield* sourceFingerprint(
+                scan.provider,
+                scan.dir,
+                scan.volumeId ?? (yield* Effect.promise(() => readDirectoryVolumeId(scan.dir))),
+              )
+            : {
+                hostId: scan.hostId ?? hostId,
+                provider: scan.provider,
+                resolvedHomePath: scan.dir,
+                volumeId: scan.volumeId ?? "",
+              },
         status: scan.status ?? (scan.files === null ? "missing" : "ok"),
         scannedFiles: scan.files?.length ?? 0,
         skippedFiles: 0,
@@ -2287,9 +2354,16 @@ export const make = Effect.gen(function* () {
     input: UsageSummaryInput,
     priceOverrides: Readonly<Record<string, unknown>> | undefined,
     modelAliases: Readonly<Record<string, string>>,
+    providerInstances: ServerSettingsValue["providerInstances"],
   ): string => {
     const base = usageSummaryCacheKey(input, priceOverrides);
-    return JSON.stringify([base, modelAliases, ratesRevision, includeRepeatedInput(input)]);
+    return JSON.stringify([
+      base,
+      modelAliases,
+      providerInstances,
+      ratesRevision,
+      includeRepeatedInput(input),
+    ]);
   };
 
   const partialSummaryAtDeadline = Effect.fn("UsageService.partialSummaryAtDeadline")(function* (
@@ -2376,7 +2450,7 @@ export const make = Effect.gen(function* () {
 
   const readSummary: UsageService["Service"]["readSummary"] = Effect.fn("UsageService.readSummary")(
     function* (requested: UsageSummaryInput) {
-      const { modelFilter: requestedFilter, ...unfiltered } = requested;
+      const { modelFilter: requestedFilter, ifRevision, ...unfiltered } = requested;
       const modelFilter = canonicalModelFilter(requestedFilter);
       const input = modelFilter === undefined ? unfiltered : { ...unfiltered, modelFilter };
       const startedAtMs = yield* Clock.currentTimeMillis;
@@ -2391,6 +2465,7 @@ export const make = Effect.gen(function* () {
         aggregator: undefined,
       };
       let savedCosts: UsageQuotaCost[] = [];
+      let pendingAccessRequests: readonly UsageAccessRequest[] = [];
       const withSavedCosts = (summary: UsageSummary): UsageSummary => ({
         ...summary,
         quotaCosts:
@@ -2438,6 +2513,7 @@ export const make = Effect.gen(function* () {
           yield* ensureCachedRates;
           const context = yield* resolveReadContext();
           resolvedDirs = context.dirs;
+          pendingAccessRequests = yield* accessRequests(context.settings);
           // Establish source identities before waiting for a scan so saved interval
           // calculations remain usable when this request reaches its deadline.
           const sources = yield* Effect.forEach(
@@ -2451,12 +2527,7 @@ export const make = Effect.gen(function* () {
               const volumeId = yield* Effect.promise(() => readDirectoryVolumeId(dir));
               const exists = yield* fileSystem.exists(dir).pipe(Effect.orElseSucceed(() => false));
               return {
-                fingerprint: {
-                  hostId,
-                  provider,
-                  resolvedHomePath: dir,
-                  volumeId,
-                },
+                fingerprint: yield* sourceFingerprint(provider, dir, volumeId),
                 status: exists ? ("partial" as const) : ("missing" as const),
                 scannedFiles: 0,
                 skippedFiles: 0,
@@ -2526,6 +2597,7 @@ export const make = Effect.gen(function* () {
             input,
             context.settings.usagePriceOverrides,
             context.settings.usageModelAliases,
+            context.settings.providerInstances,
           );
           if (!input.refresh) {
             const cached = summaryCache.get(key, yield* Clock.currentTimeMillis);
@@ -2546,6 +2618,7 @@ export const make = Effect.gen(function* () {
             usageReadBatchKey(scanInput),
             context.settings.usagePriceOverrides,
             context.settings.usageModelAliases,
+            context.settings.providerInstances,
             ratesRevision,
             context.dirs,
           ]);
@@ -2659,7 +2732,39 @@ export const make = Effect.gen(function* () {
             input,
           ),
         );
-      }).pipe(Effect.map((summary) => ({ ...summary, modelFilter })));
+      }).pipe(
+        Effect.flatMap((summary) =>
+          Effect.gen(function* () {
+            const revision = Buffer.from(
+              yield* crypto
+                .digest(
+                  Digest.sha256,
+                  Buffer.from(
+                    encodeBatchKey([
+                      summary.contractVersion,
+                      summary.timeZone,
+                      summary.sinceDay,
+                      summary.untilDay,
+                      input.resolution,
+                      input.sinceTime,
+                      input.untilTime,
+                      modelFilter,
+                      summary.buckets,
+                    ]),
+                  ),
+                )
+                .pipe(Effect.orDie),
+            ).toString("base64url");
+            return {
+              ...summary,
+              modelFilter,
+              revision,
+              accessRequests: pendingAccessRequests,
+              ...(ifRevision === revision ? { buckets: [], notModified: true as const } : {}),
+            } satisfies UsageSummary;
+          }),
+        ),
+      );
     },
   );
 

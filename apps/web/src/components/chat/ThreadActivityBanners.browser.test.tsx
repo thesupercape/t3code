@@ -1,4 +1,4 @@
-import { ThreadId } from "@t3tools/contracts";
+import { ProviderDriverKind, ThreadId } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 import { render } from "../../../test/render";
@@ -14,8 +14,9 @@ it.each(["paused", "blocked"] as const)(
       <ThreadNow
         attention={null}
         work={null}
-        syncPhase={null}
+
         goal={goalNowItem({
+          driver: ProviderDriverKind.make("codex"),
           threadId: ThreadId.make("goal-fixture"),
           goal,
           isWorking: false,
@@ -42,8 +43,9 @@ it("keeps the play control visible but does not interrupt unrelated running work
     <ThreadNow
       attention={null}
       work={null}
-      syncPhase={null}
+
       goal={goalNowItem({
+        driver: ProviderDriverKind.make("codex"),
         threadId: ThreadId.make("goal-fixture"),
         goal: { status: "blocked", objective: "Fixture" },
         isWorking: true,
