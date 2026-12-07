@@ -1,4 +1,4 @@
-import { TodayPreferences, TodayPreferencesChange, TodaySnapshot } from "./today.ts";
+import { TodayPreferencesChange, TodayPreferencesResult, TodaySnapshot } from "./today.ts";
 import { SpokenRoomView, SpokenRoomRequest, SpokenCommand } from "./spoken.ts";
 import { UsageReportInput, UsageReport } from "./usage.ts";
 import {
@@ -2247,7 +2247,7 @@ export const WsRpcGroup = RpcGroup.make(
   }),
   Rpc.make(WS_METHODS.todaySetPreferences, {
     payload: TodayPreferencesChange,
-    success: Schema.NullOr(TodayPreferences),
+    success: Schema.NullOr(TodayPreferencesResult),
   }),
   Rpc.make(WS_METHODS.todayOpenReview, {
     payload: Schema.Struct({}),

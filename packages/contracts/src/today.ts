@@ -48,8 +48,34 @@ export type TodayEntry = typeof TodayEntry.Type;
 
 export const TodayClientStatus = Schema.Literals(["green", "yellow", "orange"]);
 export type TodayClientStatus = typeof TodayClientStatus.Type;
-export const TodayDragon = Schema.Literals(["egg", "lavender"]);
+export const TodayDragon = Schema.Literals([
+  "egg",
+  "lavender",
+  "clover",
+  "ripple",
+  "ember",
+  "honey",
+  "fig",
+  "pebble",
+]);
 export type TodayDragon = typeof TodayDragon.Type;
+export const TodayDragonMetric = Schema.Literals(["answers", "finished", "fine", "chats"]);
+export type TodayDragonMetric = typeof TodayDragonMetric.Type;
+export const TodayCollection = Schema.Struct({
+  revision: Schema.Int,
+  selected: TodayDragon,
+  dragons: Schema.Array(
+    Schema.Struct({
+      id: TodayDragon,
+      hatchedOn: MaybeText,
+      progress: Schema.NullOr(
+        Schema.Struct({ metric: TodayDragonMetric, done: Schema.Int, total: Schema.Int }),
+      ),
+    }),
+  ),
+});
+export type TodayCollection = typeof TodayCollection.Type;
+
 const ClientKey = Text.check(Schema.isMinLength(1), Schema.isMaxLength(300));
 const TodayPin = Schema.Struct({ key: ClientKey, name: Text, color: TodayClientStatus });
 export const TodayPreferences = Schema.Struct({
@@ -58,11 +84,18 @@ export const TodayPreferences = Schema.Struct({
   dragon: TodayDragon,
 });
 export type TodayPreferences = typeof TodayPreferences.Type;
+export const TodayPreferencesResult = Schema.Struct({
+  ...TodayPreferences.fields,
+  collection: Schema.optionalKey(TodayCollection),
+  claimedHatch: Schema.optionalKey(TodayDragon),
+});
+export type TodayPreferencesResult = typeof TodayPreferencesResult.Type;
 export const TodayPreferencesChange = Schema.Union([
   Schema.Struct({ action: Schema.Literal("pin"), key: ClientKey }),
   Schema.Struct({ action: Schema.Literal("unpin"), key: ClientKey }),
   Schema.Struct({ action: Schema.Literal("color"), key: ClientKey, color: TodayClientStatus }),
   Schema.Struct({ action: Schema.Literal("dragon"), dragon: TodayDragon }),
+  Schema.Struct({ action: Schema.Literal("claimHatch"), dragon: TodayDragon }),
 ]);
 export type TodayPreferencesChange = typeof TodayPreferencesChange.Type;
 
@@ -82,6 +115,7 @@ export const TodaySnapshot = Schema.Struct({
   unavailable: Schema.Array(Text),
   clients: Schema.optionalKey(Schema.Array(TodayClient)),
   preferences: Schema.optionalKey(TodayPreferences),
+  collection: Schema.optionalKey(TodayCollection),
   reviewProgress: Schema.optionalKey(
     Schema.Array(Schema.Struct({ client: Text, start: Schema.Int, answered: Schema.Int })),
   ),

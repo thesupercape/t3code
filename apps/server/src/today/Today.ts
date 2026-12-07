@@ -2,7 +2,12 @@
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
-import type { TodayClient, TodayPreferencesChange, TodaySnapshot } from "@t3tools/contracts";
+import type {
+  TodayClient,
+  TodayPreferencesChange,
+  TodayPreferencesResult,
+  TodaySnapshot,
+} from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as EffectSchedule from "effect/Schedule";
@@ -12,12 +17,20 @@ import type { AuthenticatedSession } from "../auth/EnvironmentAuth.ts";
 import { addReviewAliases, mergeTodayClients } from "./TodayClients.ts";
 import { readTodayPreferences, saveTodayPreferences } from "./TodayPreferences.ts";
 import { readBackground } from "./TodayBackground.ts";
+import {
+  claimDragonHatch,
+  refreshDragonCollection,
+  selectTodayDragon,
+  type DragonWork,
+} from "./TodayDragonCollection.ts";
+import { readDragonDesk, type DragonReceipt } from "./TodayDragonWork.ts";
 import { readReview } from "./TodayReview.ts";
 import { easternDay, execute, readT3, todayQuery } from "./TodayT3.ts";
 
 const ELORA = "https://elora-1.taila26515.ts.net:3774";
 const MILLIE = "https://millies-macbook-pro.taila26515.ts.net";
-const todayByHome = new Map<string, { at: number; snapshot: Promise<TodaySnapshot> }>();
+type GatheredToday = { snapshot: TodaySnapshot; dragonWork: DragonWork };
+const todayByHome = new Map<string, { at: number; gathered: Promise<GatheredToday> }>();
 
 export function todayMachine() {
   const host = NodeOS.hostname().toLowerCase();
@@ -32,7 +45,7 @@ export async function gatherToday(
   config: Pick<ServerConfig["Service"], "baseDir" | "stateDir" | "dbPath">,
   mac: "Elora" | "Millie",
   now: number,
-): Promise<TodaySnapshot> {
+): Promise<GatheredToday> {
   const home = NodeOS.homedir();
   const environmentId = (
     await NodeFSP.readFile(NodePath.join(config.stateDir, "environment-id"), "utf8")
@@ -41,6 +54,7 @@ export async function gatherToday(
   type Source = TodaySnapshot & {
     clientByThread?: ReadonlyMap<string, string>;
     reviewChats?: readonly { client: string; thread: string }[];
+    dragonChatReplies?: readonly DragonReceipt[];
   };
   const sources: [string, Promise<Source>][] = [
     [
@@ -84,11 +98,16 @@ export async function gatherToday(
       ["Dragon Review", readReview(now)],
     );
   }
-  const settled = await Promise.allSettled(sources.map(([, source]) => source));
+  const [settled, deskWork] = await Promise.all([
+    Promise.allSettled(sources.map(([, source]) => source)),
+    mac === "Elora" && liveHome ? readDragonDesk(now).catch(() => ({})) : {},
+  ]);
   const entries: TodaySnapshot["entries"][number][] = [];
   const unavailable: string[] = [];
   const clients: TodayClient[] = [];
   const threadMaps: ReadonlyMap<string, string>[] = [];
+  const chatReplies: DragonReceipt[] = [];
+  let chatSources = 0;
   let reviewChats: NonNullable<Source["reviewChats"]> = [];
   let reviewProgress: TodaySnapshot["reviewProgress"];
   let reviewCompletions: TodaySnapshot["reviewCompletions"];
@@ -99,6 +118,10 @@ export async function gatherToday(
       entries.push(...result.value.entries);
       clients.push(...(result.value.clients ?? []));
       if (result.value.clientByThread) threadMaps.push(result.value.clientByThread);
+      if (result.value.dragonChatReplies) {
+        chatSources++;
+        chatReplies.push(...result.value.dragonChatReplies);
+      }
       if (result.value.reviewChats) reviewChats = result.value.reviewChats;
       unavailable.push(...result.value.unavailable);
       reviewProgress ??= result.value.reviewProgress;
@@ -114,12 +137,18 @@ export async function gatherToday(
   });
   if (mac === "Millie" && liveHome) unavailable.push("Elora", "Dragon Review");
   return {
-    entries,
-    unavailable,
-    clients: addReviewAliases(mergeTodayClients(clients), threadMaps, reviewChats),
-    ...(reviewProgress ? { reviewProgress } : {}),
-    ...(reviewCompletions ? { reviewCompletions } : {}),
-    ...(scheduledSources === (liveHome ? 2 : 1) ? { dayProgress } : {}),
+    snapshot: {
+      entries,
+      unavailable,
+      clients: addReviewAliases(mergeTodayClients(clients), threadMaps, reviewChats),
+      ...(reviewProgress ? { reviewProgress } : {}),
+      ...(reviewCompletions ? { reviewCompletions } : {}),
+      ...(scheduledSources === (liveHome ? 2 : 1) ? { dayProgress } : {}),
+    },
+    dragonWork: {
+      ...deskWork,
+      ...(chatSources > 0 ? { chats: chatReplies } : {}),
+    },
   };
 }
 
@@ -137,11 +166,14 @@ function cachedToday(config: ServerConfig["Service"], mac: "Elora" | "Millie", n
   if (!cached || now - cached.at >= 30_000 || easternDay(cached.at) !== easternDay(now)) {
     cached = {
       at: now,
-      snapshot: gatherToday(config, mac, now).catch(() => ({ entries: [], unavailable: [mac] })),
+      gathered: gatherToday(config, mac, now).catch(() => ({
+        snapshot: { entries: [], unavailable: [mac] },
+        dragonWork: {},
+      })),
     };
     todayByHome.set(config.dbPath, cached);
   }
-  return cached.snapshot;
+  return cached.gathered;
 }
 
 export function setTodayPreferences(
@@ -150,13 +182,39 @@ export function setTodayPreferences(
   change: TodayPreferencesChange,
 ) {
   return Effect.flatMap(Clock.currentTimeMillis, (now) =>
-    Effect.promise(async () => {
+    Effect.promise(async (): Promise<TodayPreferencesResult | null> => {
       const mac = todayMachine();
       if (!mac || !todayUser(session)) return null;
       try {
+        const { stateDir } = config;
+        if (change.action === "claimHatch") {
+          const preferences = await readTodayPreferences(stateDir);
+          const claimed = await claimDragonHatch(stateDir, preferences, change.dragon, now);
+          return claimed ? { ...preferences, claimedHatch: change.dragon } : null;
+        }
+        if (change.action === "dragon") {
+          const preferences = await readTodayPreferences(stateDir);
+          const collection = await selectTodayDragon(stateDir, preferences, change.dragon, now);
+          if (!collection) return null;
+          return { ...(await saveTodayPreferences(stateDir, change, [])), collection };
+        }
         const clients =
-          change.action === "pin" ? (await cachedToday(config, mac, now)).clients : [];
-        return await saveTodayPreferences(config.stateDir, change, clients ?? []);
+          change.action === "pin" ? (await cachedToday(config, mac, now)).snapshot.clients : [];
+        const preferences = await saveTodayPreferences(stateDir, change, clients ?? []);
+        if (
+          change.action !== "color" ||
+          change.color !== "green" ||
+          !preferences.pins.some(({ key }) => key === change.key)
+        )
+          return preferences;
+        const collection = await refreshDragonCollection(
+          stateDir,
+          preferences,
+          {},
+          now,
+          change.key,
+        );
+        return { ...preferences, collection };
       } catch {
         return null;
       }
@@ -172,13 +230,28 @@ export function todayView(config: ServerConfig["Service"], session: Authenticate
       Effect.promise(async (): Promise<TodaySnapshot> => {
         const mac = todayMachine();
         if (!mac) return { entries: [], unavailable: ["this Mac"] };
-        const [snapshot, preferences] = await Promise.all([
+        const [{ snapshot, dragonWork }, preferences] = await Promise.all([
           cachedToday(config, mac, now),
           readTodayPreferences(config.stateDir).catch(() => null),
         ]);
-        return preferences
-          ? { ...snapshot, preferences }
-          : { ...snapshot, unavailable: [...snapshot.unavailable, "My clients preferences"] };
+        if (!preferences) {
+          return { ...snapshot, unavailable: [...snapshot.unavailable, "My clients preferences"] };
+        }
+        try {
+          const collection = await refreshDragonCollection(
+            config.stateDir,
+            preferences,
+            dragonWork,
+            now,
+          );
+          return { ...snapshot, preferences, collection };
+        } catch {
+          return {
+            ...snapshot,
+            preferences,
+            unavailable: [...snapshot.unavailable, "My dragons"],
+          };
+        }
       }),
     ),
   ).pipe(Stream.schedule(EffectSchedule.spaced("30 seconds")));

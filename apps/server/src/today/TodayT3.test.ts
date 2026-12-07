@@ -390,3 +390,91 @@ describe("Today client chats", () => {
     }).pipe(Effect.provide(Sqlite.layerMemory)),
   );
 });
+
+describe("Today dragon chat replies", () => {
+  it.effect("reads only human follow-ups after actual assistant messages from SQLite", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const early = "2026-12-01T12:00:00.000Z";
+      const response = "2026-12-01T12:01:00.000Z";
+      const followup = "2026-12-01T12:02:00.000Z";
+      const now = Date.parse("2026-12-06T14:00:00.000Z");
+      for (const thread of ["chat", "new", "subagent", "deleted", "archived"]) {
+        yield* sql`INSERT INTO orchestration_v2_projection_threads ${sql.insert({
+          thread_id: thread,
+          title: thread,
+          project_id: "project",
+          default_provider: "codex",
+          runtime_mode: "full-access",
+          interaction_mode: "default",
+          created_at: early,
+          updated_at: followup,
+          archived_at: thread === "archived" ? followup : null,
+          deleted_at: thread === "deleted" ? followup : null,
+          payload_json: JSON.stringify(
+            thread === "subagent" ? { lineage: { relationshipToParent: "subagent" } } : {},
+          ),
+        })}`;
+      }
+      const human = { createdBy: "user", creationSource: "web", text: "Human text" };
+      const assistant = { createdBy: "agent", creationSource: "provider", text: "Assistant text" };
+      const add = (
+        id: string,
+        thread: string,
+        role: "user" | "assistant" | "system",
+        at: string,
+        payload: object,
+        streaming = 0,
+      ) =>
+        sql`INSERT INTO orchestration_v2_projection_messages ${sql.insert({
+          message_id: id,
+          thread_id: thread,
+          role,
+          streaming,
+          created_at: at,
+          updated_at: at,
+          payload_json: JSON.stringify(payload),
+        })}`;
+      yield* add("opening", "chat", "user", early, human);
+      yield* add("response", "chat", "assistant", response, assistant);
+      yield* add("reply", "chat", "user", followup, human);
+      yield* add("mobile-reply", "chat", "user", followup, { ...human, creationSource: "mobile" });
+      yield* add("file-reply", "chat", "user", followup, { ...human, text: "", attachments: [{}] });
+      yield* add("async-answer:request", "chat", "user", followup, {
+        ...human,
+        creationSource: "server",
+      });
+      yield* add("future", "chat", "user", "2026-12-06T14:01:00.000Z", human);
+      yield* add("bot", "chat", "user", followup, { ...human, createdBy: "agent" });
+      yield* add("auto", "chat", "user", followup, { ...human, creationSource: "server" });
+      yield* add("relay", "chat", "user", followup, { ...human, senderThreadId: "other" });
+      yield* add("notification", "chat", "user", followup, { ...human, notification: {} });
+      yield* add("scheduled-task-message:dispatch", "chat", "user", followup, human);
+      yield* add("scheduled", "chat", "user", followup, { ...human, scheduledTaskId: "task" });
+      yield* add("blank", "chat", "user", followup, { ...human, text: "\t\n " });
+      yield* add("system", "new", "system", early, assistant);
+      yield* add("empty-assistant", "new", "assistant", early, { ...assistant, text: "\n" });
+      yield* add("assistant-notification", "new", "assistant", early, {
+        ...assistant,
+        notification: {},
+      });
+      yield* add("streaming-assistant", "new", "assistant", early, assistant, 1);
+      yield* add("without-response", "new", "user", followup, human);
+      for (const thread of ["subagent", "deleted", "archived"]) {
+        yield* add(thread + ":assistant", thread, "assistant", response, assistant);
+        yield* add(thread + ":reply", thread, "user", followup, human);
+      }
+      const [row] = yield* sql.unsafe<{ snapshot: string }>(todayQuery(now));
+      const { dragonChatReplies } = yield* Effect.promise(() =>
+        readT3(async () => row!.snapshot, mac, now),
+      );
+      expect(dragonChatReplies?.toSorted()).toEqual([
+        ["t3:environment:archived:reply", followup],
+        ["t3:environment:async-answer:request", followup],
+        ["t3:environment:file-reply", followup],
+        ["t3:environment:mobile-reply", followup],
+        ["t3:environment:reply", followup],
+      ]);
+    }).pipe(Effect.provide(Sqlite.layerMemory)),
+  );
+});

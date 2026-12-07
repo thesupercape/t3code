@@ -1,8 +1,9 @@
-import type { TodayEntry } from "@t3tools/contracts";
+import type { TodayCollection, TodayEntry } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 import {
   advanceTodayRewards,
   initialTodayRewardState,
+  newlyHatchedDragons,
   resolvedRequestKey,
   watchedRunKey,
   type TodayRewardActions,
@@ -236,5 +237,31 @@ describe("Today rewards", () => {
     expect(
       advanceTodayRewards(newNeed.state, done, { resolvedRequestIds }).reward?.messages,
     ).toEqual(["Waiting chat cleared!"]);
+  });
+});
+
+describe("Today hatches", () => {
+  it("only recognizes a live transition from a known locked egg", () => {
+    const starter = { id: "egg", hatchedOn: day, progress: null } as const;
+    const clover = { id: "clover", hatchedOn: null, progress: null } as const;
+    const before = {
+      revision: 5,
+      selected: "egg",
+      dragons: [starter, clover],
+    } satisfies TodayCollection;
+    const after = {
+      ...before,
+      revision: 6,
+      dragons: [
+        starter,
+        { ...clover, hatchedOn: day },
+        { id: "ripple", hatchedOn: day, progress: null },
+      ],
+    } satisfies TodayCollection;
+
+    expect(newlyHatchedDragons(undefined, after)).toEqual([]);
+    expect(newlyHatchedDragons(before, after)).toEqual(["clover"]);
+    expect(newlyHatchedDragons(after, after)).toEqual([]);
+    expect(newlyHatchedDragons(before, { ...after, revision: 4 })).toEqual([]);
   });
 });

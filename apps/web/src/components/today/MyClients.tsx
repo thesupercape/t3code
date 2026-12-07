@@ -1,8 +1,9 @@
 /* oxlint-disable shadcn/no-unknown-classes -- These classes are defined in today.css. */
 import { Link } from "@tanstack/react-router";
-import { ArrowUpRightIcon, CheckIcon, PlusIcon, XIcon } from "lucide-react";
+import { ArrowUpRightIcon, PlusIcon, XIcon } from "lucide-react";
 import type {
   TodayClientStatus,
+  TodayDragon,
   TodayEntry,
   TodayPreferencesChange,
   TodaySnapshot,
@@ -10,7 +11,7 @@ import type {
 import { useState } from "react";
 import { isElectron } from "../../env";
 import { myClients } from "./todayPinnedClients";
-import { dragonChoices, todayDragons } from "./todayDragons";
+import { todayDragons } from "./todayDragons";
 import { chatHref, easternTime } from "./todayLogic";
 
 const colors = [
@@ -54,6 +55,7 @@ export function MyClients({
   snapshot,
   rows,
   connected,
+  dragon,
   now,
   onChange,
   onReview,
@@ -61,11 +63,12 @@ export function MyClients({
   snapshot: TodaySnapshot | undefined;
   rows: readonly TodayEntry[];
   connected: ReadonlySet<string>;
+  dragon: TodayDragon;
   now: number;
   onChange: ((change: TodayPreferencesChange) => Promise<boolean>) | undefined;
   onReview: (key: string) => void;
 }) {
-  const [picker, setPicker] = useState<"clients" | "dragons" | null>(null);
+  const [picker, setPicker] = useState(false);
   const [pending, setPending] = useState(false);
   const [failed, setFailed] = useState(false);
   const { pins, recent, others } = myClients(
@@ -74,7 +77,6 @@ export function MyClients({
     rows,
     now,
   );
-  const dragon = snapshot?.preferences?.dragon ?? "egg";
   const canEdit = Boolean(onChange && snapshot?.preferences);
   const reviewUnavailable = snapshot?.unavailable.includes("Dragon Review");
   const change = async (value: TodayPreferencesChange) => {
@@ -89,7 +91,6 @@ export function MyClients({
       setPending(false);
     }
   };
-  const pick = (type: typeof picker) => setPicker(picker === type ? null : type);
   const clientChoices = (clients: ClientRows["recent"]) => (
     <div className="today-pin-choices">
       {clients.map(({ key, name }) => (
@@ -114,27 +115,17 @@ export function MyClients({
           <button
             type="button"
             className="today-open"
-            onClick={() => pick("clients")}
+            onClick={() => setPicker(!picker)}
             disabled={!canEdit}
-            aria-expanded={picker === "clients"}
+            aria-expanded={picker}
             aria-controls="today-pick-clients"
           >
             <PlusIcon aria-hidden /> Pin clients
           </button>
-          <button
-            type="button"
-            className="today-open"
-            onClick={() => pick("dragons")}
-            disabled={!canEdit}
-            aria-expanded={picker === "dragons"}
-            aria-controls="today-pick-dragon"
-          >
-            <img src={todayDragons[dragon].portrait} alt="" /> My dragon
-          </button>
         </div>
       </div>
       {failed ? <p role="status">That change couldn’t be saved. Try again.</p> : null}
-      {picker === "clients" ? (
+      {picker ? (
         <div id="today-pick-clients" className="today-pin-picker">
           {recent.length ? (
             <>
@@ -151,28 +142,6 @@ export function MyClients({
           {!recent.length && !others.length ? <p>No more client sections to pin.</p> : null}
         </div>
       ) : null}
-      {picker === "dragons" ? (
-        <div
-          id="today-pick-dragon"
-          className="today-dragon-picker"
-          role="group"
-          aria-label="Choose your dragon"
-        >
-          {dragonChoices.map((id) => (
-            <button
-              type="button"
-              className="today-open"
-              key={id}
-              aria-pressed={id === dragon}
-              aria-disabled={pending}
-              onClick={() => void change({ action: "dragon", dragon: id })}
-            >
-              <img src={todayDragons[id].portrait} alt="" />
-              {todayDragons[id].name} {id === dragon ? <CheckIcon aria-hidden /> : null}
-            </button>
-          ))}
-        </div>
-      ) : null}
       {pins.length ? (
         <ul className="today-pin-list">
           {pins.map((pin) => {
@@ -187,7 +156,7 @@ export function MyClients({
               <li className="today-pin" data-color={pin.color} key={pin.key}>
                 <div className="today-pin-copy">
                   <h3>
-                    <img src={todayDragons[dragon].portrait} alt="" /> {pin.name}
+                    <img src={todayDragons[dragon].badge} alt="" /> {pin.name}
                   </h3>
                   <p>{counts.join(" · ")}</p>
                   {last ? (

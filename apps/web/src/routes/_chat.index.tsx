@@ -5,7 +5,12 @@ import {
   createEnvironmentRpcCommand,
   createEnvironmentRpcSubscriptionAtomFamily,
 } from "@t3tools/client-runtime/state/runtime";
-import { WS_METHODS, type TodayPreferences } from "@t3tools/contracts";
+import {
+  WS_METHODS,
+  type TodayCollection,
+  type TodayPreferences,
+  type TodayPreferencesChange,
+} from "@t3tools/contracts";
 import { isElectron } from "../env";
 import { TodayPage } from "../components/today/TodayPage";
 import { waitingRow } from "../components/today/todayLogic";
@@ -34,6 +39,15 @@ const setPreferences = createEnvironmentRpcCommand(connectionAtomRuntime, {
   tag: WS_METHODS.todaySetPreferences,
 });
 
+type SavedToday = {
+  preferences: TodayPreferences;
+  collection: TodayCollection | undefined;
+};
+
+function newerCollection(first: TodayCollection | undefined, second: TodayCollection | undefined) {
+  return second && second.revision > (first?.revision ?? -1) ? second : first;
+}
+
 function TodayRoute() {
   const { authGateState } = Route.useRouteContext();
   const { environments, isReady } = useEnvironments();
@@ -43,7 +57,7 @@ function TodayRoute() {
   const open = useAtomCommand(openReview);
   const canSetPreferences = useAtomValue(setPreferences.permissionAtom(primary));
   const save = useAtomCommand(setPreferences);
-  const [saved, setSaved] = useState<{ environmentId: string; preferences: TodayPreferences }>();
+  const [saved, setSaved] = useState<ReadonlyMap<string, SavedToday>>(() => new Map());
   const environment = environments.find((item) => item.environmentId === primary);
   const projects = useProjects();
   const threads = useVisibleThreadShells();
@@ -72,11 +86,29 @@ function TodayRoute() {
     unavailable.add(environment?.label.includes("Millie") ? "Millie" : "Elora");
   }
   const snapshot = query.data;
-  const local = saved?.environmentId === primary ? saved?.preferences : undefined;
+  const local = primary ? saved.get(primary) : undefined;
   const preferences =
-    local && local.revision > (snapshot?.preferences?.revision ?? -1)
-      ? local
+    local && local.preferences.revision > (snapshot?.preferences?.revision ?? -1)
+      ? local.preferences
       : snapshot?.preferences;
+  const collection = newerCollection(snapshot?.collection, local?.collection);
+  const changePreferences = async (change: TodayPreferencesChange) => {
+    if (!primary || !canSetPreferences || !connected.has(primary)) return;
+    const result = await save({ environmentId: primary, input: change });
+    if (result._tag !== "Success" || !result.value) return;
+    const preferences = result.value;
+    setSaved((previous) => {
+      const current = previous.get(primary);
+      return new Map(previous).set(primary, {
+        preferences:
+          current && current.preferences.revision > preferences.revision
+            ? current.preferences
+            : preferences,
+        collection: newerCollection(current?.collection, preferences.collection),
+      });
+    });
+    return preferences;
+  };
   return (
     <TodayPage
       key={primary}
@@ -87,21 +119,25 @@ function TodayRoute() {
       connected={connected}
       loading={!isReady || query.isPending || (!!primary && !query.error && !query.data)}
       now={now}
-      progress={snapshot ? { ...snapshot, ...(preferences ? { preferences } : {}) } : undefined}
+      progress={
+        snapshot
+          ? {
+              ...snapshot,
+              ...(preferences ? { preferences } : {}),
+              ...(collection ? { collection } : {}),
+            }
+          : undefined
+      }
       {...(canSetPreferences && primary && connected.has(primary)
         ? {
-            onPreferencesChange: async (change) => {
-              const result = await save({ environmentId: primary, input: change });
-              if (result._tag !== "Success" || !result.value) return false;
-              const preferences = result.value;
-              setSaved((previous) =>
-                previous?.environmentId === primary &&
-                previous.preferences.revision > preferences.revision
-                  ? previous
-                  : { environmentId: primary, preferences },
-              );
-              return true;
-            },
+            onPreferencesChange: async (change) => Boolean(await changePreferences(change)),
+            ...(!query.isPending && !query.error && snapshot
+              ? {
+                  onClaimHatch: async (dragon) =>
+                    (await changePreferences({ action: "claimHatch", dragon }))?.claimedHatch ===
+                    dragon,
+                }
+              : {}),
           }
         : {})}
       {...(isElectron && canOpenReview && primary && !unavailable.has("Dragon Review")

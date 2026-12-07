@@ -24,7 +24,7 @@ export async function readTodayPreferences(stateDir: string): Promise<TodayPrefe
 
 export async function saveTodayPreferences(
   stateDir: string,
-  change: TodayPreferencesChange,
+  change: Exclude<TodayPreferencesChange, { action: "claimHatch" }>,
   clients: readonly Pick<TodayClient, "key" | "name">[],
 ) {
   const previous = writes.get(stateDir);
@@ -33,6 +33,8 @@ export async function saveTodayPreferences(
     const next = { ...current, revision: current.revision + 1 };
     switch (change.action) {
       case "dragon":
+        // Keep the 277 preference readable after rollback. New choices live in the collection.
+        if (change.dragon !== "egg" && change.dragon !== "lavender") return current;
         if (current.dragon === change.dragon) return current;
         next.dragon = change.dragon;
         break;

@@ -7,6 +7,7 @@ import {
   type TodaySnapshot,
 } from "@t3tools/contracts";
 import { clientActivity, clientActivityQuery, type ClientActivity } from "./TodayClients.ts";
+import type { DragonReceipt } from "./TodayDragonWork.ts";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -26,6 +27,42 @@ const details = `
    FROM orchestration_v2_projection_messages u
    WHERE u.message_id = json_extract(r.payload_json, '$.userMessageId')) AS taskId
 `;
+
+// Server-created replies count only for the two message types that record direct user input.
+const dragonChatRepliesQuery = `
+  'dragonChatReplies', json((SELECT json_group_array(json_array(u.message_id, u.created_at))
+    FROM orchestration_v2_projection_messages u INDEXED BY orchestration_v2_projection_messages_latest_user_idx
+    JOIN orchestration_v2_projection_threads t USING(thread_id)
+    WHERE u.role = 'user' AND u.streaming = 0 AND t.deleted_at IS NULL
+      AND json_extract(t.payload_json, '$.lineage.relationshipToParent') IS NOT 'subagent'
+      AND json_extract(u.payload_json, '$.createdBy') = 'user'
+      AND (
+        json_extract(u.payload_json, '$.creationSource') IN ('web', 'mobile')
+        OR (json_extract(u.payload_json, '$.creationSource') = 'server'
+          AND (u.message_id GLOB 'async-answer:*' OR u.message_id GLOB 'approval-feedback:*'))
+      )
+      AND u.message_id NOT GLOB 'scheduled-task-message:*'
+      AND json_extract(u.payload_json, '$.scheduledTaskId') IS NULL
+      AND json_extract(u.payload_json, '$.notification') IS NULL
+      AND json_extract(u.payload_json, '$.idleCompaction') IS NULL
+      AND json_extract(u.payload_json, '$.senderThreadId') IS NULL
+      AND json_extract(u.payload_json, '$.linkedSender') IS NULL
+      AND json_extract(u.payload_json, '$.workflowScript') IS NOT 1
+      AND (
+        trim(COALESCE(json_extract(u.payload_json, '$.text'), ''), char(9, 10, 13, 32)) <> ''
+        OR json_array_length(u.payload_json, '$.attachments') > 0
+      )
+      AND EXISTS (
+        SELECT 1 FROM orchestration_v2_projection_messages a
+        WHERE a.thread_id = u.thread_id AND a.created_at < u.created_at
+          AND a.role = 'assistant' AND a.streaming = 0
+          AND json_extract(a.payload_json, '$.createdBy') = 'agent'
+          AND json_extract(a.payload_json, '$.notification') IS NULL
+          AND trim(COALESCE(NULLIF(a.search_text, ''), json_extract(a.payload_json, '$.text'), ''),
+            char(9, 10, 13, 32)) <> ''
+      ))),
+`;
+
 export function todayQuery(now: number) {
   const cutoff = DateTime.formatIso(DateTime.makeUnsafe(now - 2 * 24 * 60 * 60_000));
   return `
@@ -88,6 +125,7 @@ SELECT json_object(
        FROM orchestration_v2_projection_messages m WHERE m.message_id = q.messageId)
    )) FROM runs q)),
   ${clientActivityQuery},
+  ${dragonChatRepliesQuery}
   'scheduledRequests', json((SELECT json_group_array(json_object(
     'messageId', m.message_id, 'taskId', json_extract(m.payload_json, '$.scheduledTaskId'),
     'runId', r.run_id, 'runStatus', r.status, 'completedAt', r.completed_at
@@ -208,9 +246,11 @@ export async function readT3(
 ): Promise<
   Required<Pick<TodaySnapshot, "entries" | "unavailable" | "dayProgress" | "clients">> & {
     clientByThread: ReadonlyMap<string, string>;
+    dragonChatReplies?: readonly DragonReceipt[];
   }
 > {
   const data = JSON.parse(await read(todayQuery(now))) as ClientActivity & {
+    dragonChatReplies?: DragonReceipt[];
     runs: Run[];
     scheduledRequests: ScheduledRequest[];
     tasks: (Omit<Task, "trigger"> & { scheduleJson: string })[];
@@ -318,6 +358,14 @@ export async function readT3(
     ],
     unavailable: [],
     ...clientActivity(data, mac),
+    ...(data.dragonChatReplies && {
+      dragonChatReplies: data.dragonChatReplies
+        .filter(([, at]) => Number.isFinite(Date.parse(at)) && Date.parse(at) <= now)
+        .map(([id, at]): DragonReceipt => [
+          `t3:${encodeURIComponent(mac.environmentId)}:${id}`,
+          at,
+        ]),
+    }),
     dayProgress: { done: countedRuns.size, total: dispatchedToday + remainingToday },
   };
 }

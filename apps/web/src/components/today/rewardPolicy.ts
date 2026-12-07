@@ -1,4 +1,4 @@
-import type { TodayEntry, TodaySnapshot } from "@t3tools/contracts";
+import type { TodayCollection, TodayDragon, TodayEntry, TodaySnapshot } from "@t3tools/contracts";
 import { todayClientKey } from "./todayLogic";
 
 type ReviewCompletion = NonNullable<TodaySnapshot["reviewCompletions"]>[number];
@@ -283,4 +283,17 @@ export function advanceTodayRewards(
           }
         : null,
   };
+}
+
+export function newlyHatchedDragons(
+  previous: TodayCollection | undefined,
+  current: TodayCollection,
+): TodayDragon[] {
+  if (!previous || current.revision <= previous.revision) return [];
+  const locked = new Set(
+    previous.dragons.filter((dragon) => dragon.hatchedOn === null).map((dragon) => dragon.id),
+  );
+  return current.dragons
+    .filter((dragon) => dragon.hatchedOn !== null && locked.has(dragon.id))
+    .map((dragon) => dragon.id);
 }

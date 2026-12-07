@@ -1,7 +1,12 @@
 /* oxlint-disable shadcn/no-unknown-classes -- These classes are defined in today.css. */
 import { Link } from "@tanstack/react-router";
 import { ArrowUpRightIcon, ChevronRightIcon } from "lucide-react";
-import type { TodayEntry, TodayPreferencesChange, TodaySnapshot } from "@t3tools/contracts";
+import type {
+  TodayDragon,
+  TodayEntry,
+  TodayPreferencesChange,
+  TodaySnapshot,
+} from "@t3tools/contracts";
 import type {
   EnvironmentProject,
   EnvironmentThreadShell,
@@ -32,10 +37,12 @@ import {
 import { recentTodayResponses } from "./todayRewardActions";
 import { ReviewAnswer } from "./ReviewAnswer";
 import { TodayRewardBurst } from "./TodayRewardBurst";
+import { TodayDragonCollection } from "./TodayDragonCollection";
+import { TodayHatch } from "./TodayHatch";
 import { MyClients } from "./MyClients";
 import { myClients } from "./todayPinnedClients";
 import { todayDragons } from "./todayDragons";
-import { useTodayGamepad } from "./useTodayGamepad";
+import { focusTodayWithArrows, useTodayGamepad } from "./useTodayGamepad";
 import "./today.css";
 
 const areas = [
@@ -55,6 +62,7 @@ type Props = {
   progress?: TodaySnapshot | undefined;
   openReview?: () => Promise<boolean>;
   onPreferencesChange?: (change: TodayPreferencesChange) => Promise<boolean>;
+  onClaimHatch?: (dragon: TodayDragon) => Promise<boolean>;
 };
 type RowProps = Pick<Props, "now" | "connected"> & {
   openReview: Props["openReview"];
@@ -309,7 +317,10 @@ export function TodayPage(props: Props) {
         props.now,
       ).pins.find((pin) => pin.key === clientReviewKey)
     : undefined;
-  const dragon = todayDragons[props.progress?.preferences?.dragon ?? "egg"];
+  const { onPreferencesChange } = props;
+  const collection = props.progress?.collection;
+  const selectedDragon = collection?.selected ?? props.progress?.preferences?.dragon ?? "egg";
+  const dragon = todayDragons[selectedDragon];
   const day = todayDay(props.now);
   const [watched, setWatched] = useState(() =>
     watchDay === day ? watchedRuns : new Set<string>(),
@@ -384,7 +395,7 @@ export function TodayPage(props: Props) {
       className="h-dvh min-w-0 overflow-hidden"
     >
       {isElectron ? <WorkspacePageHeader electron /> : null}
-      <div className="today-scroll" ref={gamepadRoot}>
+      <div className="today-scroll" ref={gamepadRoot} onKeyDown={focusTodayWithArrows}>
         <div className={visibleSidebar ? "today-page" : "today-page today-menu-inset"}>
           <header className="today-heading">
             <div className="today-heading-copy">
@@ -402,14 +413,26 @@ export function TodayPage(props: Props) {
                 </div>
               ) : null}
             </div>
-            <img className="today-header-dragon" src={dragon.header} alt="" />
+            <img className="today-header-dragon" src={dragon.portrait} alt="" />
           </header>
+          {collection || props.progress?.preferences ? (
+            <TodayDragonCollection
+              collection={collection}
+              selected={selectedDragon}
+              onSelect={
+                onPreferencesChange
+                  ? (id) => onPreferencesChange({ action: "dragon", dragon: id })
+                  : undefined
+              }
+            />
+          ) : null}
           <MyClients
             snapshot={props.progress}
             rows={props.rows}
             now={props.now}
             connected={props.connected}
-            onChange={props.onPreferencesChange}
+            dragon={selectedDragon}
+            onChange={onPreferencesChange}
             onReview={(key) => {
               reviewTrigger.current =
                 document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -575,10 +598,13 @@ export function TodayPage(props: Props) {
             </div>
           ) : null}
         </div>
+        <TodayHatch
+          collection={collection}
+          live={!props.loading && Boolean(props.onClaimHatch)}
+          onClaim={props.onClaimHatch}
+        />
       </div>
-      {reward ? (
-        <TodayRewardBurst key={reward.id} reward={reward} dragon={dragon.portrait} />
-      ) : null}
+      {reward ? <TodayRewardBurst key={reward.id} reward={reward} dragon={dragon.badge} /> : null}
     </SidebarInset>
   );
 }
