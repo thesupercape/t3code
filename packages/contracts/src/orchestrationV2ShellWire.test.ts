@@ -240,6 +240,49 @@ describe("compact shell wire codec", () => {
     expect(decodeHttp(plainParsed)).toEqual(snapshot);
   });
 
+  it("preserves follow-up marks through unrelated shell patches and explicit clears", () => {
+    const threadId = ThreadId.make("thread:follow-up");
+    const markedThread = makeFullThreadShell(threadId, { followUpAt: t1 });
+    const snapshot = {
+      schemaVersion: 1,
+      snapshotSequence: 1,
+      projects: [makeProjectShell(projectA)],
+      threads: [
+        markedThread,
+        makeFullThreadShell("thread:unmarked", { followUpAt: null }),
+        makeFullThreadShell("thread:legacy"),
+      ],
+      archivedThreads: [],
+    } as const;
+    const roundTrip = (item: OrchestrationV2ShellStreamItem) =>
+      decodeStreamItem(JSON.parse(JSON.stringify(encodeStreamItem(item))));
+    const before = roundTrip({ kind: "snapshot", snapshot, compactShell: true });
+    expect(before).toMatchObject({ kind: "snapshot", snapshot });
+    if (before.kind !== "snapshot") throw new Error("Expected a shell snapshot");
+    const [marked, unmarked, legacy] = before.snapshot.threads;
+    expect(unmarked?.followUpAt).toBeNull();
+    expect(legacy).not.toHaveProperty("followUpAt");
+
+    const update = {
+      kind: "thread.patched",
+      sequence: 2,
+      location: "active",
+      threadId,
+    } as const;
+    const working = roundTrip({ ...update, patch: { status: "running" } });
+    if (working.kind !== "thread.patched") throw new Error("Expected a shell patch");
+    expect(working.patch).not.toHaveProperty("followUpAt");
+    expect({ ...marked, ...working.patch }).toMatchObject({ followUpAt: t1, status: "running" });
+    expect(roundTrip({ ...update, patch: { followUpAt: t1 } })).toEqual({
+      ...update,
+      patch: { followUpAt: t1 },
+    });
+    expect(roundTrip({ ...update, patch: { followUpAt: null } })).toEqual({
+      ...update,
+      patch: { followUpAt: null },
+    });
+  });
+
   it("round-trips shell stream items without defaulting omitted patch fields", () => {
     const working: OrchestrationV2ShellStreamItem = {
       kind: "thread.patched",

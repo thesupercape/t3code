@@ -1249,6 +1249,7 @@ export function applyToProjection(
       };
     case "thread.visited":
     case "thread.marked-unread":
+    case "thread.follow-up-set":
       return {
         ...projection,
         thread: event.payload,
@@ -2305,6 +2306,7 @@ export function threadShellFromProjection(
     unsettledAt: projection.thread.unsettledAt ?? null,
     snoozedUntil: projection.thread.snoozedUntil ?? null,
     snoozedAt: projection.thread.snoozedAt ?? null,
+    followUpAt: projection.thread.followUpAt ?? null,
     pinnedAt: projection.thread.pinnedAt ?? null,
 
     autoSettleDisabledAt: projection.thread.autoSettleDisabledAt ?? null,
@@ -2626,6 +2628,7 @@ function shellFromState(input: {
     unsettledAt: input.state.thread.unsettledAt ?? null,
     snoozedUntil: input.state.thread.snoozedUntil ?? null,
     snoozedAt: input.state.thread.snoozedAt ?? null,
+    followUpAt: input.state.thread.followUpAt ?? null,
     pinnedAt: input.state.thread.pinnedAt ?? null,
 
     autoSettleDisabledAt: input.state.thread.autoSettleDisabledAt ?? null,
@@ -2920,6 +2923,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             case "thread.unsettled":
             case "thread.snoozed":
             case "thread.unsnoozed":
+            case "thread.follow-up-set":
             case "thread.auto-settle-set":
             case "thread.pinned":
             case "thread.unpinned":
@@ -3832,6 +3836,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             event.type !== "thread.unsettled" &&
             event.type !== "thread.snoozed" &&
             event.type !== "thread.unsnoozed" &&
+            event.type !== "thread.follow-up-set" &&
             event.type !== "thread.auto-settle-set" &&
             event.type !== "thread.pinned" &&
             event.type !== "thread.unpinned" &&

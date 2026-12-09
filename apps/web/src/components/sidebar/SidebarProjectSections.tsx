@@ -1,3 +1,4 @@
+import { trackLocalActivity } from "../../lib/usageActivityTracker";
 import { useSpokenWaiting } from "../../state/spoken";
 import { useDraggable, useDroppable } from "@dnd-kit/core";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
@@ -206,7 +207,17 @@ function SectionGroup(props: {
             className="hidden shrink-0 items-center gap-1 group-hover/section-header:flex group-focus-within/section-header:flex has-[[data-popup-open]]:flex pointer-coarse:flex"
           >
             {props.connectClient ? (
-              <SeeInConnectButton client={props.connectClient} compact />
+              <SeeInConnectButton
+                client={props.connectClient}
+                compact
+                onOpen={() =>
+                  trackLocalActivity({
+                    ev: "sidebar_button",
+                    target: "connect_link",
+                    ...(props.section ? { sectionId: props.section.id, sectionName: name } : {}),
+                  })
+                }
+              />
             ) : null}
             <Button
               size="icon-xs"
@@ -413,6 +424,7 @@ export function SidebarProjectSections(props: SidebarProjectSectionsProps) {
             variant="ghost-muted"
             aria-expanded={workExpanded}
             onClick={() => {
+              trackLocalActivity({ ev: "sidebar_button", target: "otis_work" });
               setLocalWorkExpanded(!workExpanded);
               props.onWorkExpandedChange?.(!workExpanded);
             }}
@@ -464,6 +476,9 @@ export function SidebarProjectSections(props: SidebarProjectSectionsProps) {
           );
           const siblingIndex = siblings.findIndex((entry) => entry.id === section?.id);
           const parent = projectSectionDropId(projectRef, group.id);
+          const sectionActivity = section
+            ? { sectionId: section.id, sectionName: section.name }
+            : {};
           const drafts = props.drafts?.get(parent) ?? [];
           const isSettled =
             props.isSettled ??
@@ -527,7 +542,10 @@ export function SidebarProjectSections(props: SidebarProjectSectionsProps) {
               first={siblingIndex === 0}
               last={siblingIndex === siblings.length - 1}
               onOpen={() => {
-                if (section) props.onOpenSection(projectRef, section);
+                if (section) {
+                  trackLocalActivity({ ev: "section_panel_open", ...sectionActivity });
+                  props.onOpenSection(projectRef, section);
+                }
               }}
               onNewThread={
                 props.onNewThread
@@ -541,6 +559,7 @@ export function SidebarProjectSections(props: SidebarProjectSectionsProps) {
                       ) {
                         setRevealed({ id: parent });
                       }
+                      trackLocalActivity({ ev: "section_new_chat", ...sectionActivity });
                       props.onNewThread?.(projectRef, group.id);
                     }
                   : undefined
@@ -551,6 +570,11 @@ export function SidebarProjectSections(props: SidebarProjectSectionsProps) {
                   : undefined
               }
               onToggle={() => {
+                trackLocalActivity({
+                  ev: "section_toggle",
+                  collapsed: linked || reveal || revealChild ? true : !group.collapsed,
+                  ...sectionActivity,
+                });
                 void props
                   .onUpdate(
                     projectRef,
@@ -654,6 +678,7 @@ export function SidebarProjectSections(props: SidebarProjectSectionsProps) {
                         closeOnClick
                         disabled={!canUpdate}
                         onClick={() => {
+                          trackLocalActivity({ ev: "section_sort", target: mode });
                           void props.onUpdate(projectRef, project.sections ?? [], undefined, mode);
                         }}
                       >
@@ -664,6 +689,7 @@ export function SidebarProjectSections(props: SidebarProjectSectionsProps) {
                   <MenuItem
                     disabled={!canUpdate}
                     onClick={() => {
+                      trackLocalActivity({ ev: "section_sort", target: "recent" });
                       void props.onUpdate(
                         projectRef,
                         (project.sections ?? []).map(

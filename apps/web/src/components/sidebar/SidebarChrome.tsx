@@ -1,3 +1,4 @@
+import { trackLocalActivity } from "../../lib/usageActivityTracker";
 import {
   ArrowLeftIcon,
   ArrowRightIcon,
@@ -159,7 +160,13 @@ function HistoryNavigationButton({
             onBackdrop && "relative top-auto translate-y-0",
           )}
           disabled={!enabled}
-          onClick={() => navigateHistory(direction)}
+          onClick={() => {
+            trackLocalActivity({
+              ev: "sidebar_button",
+              target: direction === "back" ? "history_back" : "history_forward",
+            });
+            navigateHistory(direction);
+          }}
           size="icon-sm"
           variant={onBackdrop ? "media-navigation" : "ghost"}
         />
@@ -261,11 +268,13 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
     void navigate({ to: "/issues", search: readIssueListPreferences() });
   };
   const handleSettingsClick = () => {
+    trackLocalActivity({ ev: "sidebar_button", target: "settings" });
     closeMobileSidebar();
     void navigate({ to: "/settings" });
   };
 
   const handleUsageClick = () => {
+    trackLocalActivity({ ev: "sidebar_button", target: "usage" });
     if (isMobile) {
       setOpenMobile(false);
     }

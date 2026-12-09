@@ -682,6 +682,20 @@ export const pinThread = Effect.fn("EnvironmentCommands.pinThread")(function* (
   });
 });
 
+export interface SetThreadFollowUpInput extends ThreadCommandInput {
+  readonly followUp: boolean;
+}
+export const setThreadFollowUp = Effect.fn("EnvironmentCommands.setThreadFollowUp")(function* (
+  input: SetThreadFollowUpInput,
+) {
+  return yield* dispatch({
+    type: "thread.set-follow-up",
+    commandId: yield* allocateCommandId(input),
+    threadId: input.threadId,
+    followUp: input.followUp,
+  });
+});
+
 export interface SetThreadAutoSettleInput extends ThreadCommandInput {
   readonly enabled: boolean;
 }

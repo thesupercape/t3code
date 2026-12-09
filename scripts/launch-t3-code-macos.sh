@@ -499,7 +499,11 @@ launch_verify() {
   # Launch through LaunchServices so the app runs in the user's GUI session. A child of an SSH
   # shell cannot reach the login keychain, so Electron safeStorage fails to decrypt the saved
   # connection catalog and remote environments silently disappear until a manual relaunch.
-  env -u ELECTRON_RUN_AS_NODE -u NODE_OPTIONS -u T3CODE_BOOTSTRAP_FD -u T3CODE_DESKTOP_BOOTSTRAP_FD -u T3CODE_PARENT_PID -u VITE_DEV_SERVER_URL -u VITE_HTTP_URL -u VITE_WS_URL open -g -n -a "$APP_PATH" --env "T3CODE_HOME=$T3_HOME" --env "T3CODE_PORT=$SERVER_PORT" --env "T3CODE_BACKGROUND_LAUNCH=1" --stdout "$log" --stderr "$log" || { printf 'LaunchServices could not open %s\n' "$APP_PATH" >&2; return 1; }
+  set --
+  if [[ -n "${T3_LOCAL_ACTIVITY_DIR:-}" ]]; then
+    set -- --env "T3_LOCAL_ACTIVITY_DIR=$T3_LOCAL_ACTIVITY_DIR"
+  fi
+  env -u ELECTRON_RUN_AS_NODE -u NODE_OPTIONS -u T3CODE_BOOTSTRAP_FD -u T3CODE_DESKTOP_BOOTSTRAP_FD -u T3CODE_PARENT_PID -u VITE_DEV_SERVER_URL -u VITE_HTTP_URL -u VITE_WS_URL -u T3_LOCAL_ACTIVITY_DIR open -g -n -a "$APP_PATH" --env "T3CODE_HOME=$T3_HOME" --env "T3CODE_PORT=$SERVER_PORT" --env "T3CODE_BACKGROUND_LAUNCH=1" "$@" --stdout "$log" --stderr "$log" || { printf 'LaunchServices could not open %s\n' "$APP_PATH" >&2; return 1; }
   local started=$SECONDS
   local deadline=$((SECONDS + limit))
   if (( LIVE_HEALTH_DEADLINE > 0 && LIVE_HEALTH_DEADLINE < deadline )); then deadline="$LIVE_HEALTH_DEADLINE"; fi

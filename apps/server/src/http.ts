@@ -1,5 +1,6 @@
 import * as Mime from "effect/http/Mime";
 import {
+  AuthAccessWriteScope,
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   ENVIRONMENT_PROVIDER_MESSAGE_MAX_LENGTH,
@@ -85,8 +86,12 @@ import {
 } from "./httpCors.ts";
 import { matchesConditionalHeaders, matchesIfNoneMatch, weakFileEtag } from "./httpConditional.ts";
 import { requestUrl } from "./requestUrl.ts";
+import { loopbackBindAddress } from "./auth/utils.ts";
+import * as LocalActivityLog from "./telemetry/LocalActivityLog.ts";
 
 const OTLP_TRACES_PROXY_PATH = "/api/observability/v1/traces";
+const LOCAL_ACTIVITY_PATH = "/api/local-activity";
+const LOCAL_ACTIVITY_MAX_BODY_BYTES = 60 * 1024;
 const LOOPBACK_HOSTNAMES = new Set(["127.0.0.1", "::1", "localhost"]);
 const SVG_CONTENT_SECURITY_POLICY = "default-src 'none'; style-src 'unsafe-inline'; sandbox";
 // Opaque origin blocks cookies, storage and API access while allowing scripts.
@@ -745,7 +750,89 @@ export const layerOtlpTracesProxyRoute = HttpRouter.add(
   ),
 );
 
-const UNTRACED_REQUEST_PATHS: ReadonlySet<string> = new Set([OTLP_TRACES_PROXY_PATH]);
+const localActivityOwnerSubjects: ReadonlySet<string> = new Set([
+  "desktop-bootstrap",
+  EnvironmentAuth.INTERNAL_ADMINISTRATIVE_BOOTSTRAP_SUBJECT,
+  "reusable-dev-token",
+  "reusable-dev-token-child",
+]);
+
+function isDirectLocalActivityRequest(request: HttpServerRequest.HttpServerRequest): boolean {
+  const peer = Option.getOrUndefined(request.peerAddress)?.replace(/^::ffff:/u, "");
+  const url = Option.getOrUndefined(HttpServerRequest.toURL(request));
+  if (
+    !peer ||
+    !loopbackBindAddress(peer) ||
+    !url ||
+    !loopbackBindAddress(url.hostname) ||
+    request.headers.host === undefined ||
+    Object.keys(request.headers).some(
+      (name) => name === "forwarded" || name === "via" || name.startsWith("x-forwarded-"),
+    )
+  ) {
+    return false;
+  }
+  const origin = request.headers.origin;
+  return (
+    origin === undefined ||
+    origin === url.origin ||
+    DESKTOP_RENDERER_ORIGINS.some((rendererOrigin) => rendererOrigin === origin)
+  );
+}
+
+export const layerLocalActivityRoute = HttpRouter.add(
+  "POST",
+  LOCAL_ACTIVITY_PATH,
+  Effect.gen(function* () {
+    const log = yield* LocalActivityLog.LocalActivityLog;
+    const request = yield* HttpServerRequest.HttpServerRequest;
+    if (!log.enabled || !isDirectLocalActivityRequest(request)) {
+      return HttpServerResponse.empty({ status: 404 });
+    }
+    const auth = yield* EnvironmentAuth.EnvironmentAuth;
+    const session = yield* auth.authenticateHttpRequest(request).pipe(Effect.option);
+    if (Option.isNone(session)) return HttpServerResponse.empty({ status: 401 });
+    if (
+      !localActivityOwnerSubjects.has(session.value.subject) ||
+      !session.value.scopes.includes(AuthAccessWriteScope)
+    ) {
+      return HttpServerResponse.empty({ status: 403 });
+    }
+
+    const contentLength = Number(request.headers["content-length"] ?? "0");
+    if (!Number.isFinite(contentLength) || contentLength > LOCAL_ACTIVITY_MAX_BODY_BYTES) {
+      return HttpServerResponse.empty({ status: 413 });
+    }
+    if (
+      request.headers["content-type"]?.split(";", 1)[0]?.trim().toLowerCase() !== "application/json"
+    ) {
+      return HttpServerResponse.empty({ status: 415 });
+    }
+    const body = yield* request.json.pipe(
+      Effect.provideService(
+        HttpIncomingMessage.MaxBodySize,
+        ByteSize.bytes(LOCAL_ACTIVITY_MAX_BODY_BYTES),
+      ),
+      Effect.option,
+    );
+    if (Option.isNone(body)) return HttpServerResponse.empty({ status: 400 });
+
+    return yield* log.append(body.value).pipe(
+      Effect.map((accepted) => HttpServerResponse.empty({ status: accepted ? 204 : 400 })),
+      Effect.catchTags({
+        LocalActivityWriteError: () =>
+          Effect.logWarning("Could not write local activity.").pipe(
+            Effect.as(HttpServerResponse.empty({ status: 503 })),
+          ),
+      }),
+    );
+  }).pipe(Effect.withTracerEnabled(false)),
+).pipe(HttpRouter.provideRequest(LocalActivityLog.layer), Layer.provide(HttpRouter.disableLogger));
+
+const UNTRACED_REQUEST_PATHS: ReadonlySet<string> = new Set([
+  OTLP_TRACES_PROXY_PATH,
+  LOCAL_ACTIVITY_PATH,
+]);
 
 // HttpRouter.serve builds routes privately; provide the server-wide TracerDisabledWhen to the served layer.
 const layerUntracedRequests = Layer.succeed(HttpMiddleware.TracerDisabledWhen)((request) => {

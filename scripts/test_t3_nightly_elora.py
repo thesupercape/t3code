@@ -5,6 +5,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 HERE = Path(__file__).parent
@@ -14,6 +15,29 @@ spec.loader.exec_module(host)
 
 
 class EloraNightlyTests(unittest.TestCase):
+    def test_nightly_requires_exact_hostname_home_and_account_at_both_entry_points(self):
+        home = Path("/Users/christinesmith")
+        current = dict(hostname="Elora-Mavis.local", home=str(home))
+        account = SimpleNamespace(pw_name=home.name)
+        with patch.object(host.socket, "gethostname", return_value=current["hostname"]), \
+             patch.object(host.Path, "home", return_value=home), \
+             patch.object(host.pwd, "getpwuid", return_value=account), \
+             patch.object(host, "command") as command, patch.object(host, "versions") as versions:
+            host.require_host_identity(current)
+            for settings, user in [
+                (dict(current, hostname="Elora.local"), home.name),
+                (dict(current, home="/Users/other"), home.name),
+                (current, "other"),
+            ]:
+                account.pw_name = user
+                with self.subTest(settings=settings, user=user):
+                    with self.assertRaisesRegex(host.guard.Hold, "host identity changed"):
+                        host.quiet(settings)
+                    with self.assertRaisesRegex(host.guard.Hold, "host identity changed"):
+                        host.capture(settings, home)
+            command.assert_not_called()
+            versions.assert_not_called()
+
     def test_recent_hid_and_low_battery_hold_but_unreadable_power_fails(self):
         for power, idle, reason in [
             ("Now drawing from 'AC Power'\n100%; charged;", 1199, "at the Mac"),
@@ -80,6 +104,7 @@ class EloraNightlyTests(unittest.TestCase):
                     query.fetchall.return_value = []
                     response = io.BytesIO(json.dumps({"version": "live", "pages": pages}).encode())
                     with patch.object(Path, "home", return_value=home), \
+                         patch.object(host, "require_host_identity"), \
                          patch.object(host.time, "time", return_value=1000), \
                          patch.object(host, "command", side_effect=["Now drawing from 'AC Power'",
                                       '"HIDIdleTime" = 1300000000000', ""]), \
@@ -156,20 +181,24 @@ class EloraNightlyTests(unittest.TestCase):
             proof = folder / "installed-proof.json"
             proof.write_text('{"verified":true}')
             proof.chmod(0o600)
+            activity_dir = "/Users/christinesmith/Codex_Workroom/machines/elora/t3-activity"
             def launched(argv, env):
                 self.assertEqual(host.json.loads((folder / "install-started.json").read_text())["commit"], commit)
-            with patch.object(host, "CONFIGURATION", {"candidateRepository": "/candidate"}, create=True), \
+            with patch.dict(host.os.environ, {"T3_LOCAL_ACTIVITY_DIR": "/wrong-activity-dir"}), \
+                 patch.object(host, "CONFIGURATION", {"candidateRepository": "/candidate"}, create=True), \
                  patch.object(host, "CONFIG", "/config", create=True), patch.object(host, "gate"), \
                  patch.object(host, "preserve_checkpoint"), patch.object(host, "before_install"), \
                  patch.object(host, "command", side_effect=launched) as run, patch.object(host, "capture"), \
                  patch.object(host, "installed", return_value={"commitPrefix": commit[:12]}), \
                  patch.object(host, "retained_rollback", return_value="/verified/rollback"):
                 result = host.deploy({"sourceRoot": "/live", "backupRoot": "/backups", "node": "/node",
-                                      "baseDir": "/base"}, "elora", folder, commit, "/package.app")
+                                      "baseDir": "/base", "localActivityDir": activity_dir},
+                                     "elora", folder, commit, "/package.app")
             argv, env = run.call_args.args
             self.assertEqual(argv[1], str(host.ROOT / "launch-t3-code-macos.sh"))
             self.assertEqual(argv[argv.index("--source-root") + 1], "/candidate")
             self.assertEqual(env["T3CODE_DEPLOY_CODE_ONLY"], "1")
+            self.assertEqual(env["T3_LOCAL_ACTIVITY_DIR"], activity_dir)
             self.assertEqual(env["T3CODE_POSTINSTALL_GUARD"], str(host.ROOT / "t3-nightly-macos-host.py"))
             self.assertNotIn("T3CODE_GUARD_MANIFEST", env)
             self.assertTrue(result["recovery"]["verified"])

@@ -86,6 +86,7 @@ class NightlyTests(unittest.TestCase):
                     stack.enter_context(patch.object(sys, "argv", [str(script), str(config), "millie", operation, str(folder), *arguments]))
                     stack.enter_context(patch.object(Path, "home", return_value=root))
                     stack.enter_context(patch.object(host.socket, "gethostname", return_value="fixture"))
+                    stack.enter_context(patch.object(host.pwd, "getpwuid", return_value=SimpleNamespace(pw_name=root.name)))
                     stack.enter_context(patch.object(host.subprocess, "check_output", side_effect=command))
                     stack.enter_context(patch.object(host.guard, "load_manifest", side_effect=lambda path: json.loads(Path(path).read_text())))
                     stack.enter_context(patch.object(host.guard, "check_pins"))

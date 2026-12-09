@@ -1,3 +1,4 @@
+import { trackLocalActivity } from "../../lib/usageActivityTracker";
 import { useGT } from "gt-react";
 import { HistoryIcon, SearchIcon, SquarePenIcon, XIcon } from "lucide-react";
 import {
@@ -71,6 +72,7 @@ export function SidebarThreadHeader({
           type="search"
           value={searchQuery}
           onChange={(event) => onSearchQueryChange(event.currentTarget.value)}
+          onFocus={() => trackLocalActivity({ ev: "sidebar_button", target: "search_focus" })}
           onKeyDown={onSearchKeyDown}
           placeholder={gt({ context: "search field placeholder" })`Search`}
           aria-label={searchSections ? gt`Search threads and sections` : gt`Search threads`}

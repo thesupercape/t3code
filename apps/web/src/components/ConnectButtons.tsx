@@ -44,12 +44,17 @@ async function openConnect(url: string): Promise<void> {
 export function SeeInConnectButton({
   client,
   compact = false,
+  onOpen,
 }: {
   client: ConnectClient;
   compact?: boolean;
+  onOpen?: () => void;
 }) {
   const [list, setList] = useConnectList(client);
-  const open = (target: ConnectList) => void openConnect(seeInConnectUrl(client, target));
+  const open = (target: ConnectList) => {
+    onOpen?.();
+    void openConnect(seeInConnectUrl(client, target));
+  };
   if (compact)
     return (
       <Button

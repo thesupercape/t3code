@@ -151,6 +151,88 @@ describe("sidebar project sections", () => {
     return { ui, update, data, environmentId, projectId };
   }
 
+  it("opens Recent in the same sidebar and keeps old follow-ups easy to reach", async () => {
+    using stack = new DisposableStack();
+    const { ui, environmentId, projectId } = await setupSectionSearch(stack);
+    vi.setSystemTime(new Date("2026-12-09T20:00:00Z"));
+    stack.defer(() => vi.useRealTimers());
+    const fixture = (id: string, title: string, createdAt: string) =>
+      makeThreadFixture({
+        environmentId,
+        projectId,
+        id: ThreadId.make(id),
+        title,
+        sectionId: "alpha",
+        createdAt,
+        followUpAt: null,
+      });
+    const today = fixture("today", "Today's chat", "2026-12-09T18:00:00Z");
+    const older = fixture("older", "Earlier chat", "2026-12-07T18:00:00Z");
+    const done = {
+      ...fixture("done", "Settled chat", "2026-12-08T18:00:00Z"),
+      settledOverride: "settled" as const,
+    };
+    const delegated = {
+      ...fixture("child", "Delegated chat", "2026-12-09T19:00:00Z"),
+      lineage: {
+        rootThreadId: today.id,
+        parentThreadId: today.id,
+        relationshipToParent: "subagent" as const,
+      },
+    };
+    const old = {
+      ...fixture("follow-up", "Waiting for a reply", "2026-11-01T18:00:00Z"),
+      followUpAt: "2026-12-07T18:00:00Z",
+    };
+    let shells = [today, older, done, delegated, old];
+    vi.mocked(useQuietThreadShells).mockImplementation(() => shells);
+    const updateFollowUp = vi.fn(
+      async ({
+        input,
+      }: {
+        environmentId: EnvironmentId;
+        input?: { threadId: ThreadId; followUp: boolean };
+      }) => {
+        if (!input) return AsyncResult.success(undefined);
+        shells = shells.map((thread) =>
+          thread.id === input.threadId
+            ? { ...thread, followUpAt: input.followUp ? "2026-12-09T20:00:00Z" : null }
+            : thread,
+        );
+        return AsyncResult.success(undefined);
+      },
+    );
+    vi.mocked(useOrchestrationCommand).mockReturnValue(updateFollowUp);
+
+    await using screen = await render(ui());
+    const button = screen.getByRole("button", { name: /^Recent 1$/ });
+    await button.click();
+    await expect
+      .element(screen.getByRole("button", { name: "Today & Yesterday" }))
+      .toHaveAttribute("aria-pressed", "true");
+    const group = screen.getByRole("list", { name: "Alpha" });
+    await expect.element(group.getByRole("button", { name: /Today's chat/ })).toBeVisible();
+    await expect.element(group.getByRole("button", { name: /Waiting for a reply/ })).toBeVisible();
+    expect(screen.container.querySelector('[data-thread-item$=":older"]')).toBeNull();
+    expect(screen.container.querySelector('[data-thread-item$=":child"]')).toBeNull();
+    expect(screen.container.querySelector('[data-thread-item$=":done"]')).toBeNull();
+    await expect.element(screen.getByRole("button", { name: "Last 3 days" })).toBeVisible();
+    await expect.element(screen.getByRole("checkbox", { name: "Show settled" })).toBeVisible();
+    await screen.getByRole("button", { name: "Follow-up (1)" }).click();
+    await expect.element(group.getByRole("button", { name: /Waiting for a reply/ })).toBeVisible();
+    await screen.getByRole("button", { name: "Clear follow-up" }).click();
+    expect(updateFollowUp).toHaveBeenCalledWith({
+      environmentId,
+      input: { threadId: old.id, followUp: false },
+    });
+    await screen.rerender(ui());
+    await expect.element(screen.getByRole("button", { name: "Follow-up (0)" })).toBeVisible();
+    await screen.getByRole("button", { name: "Recent", exact: true }).click();
+    await expect
+      .element(screen.getByRole("button", { name: "Collapse Alpha section" }))
+      .toBeVisible();
+  });
+
   it("searches section names and chat titles and restores collapsed sections", async () => {
     using stack = new DisposableStack();
     const { ui, update } = await setupSectionSearch(stack);

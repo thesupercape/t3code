@@ -15,6 +15,7 @@ export type ThreadActionMenuId =
   | "project-settings"
   | "pin"
   | "unpin"
+  | "follow-up"
   | "settle"
   | "unsettle"
   | "auto-settle"
@@ -112,6 +113,7 @@ export interface ThreadActionMenuState {
     readonly isActive: boolean;
   } | null;
   readonly isPinned: boolean;
+  readonly followUpMarked?: boolean;
   readonly isSettled: boolean;
   readonly autoSettleEnabled: boolean;
   readonly isSnoozed: boolean;
@@ -198,6 +200,17 @@ export function buildThreadActionMenuItems(
             : { id: "pin" as const, label: resolve(msg("Pin thread")), icon: "pin" },
         ]
       : []),
+    ...(state.followUpMarked === undefined
+      ? []
+      : [
+          {
+            id: "follow-up" as const,
+            label: state.followUpMarked
+              ? resolve(msg("Clear follow-up"))
+              : resolve(msg("Mark for follow-up")),
+            icon: "flag",
+          },
+        ]),
     ...(state.supports.settlement
       ? [
           state.isSettled

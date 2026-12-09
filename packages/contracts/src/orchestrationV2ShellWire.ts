@@ -114,6 +114,7 @@ export const THREAD_SHELL_WIRE_POLICY = {
   unsettledAt: "null",
   snoozedUntil: "null",
   snoozedAt: "null",
+  followUpAt: "keep", // Omission identifies servers that do not support follow-up marks.
   limitRecovery: "null",
   pinnedAt: "null",
   autoSettleDisabledAt: "null",

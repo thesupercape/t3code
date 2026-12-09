@@ -9,6 +9,7 @@ import os
 import re
 from pathlib import Path
 import plistlib
+import pwd
 import shlex
 import shutil
 import socket
@@ -120,9 +121,15 @@ def deck_listener_quiet(home):
             raise QuietHold("the Deck is hearing speech or recording")
 
 
-def quiet(host):
-    guard.require(socket.gethostname() == host["hostname"] and str(Path.home()) == host["home"],
+def require_host_identity(host):
+    home = host["home"]
+    guard.require(socket.gethostname() == host["hostname"] and str(Path.home()) == home
+                  and pwd.getpwuid(os.getuid()).pw_name == Path(home).name,
                   "nightly host identity changed")
+
+
+def quiet(host):
+    require_host_identity(host)
     proof = power_and_hid(command(["/usr/bin/pmset", "-g", "batt"]),
                           command(["/usr/sbin/ioreg", "-c", "IOHIDSystem"]))
     rows = command(["/bin/ps", "-U", Path.home().name, "-o", "pid=,pgid=,state=,comm="])
@@ -185,8 +192,7 @@ def source_root(host):
 
 
 def capture(host, folder, name="elora", *, after_install=False):
-    guard.require(socket.gethostname() == host["hostname"] and str(Path.home()) == host["home"],
-                  "nightly host identity changed")
+    require_host_identity(host)
     versions(host)
     endpoint = "http://127.0.0.1:3773"
     raw = command(["/usr/sbin/lsof", "-nP", "-a", "-iTCP:3773", "-sTCP:LISTEN", "-Fpn"])
@@ -552,9 +558,12 @@ def deploy(host, name, folder, commit, app=None):
                T3_NIGHTLY_CONFIG=str(CONFIG), T3_NIGHTLY_HOST=name, T3_NIGHTLY_FOLDER=str(folder),
                T3CODE_GUARD_MANIFEST=str(folder / "current-manifest.json"),
                T3CODE_PRESTOP_GUARD=str(Path(__file__).resolve()))
+    env.pop("T3_LOCAL_ACTIVITY_DIR", None)
     if name == "elora" and CONFIGURATION.get("candidateRepository"):
         before_install(host, folder, commit, app)
         env.pop("T3CODE_GUARD_MANIFEST")
+        if "localActivityDir" in host:
+            env["T3_LOCAL_ACTIVITY_DIR"] = host["localActivityDir"]
         env.update(T3CODE_HOME=host["baseDir"], T3CODE_DEPLOY_CODE_ONLY="1",
                    T3CODE_PRESERVE_PENDING_REQUESTS="1", T3CODE_PREPARED_APP=app,
                    T3CODE_POSTINSTALL_GUARD=str(Path(__file__).resolve()))

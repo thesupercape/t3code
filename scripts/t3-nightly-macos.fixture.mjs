@@ -49,6 +49,19 @@ async function scenario(kind, review) {
     millie: { ...host("millie"), ssh: "millie-codex" },
   };
   if (isolated) delete config.elora.sourceRoot;
+  if (kind === "elora-pnpm") {
+    config.vp = NodePath.join(directory, "vite-plus/bin/vp");
+    NodeFS.mkdirSync(workspace);
+    NodeFS.writeFileSync(
+      NodePath.join(workspace, "package.json"),
+      JSON.stringify({ packageManager: "pnpm@12.14.0+sha512.fixture" }),
+    );
+    for (const version of ["12.13.0", "12.14.0"]) {
+      const bin = NodePath.join(directory, "vite-plus/package_manager/pnpm", version, "pnpm/bin");
+      NodeFS.mkdirSync(bin, { recursive: true });
+      NodeFS.writeFileSync(NodePath.join(bin, "pnpm"), "#!/bin/sh\n", { mode: 0o700 });
+    }
+  }
   validateMacConfig(config);
   const commands = [];
   const priorName = "run-11111111-1111-4111-8111-111111111111";
@@ -616,6 +629,24 @@ NodeTest.test("Elora gates work and power before fetching or resolving", async (
   NodeAssert.match(result.reason, /2 active agents/);
   NodeAssert.ok(!commands.some(([, args]) => args.includes("fetch") || args.includes("install")));
 });
+
+NodeTest.test(
+  "Elora uses the candidate's cached pnpm pin for installation and checks",
+  async () => {
+    const { result, commands } = await scenario("elora-pnpm");
+    NodeAssert.equal(result.result, "landed", result.reason);
+    const vp = commands.filter(([exe]) => exe.endsWith("/vite-plus/bin/vp"));
+    NodeAssert.deepEqual(vp[0][1], ["install", "--frozen-lockfile"]);
+    NodeAssert.ok(vp.some(([, args]) => args.includes("typecheck")));
+    for (const [, , , env] of vp) {
+      NodeAssert.match(
+        env.PATH.split(":")[0],
+        /\/vite-plus\/package_manager\/pnpm\/12\.14\.0\/pnpm\/bin$/,
+      );
+    }
+  },
+);
+
 NodeTest.test(
   "a frozen install failure names the cause and cannot advance the release",
   async () => {

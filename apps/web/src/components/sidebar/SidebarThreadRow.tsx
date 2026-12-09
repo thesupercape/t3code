@@ -1,3 +1,4 @@
+import { trackLocalActivity } from "../../lib/usageActivityTracker";
 import type { WaitingOnYouEntry } from "./waitingOnYou.logic";
 import { useSharedThreadPullRequestBadge } from "~/state/pullRequests";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
@@ -51,6 +52,7 @@ import {
   CircleDashedIcon,
   CircleDotDashedIcon,
   ClockIcon,
+  FlagIcon,
   FolderGit2Icon,
   GitBranchIcon,
   MessageCircleQuestionIcon,
@@ -147,6 +149,7 @@ import { shouldShowInstanceBadge, type ProviderInstanceEntry } from "../../provi
 import { useThreadRunningTerminalIds } from "../../state/terminalSessions";
 import { InlineButton } from "../ui/button";
 import { Kbd } from "../ui/kbd";
+import { Button } from "../ui/button";
 import { Menu, MenuItem, MenuItemDetail, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import {
@@ -736,6 +739,7 @@ type SidebarThreadRowProps = {
     event: PointerEvent,
   ) => void;
   onUnsettle: (threadRef: ScopedThreadRef) => void;
+  onFollowUp?: ((threadRef: ScopedThreadRef, followUp: boolean) => void) | undefined;
   onSnooze: (threadRef: ScopedThreadRef, preset: Pick<SnoozePreset, "snoozedUntil">) => void;
   onUnsnooze: (threadRef: ScopedThreadRef) => void;
   onUnpin: (threadRef: ScopedThreadRef) => void;
@@ -1792,6 +1796,47 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   })}rem`;
   const shows = (id: SidebarRowItemId) => !props.layout.hidden.some((token) => token.id === id);
 
+  const followUpMarked = thread.followUpAt != null;
+  const followUpLabel = followUpMarked ? gt`Clear follow-up` : gt`Mark for follow-up`;
+  const followUpControl =
+    props.onFollowUp && !isRenaming && canOperateThread ? (
+      <span
+        className={cn(
+          "shrink-0",
+          !followUpMarked &&
+            "pointer-events-none opacity-0 group-hover/sidebar-row:pointer-events-auto group-hover/sidebar-row:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100",
+        )}
+      >
+        <Button
+          type="button"
+          size="icon-xs"
+          variant={followUpMarked ? "ghost-warning" : "ghost-muted"}
+          aria-label={followUpLabel}
+          title={followUpLabel}
+          onPointerDown={(event) => event.stopPropagation()}
+          onClick={(event) => {
+            event.stopPropagation();
+            trackLocalActivity({
+              ev: "followup_toggle",
+              threadId: thread.id,
+              followup: !followUpMarked,
+              ...(thread.sectionId ? { sectionId: thread.sectionId } : {}),
+            });
+            props.onFollowUp?.(threadRef, !followUpMarked);
+          }}
+        >
+          <FlagIcon aria-hidden className={cn("size-3", followUpMarked && "fill-current")} />
+        </Button>
+      </span>
+    ) : followUpMarked ? (
+      <span
+        role="img"
+        aria-label={gt`Marked for follow-up`}
+        className="shrink-0 text-warning-foreground"
+      >
+        <FlagIcon aria-hidden className="size-3 fill-current" />
+      </span>
+    ) : null;
   const threadControls = (
     <>
       {childrenControl}
@@ -1823,34 +1868,37 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             onContextMenu={handleContextMenu}
             className={cn(rowSurfaceClassName, "px-2.5 py-1.5 ps-9")}
           >
-            <div className="min-w-0 text-start" data-waiting-chat>
-              <div
-                className="wrap-anywhere text-sm font-medium text-foreground"
-                dir={textDirection(thread.title)}
-              >
-                {thread.title}
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0 text-start" data-waiting-chat>
+                <div
+                  className="wrap-anywhere text-sm font-medium text-foreground"
+                  dir={textDirection(thread.title)}
+                >
+                  {thread.title}
+                </div>
+                <div className="flex items-end gap-1 text-xs leading-tight text-secondary-label">
+                  <span className="line-clamp-2 wrap-anywhere">
+                    <span
+                      className={
+                        props.waiting.kind === "approval"
+                          ? "font-medium text-warning-foreground"
+                          : "font-medium text-info-foreground"
+                      }
+                    >
+                      {props.waiting.kind === "approval"
+                        ? gt`Wants your OK`
+                        : thread.source.pendingRuntimeRequest?.text
+                          ? gt`Asks`
+                          : gt`Asks you a question`}
+                    </span>{" "}
+                    {thread.source.pendingRuntimeRequest?.text}
+                  </span>
+                  <span className="shrink-0 whitespace-nowrap">
+                    · <RelativeTimeLabel timestamp={props.waiting.since} />
+                  </span>
+                </div>
               </div>
-              <div className="flex items-end gap-1 text-xs leading-tight text-secondary-label">
-                <span className="line-clamp-2 wrap-anywhere">
-                  <span
-                    className={
-                      props.waiting.kind === "approval"
-                        ? "font-medium text-warning-foreground"
-                        : "font-medium text-info-foreground"
-                    }
-                  >
-                    {props.waiting.kind === "approval"
-                      ? gt`Wants your OK`
-                      : thread.source.pendingRuntimeRequest?.text
-                        ? gt`Asks`
-                        : gt`Asks you a question`}
-                  </span>{" "}
-                  {thread.source.pendingRuntimeRequest?.text}
-                </span>
-                <span className="shrink-0 whitespace-nowrap">
-                  · <RelativeTimeLabel timestamp={props.waiting.since} />
-                </span>
-              </div>
+              {followUpControl}
             </div>
           </div>
         </li>
@@ -1922,6 +1970,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             {draftIndicator}
             {title}
             {multiline ? titleLineItems : null}
+            {followUpControl}
             {pinIndicator}
             {hostPressureIcon}
             {multiline || !shows("terminals") ? null : terminalStatusIcon}
@@ -2191,6 +2240,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               {renderLine("top", topTokens.slice(0, leadingTopTokens))}
               {/* Left of the status slot, the pin would slide when hover swaps the
                   label for the wider row controls. */}
+              {followUpControl}
               {pinIndicator}
               {hostPressureIcon}
               {renderLine("top", topTokens.slice(leadingTopTokens))}

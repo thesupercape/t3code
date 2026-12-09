@@ -356,11 +356,12 @@ export function applyOrchestrationV2ProjectionEvent(
     case "thread.pull-request-synced":
     case "thread.issue-synced":
       return { ...base, thread: event.payload, updatedAt: event.payload.updatedAt };
-    // Visited tracking, tags and tool overrides are not activity: skip the updatedAt bump.
+    // Visits, tags, tool overrides and follow-up marks preserve activity time.
     case "thread.visited":
     case "thread.tags-updated":
     case "thread.tool-overrides-updated":
     case "thread.marked-unread":
+    case "thread.follow-up-set":
       return { ...projection, thread: event.payload };
     case "thread.visit-recorded":
       return {

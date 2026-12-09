@@ -58,33 +58,55 @@ describe("launch-t3-code-macos", () => {
       if (mode !== "stubborn") assert.include(result.stdout, "stop-confirmed");
     },
   );
-  it("does not pass the agent harness Node mode into the desktop launch", () => {
-    const launch = source.match(/launch_verify\(\) \{[\s\S]*?\n\}(?=\nlaunch_previous\(\))/)?.[0];
-    assert.isString(launch);
-    const directory = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-desktop-env-"));
-    try {
-      const open = NodePath.join(directory, "open");
-      NodeFS.writeFileSync(
-        open,
-        '#!/bin/sh\n[ -z "${ELECTRON_RUN_AS_NODE+x}" ] && [ -z "${NODE_OPTIONS+x}" ] && [ -z "${T3CODE_BOOTSTRAP_FD+x}" ] && [ -z "${T3CODE_PARENT_PID+x}" ]\n',
-        { mode: 0o700 },
-      );
-      const program = [
-        "set -euo pipefail",
-        `export PATH='${directory}':"$PATH" ELECTRON_RUN_AS_NODE=1 NODE_OPTIONS=--inspect=0 T3CODE_BOOTSTRAP_FD=3 T3CODE_PARENT_PID=10`,
-        `WAIT_SECONDS=15; LIVE_HEALTH_DEADLINE=0; APP_PATH=unused; RUN_DIR='${directory}'; T3_HOME='${directory}'; SERVER_PORT=3773; DRY_RUN=0; EXPECTED_ENVIRONMENT_ID=expected`,
-        'validate_app() { printf unused; }; plan() { :; }; root() { printf 100; }; capture_tree() { :; }; check_listeners() { :; }; curl() { printf \'{"environmentId":"expected"}\'; }',
-        source.match(/environment_id_from_json\(\) \{[\s\S]*?\n\}/)?.[0] ?? "",
-        launch,
-        "launch_verify",
-      ].join("\n");
-      const result = NodeChildProcess.spawnSync(bash, ["-c", program], { encoding: "utf8" });
-      assert.equal(result.status, 0, result.stderr);
-      assert.include(result.stdout, "health passed");
-    } finally {
-      NodeFS.rmSync(directory, { recursive: true, force: true });
-    }
-  });
+  it.each([true, false])(
+    "passes only the intended desktop launch environment (activity configured: %s)",
+    (configured) => {
+      const launch = source.match(/launch_verify\(\) \{[\s\S]*?\n\}(?=\nlaunch_previous\(\))/)?.[0];
+      assert.isString(launch);
+      const directory = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-desktop-env-"));
+      try {
+        const open = NodePath.join(directory, "open");
+        const activityDir = NodePath.join(directory, "activity with spaces");
+        const openArgs = NodePath.join(directory, "open-args");
+        NodeFS.writeFileSync(
+          open,
+          [
+            "#!/bin/sh",
+            "set -e",
+            '[ -z "${ELECTRON_RUN_AS_NODE+x}" ]',
+            '[ -z "${NODE_OPTIONS+x}" ]',
+            '[ -z "${T3CODE_BOOTSTRAP_FD+x}" ]',
+            '[ -z "${T3CODE_PARENT_PID+x}" ]',
+            '[ -z "${T3_LOCAL_ACTIVITY_DIR+x}" ]',
+            'printf "%s\\n" "$@" > "$OPEN_ARGS"',
+          ].join("\n"),
+          { mode: 0o700 },
+        );
+        const program = [
+          "set -euo pipefail",
+          `export PATH='${directory}':"$PATH" ELECTRON_RUN_AS_NODE=1 NODE_OPTIONS=--inspect=0 T3CODE_BOOTSTRAP_FD=3 T3CODE_PARENT_PID=10 OPEN_ARGS='${openArgs}'`,
+          configured
+            ? `export T3_LOCAL_ACTIVITY_DIR='${activityDir}'`
+            : "unset T3_LOCAL_ACTIVITY_DIR",
+          `WAIT_SECONDS=15; LIVE_HEALTH_DEADLINE=0; APP_PATH=unused; RUN_DIR='${directory}'; T3_HOME='${directory}'; SERVER_PORT=3773; DRY_RUN=0; EXPECTED_ENVIRONMENT_ID=expected`,
+          'validate_app() { printf unused; }; plan() { :; }; root() { printf 100; }; capture_tree() { :; }; check_listeners() { :; }; curl() { printf \'{"environmentId":"expected"}\'; }',
+          source.match(/environment_id_from_json\(\) \{[\s\S]*?\n\}/)?.[0] ?? "",
+          launch,
+          "launch_verify",
+        ].join("\n");
+        const result = NodeChildProcess.spawnSync(bash, ["-c", program], { encoding: "utf8" });
+        assert.equal(result.status, 0, result.stderr);
+        assert.include(result.stdout, "health passed");
+        const envPairs = NodeFS.readFileSync(openArgs, "utf8").split("\n");
+        const activityArg = `T3_LOCAL_ACTIVITY_DIR=${activityDir}`;
+        const activityArgs = envPairs.filter((arg) => arg.startsWith("T3_LOCAL_ACTIVITY_DIR="));
+        assert.deepEqual(activityArgs, configured ? [activityArg] : []);
+        if (configured) assert.equal(envPairs[envPairs.indexOf(activityArg) - 1], "--env");
+      } finally {
+        NodeFS.rmSync(directory, { recursive: true, force: true });
+      }
+    },
+  );
   it("restores the exact backup and serves it even when the stopped listener guard refuses", () => {
     const rollback = source.match(/rollback\(\) \{[\s\S]*?\n\}(?=\ndeploy\(\))/)?.[0];
     assert.isString(rollback);

@@ -59,6 +59,7 @@ import {
   reorderPinnedThread,
   reorderActiveThread,
   setThreadAutoSettle,
+  setThreadFollowUp,
   settleThread,
   snoozeThread,
   startThreadTurn,
@@ -103,6 +104,7 @@ function applySettle(
         pendingRuntimeRequest: null,
         settledOverride: "settled",
         settledAt: thread.settledOverride === "settled" ? (thread.settledAt ?? now) : now,
+        ...(thread.followUpAt != null ? { followUpAt: null } : {}),
         unsettledAt: null,
         activeOrderKey: null,
         activeOrderAt: null,
@@ -348,6 +350,12 @@ export function createThreadEnvironmentAtoms<R, E>(
       scheduler,
       concurrency,
     }),
+    setFollowUp: createEnvironmentCommand(runtime, {
+      label: "environment-data:commands:thread:set-follow-up",
+      execute: withShellReceipt(setThreadFollowUp),
+      scheduler,
+      concurrency,
+    }),
     setAutoSettle: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:set-auto-settle",
       execute: withShellReceipt(setThreadAutoSettle),
@@ -584,6 +592,7 @@ export function createThreadEnvironmentAtoms<R, E>(
     unsnooze: rowAction(sent.unsnooze),
     pin: rowAction(sent.pin),
     unpin: rowAction(sent.unpin),
+    setFollowUp: rowAction(sent.setFollowUp),
   };
   const triage = createThreadTriageOutbox({
     runtime,
@@ -690,6 +699,10 @@ export function createThreadEnvironmentAtoms<R, E>(
       })),
       "snooze",
     ),
+    setFollowUp: optimistic.wrap(commands.setFollowUp, (thread, input, now) => ({
+      ...thread,
+      followUpAt: input.followUp ? (thread.followUpAt ?? now) : null,
+    })),
     setAutoSettle: optimistic.wrap(commands.setAutoSettle, (thread, input, now) => ({
       ...thread,
       autoSettleDisabledAt: input.enabled ? null : (thread.autoSettleDisabledAt ?? now),

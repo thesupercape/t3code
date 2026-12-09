@@ -2313,6 +2313,67 @@ it.effect("replays a thread.create receipt without changing the thread", () =>
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect.each(["clear", "thread.settle", "thread.auto-settle", "thread.archive"] as const)(
+  "persists a follow-up mark and clears it with %s",
+  (action) =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const threadId = ThreadId.make("thread:follow-up");
+      const createdAt = yield* DateTime.now;
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("follow-up:create"),
+        threadId,
+        projectId: ProjectId.make("project:follow-up"),
+        title: "Follow-up thread",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      assert.isNull((yield* projections.getThreadShell(threadId))?.followUpAt);
+
+      yield* TestClock.adjust("1 second");
+      const followUpAt = yield* DateTime.now;
+      const mark = {
+        type: "thread.set-follow-up",
+        commandId: CommandId.make("follow-up:mark"),
+        threadId,
+        followUp: true,
+      } as const;
+      yield* orchestrator.dispatch(mark);
+      yield* TestClock.adjust("1 day");
+      yield* orchestrator.dispatch({ ...mark, commandId: CommandId.make("follow-up:repeat") });
+      const expected = { followUpAt, updatedAt: createdAt };
+      assert.deepInclude(yield* projections.getThread(threadId), expected);
+      assert.deepInclude(yield* projections.getThreadShell(threadId), expected);
+      assert.deepInclude((yield* projections.getThreadProjection(threadId)).thread, expected);
+
+      const commandId = CommandId.make("follow-up:clear");
+      const result = yield* orchestrator.dispatch(
+        action === "clear"
+          ? { ...mark, commandId, followUp: false }
+          : action === "thread.auto-settle"
+            ? { type: action, commandId, threadId, snapshotAt: yield* DateTime.now }
+            : { type: action, commandId, threadId },
+      );
+      assert.deepInclude(result.storedEvents[0]?.event.payload, { followUpAt: null });
+      assert.isNull((yield* projections.getThread(threadId)).followUpAt);
+      assert.isNull((yield* projections.getThreadShell(threadId))?.followUpAt);
+      if (action !== "clear") {
+        const failed = yield* orchestrator
+          .dispatch({ ...mark, commandId: CommandId.make("follow-up:inactive") })
+          .pipe(Effect.exit);
+        assert.isTrue(Exit.isFailure(failed));
+        assert.isNull((yield* projections.getThread(threadId)).followUpAt);
+      }
+    }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("explicit settle clears snooze atomically and stays idempotent after re-snoozing", () =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;

@@ -101,6 +101,21 @@ function verifyEloraLanding(receipt, commit, environmentId) {
     );
 }
 
+function cachedPnpmBin(vp, repository) {
+  const cache = NodePath.resolve(NodePath.dirname(vp), "../package_manager/pnpm");
+  if (!NodeFS.existsSync(cache)) return;
+  const { packageManager } = JSON.parse(
+    NodeFS.readFileSync(NodePath.join(repository, "package.json"), "utf8"),
+  );
+  const version = /^pnpm@(\d+\.\d+\.\d+(?:-[\w.-]+)?)(?:\+.*)?$/.exec(packageManager)?.[1];
+  if (!version) return;
+  const packageRoot = NodePath.join(cache, version, "pnpm");
+  for (const bin of [NodePath.join(packageRoot, "bin"), packageRoot]) {
+    const pnpm = NodeFS.statSync(NodePath.join(bin, "pnpm"), { throwIfNoEntry: false });
+    if (pnpm?.isFile() && pnpm.mode & 0o111) return bin;
+  }
+}
+
 export function validateMacConfig(config) {
   if (config.maintenanceMode !== undefined && config.maintenanceMode !== "prepare-only")
     throw Error("Unknown nightly maintenance mode.");
@@ -145,6 +160,14 @@ export function validateMacConfig(config) {
       if (!NodePath.isAbsolute(item[key] ?? ""))
         throw Error(`An absolute ${host}.${key} is required.`);
   }
+  if (
+    config.millie.localActivityDir !== undefined ||
+    (config.elora.localActivityDir !== undefined &&
+      (config.deployTarget !== "elora" ||
+        config.elora.localActivityDir !==
+          NodePath.join(config.elora.home, "Codex_Workroom/machines/elora/t3-activity")))
+  )
+    throw Error("The activity directory must use Elora's machine-local T3 path.");
   return config;
 }
 
@@ -653,6 +676,9 @@ export async function runMacNightly(input, io = {}) {
       }
     }
     if (workspace) host("elora", "idle");
+    // The launchd PATH includes vp but omits the pnpm directory managed by Vite+.
+    const pnpmBin = cachedPnpmBin(config.vp, repository);
+    if (pnpmBin) env.PATH = `${pnpmBin}:${env.PATH}`;
     run(config.vp, ["install", "--frozen-lockfile"]);
     if (eloraOnly && !prepareOnly) {
       captureHosts();

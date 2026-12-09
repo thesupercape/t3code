@@ -24677,5 +24677,18 @@
   "8a7fde7c3ead39fc": "Гид по ревью готов",
   "6d7f7e9d1c304fbf": "Не удалось создать гид по ревью",
   "3c0251c48f1b09b1": "Открыть гид",
-  "f105ebba00bd4f07": "Не удалось запустить гид по ревью"
+  "f105ebba00bd4f07": "Не удалось запустить гид по ревью",
+  "b8aac8ea6197bcf0": "Could not update follow-up",
+  "1ff03d557c26c9d4": "Unsorted",
+  "864e96aec8bd75ce": "No chats marked for follow-up",
+  "be1763d5098f0bd3": "No recent chats",
+  "77694a82600ce18e": "Clear follow-up",
+  "b1ae00fe38f83ae0": "Mark for follow-up",
+  "0b62684cd19357ac": "Today & Yesterday",
+  "72c58042ad30b44c": "Last 3 days",
+  "9c998ab344a3c3b5": ["Follow-up (", ["count"], ")"],
+  "eaf782a43e86a473": "Recent chat filters",
+  "09a67dc0433ff745": "Recent",
+  "dbb729c061777ecf": "Show settled",
+  "cfd227dea396eab4": "Marked for follow-up"
 }

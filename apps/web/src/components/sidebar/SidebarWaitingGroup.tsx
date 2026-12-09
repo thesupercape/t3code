@@ -1,3 +1,4 @@
+import { trackLocalActivity } from "../../lib/usageActivityTracker";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { Badge } from "../ui/badge";
 import { projectSectionDropId } from "./projectSections.logic";
@@ -32,7 +33,10 @@ export function SidebarWaitingGroup(props: {
       {props.onOpenSpoken ? (
         <button
           type="button"
-          onClick={props.onOpenSpoken}
+          onClick={() => {
+            trackLocalActivity({ ev: "sidebar_button", target: "waiting_group" });
+            props.onOpenSpoken?.();
+          }}
           className="flex min-h-8 w-full items-center justify-between rounded px-2 text-sm font-medium hover:bg-sidebar-row-hover"
         >
           Waiting on you <span className="text-muted-foreground">Spoken &rsaquo;</span>
@@ -46,7 +50,16 @@ export function SidebarWaitingGroup(props: {
             <button
               type="button"
               data-waiting-row={key}
-              onClick={() => props.onReveal(entry)}
+              onClick={() => {
+                trackLocalActivity({
+                  ev: "sidebar_button",
+                  target: "waiting_group",
+                  ...(entry.sectionId
+                    ? { sectionId: entry.sectionId, sectionName: entry.sectionName }
+                    : {}),
+                });
+                props.onReveal(entry);
+              }}
               className="flex min-h-7 w-full items-center gap-2 rounded px-2 py-1 text-left text-sm hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
             >
               <span className="min-w-0 flex-1 wrap-anywhere font-medium text-sidebar-foreground">
