@@ -2054,7 +2054,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     state?: HistoryState,
     activitySource?: ActivitySource,
   ) => {
-    recordLocalActivityNavigation(threadRef, routeThreadKey, activitySource);
+    recordLocalActivityNavigation(
+      threadRef,
+      activitySource ? readRouteThreadKey(router) : null,
+      activitySource,
+    );
     if (useThreadSelectionStore.getState().selectedThreadKeys.size > 0) {
       clearSelection();
     }
@@ -2067,6 +2071,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       ...(state ? { state } : {}),
     });
   };
+
+  const activateSectionThread = useStableCallback((ref: ScopedThreadRef) =>
+    navigateToThread(ref, undefined, "section_list"),
+  );
+  const activateRecentThread = useStableCallback((ref: ScopedThreadRef) =>
+    navigateToThread(ref, undefined, "recent_view"),
+  );
 
   const handleThreadFileDrop = async (threadRef: ScopedThreadRef, files: File[]) => {
     const landedBefore =
@@ -2260,6 +2271,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     },
   );
   const handleThreadClickStable = useStableCallback(handleThreadClick);
+  const handleRecentThreadClick = useStableCallback(
+    (event: ReactMouseEvent, ref: ScopedThreadRef) =>
+      handleThreadClick(event, ref, undefined, "recent_view"),
+  );
   const changeThreadFollowUp = useStableCallback(
     async (threadRef: ScopedThreadRef, followUp: boolean) => {
       const result = await setFollowUp({
@@ -4637,21 +4652,19 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           }
                           timestampFormat={timestampFormat}
                           onThreadClick={
-                            recentVisible
-                              ? (event, ref) =>
-                                  handleThreadClickStable(event, ref, undefined, "recent_view")
-                              : handleThreadClickStable
+                            recentVisible ? handleRecentThreadClick : handleThreadClickStable
                           }
-                          onThreadActivate={(ref) =>
-                            navigateToThread(
-                              waiting ? resolveThreadOpenRoute(ref, waiting.thread.source) : ref,
-                              undefined,
-                              recentVisible
-                                ? "recent_view"
-                                : waiting
-                                  ? "waiting_group"
-                                  : "section_list",
-                            )
+                          onThreadActivate={
+                            waiting
+                              ? (ref) =>
+                                  navigateToThread(
+                                    resolveThreadOpenRoute(ref, waiting.thread.source),
+                                    undefined,
+                                    "waiting_group",
+                                  )
+                              : recentVisible
+                                ? activateRecentThread
+                                : activateSectionThread
                           }
                           onFollowUp={
                             sectionLayoutEnabled &&
