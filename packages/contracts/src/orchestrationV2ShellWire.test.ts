@@ -56,6 +56,9 @@ function makeProjectShell(
     repositoryIdentity: null,
     defaultModelSelection: null,
     scripts: [],
+    sections: [],
+    sectionHistory: [],
+    unsortedSectionCollapsed: false,
     createdAt: "2026-10-01T00:00:00.000Z",
     updatedAt: "2026-10-01T00:00:00.000Z",
     ...overrides,
@@ -116,6 +119,9 @@ function makeFullThreadShell(
     createdAt: t0,
     updatedAt: t0,
     archivedAt: null,
+    sectionId: null,
+    sectionManualOverride: false,
+    childrenExpanded: false,
     settledOverride: null,
     settledAt: null,
     unsettledAt: null,
@@ -234,8 +240,27 @@ describe("compact shell wire codec", () => {
     expect(decodeHttp(plainParsed)).toEqual(snapshot);
   });
 
-  it("round-trips shell stream items and keeps thread.patched sparse without array defaults", () => {
+  it("round-trips shell stream items without defaulting omitted patch fields", () => {
+    const working: OrchestrationV2ShellStreamItem = {
+      kind: "thread.patched",
+      sequence: 1,
+      location: "active",
+      threadId: ThreadId.make("thread:client-work"),
+      patch: { status: "running", runningSubagentCount: 2 },
+    };
+    expect(decodeStreamItem(JSON.parse(JSON.stringify(encodeStreamItem(working))))).toEqual(
+      working,
+    );
+    const moved = {
+      ...working,
+      patch: { sectionId: null, sectionManualOverride: false, childrenExpanded: false },
+    };
+    expect(decodeStreamItem(JSON.parse(JSON.stringify(encodeStreamItem(moved))))).toEqual(moved);
+
     const thread = makeFullThreadShell("thread:stream-1", {
+      sectionId: "client",
+      sectionManualOverride: true,
+      childrenExpanded: true,
       itemCount: 4,
       visibleItemCount: 4,
       updatedAt: t1,
@@ -443,14 +468,20 @@ describe("compact shell wire codec", () => {
     expect(Object.keys(reencoded.projects[0]!).toSorted()).toEqual([
       "createdAt",
       "id",
+      "sectionHistory",
+      "sections",
       "title",
+      "unsortedSectionCollapsed",
       "workspaceRoot",
     ]);
     expect(Object.keys(reencoded.threads[0]!).toSorted()).toEqual([
+      "childrenExpanded",
       "createdAt",
       "id",
       "modelSelection",
       "projectId",
+      "sectionId",
+      "sectionManualOverride",
       "title",
     ]);
   });

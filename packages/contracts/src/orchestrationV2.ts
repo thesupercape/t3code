@@ -2748,12 +2748,11 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
 export type OrchestrationV2ThreadShell = typeof OrchestrationV2ThreadShell.Type;
 
 export const OrchestrationV2ThreadShellPatch = Schema.Struct({
-  sectionId: Schema.optionalKey(OrchestrationV2ThreadShell.fields.sectionId),
-  sectionManualOverride: Schema.optionalKey(
-    OrchestrationV2ThreadShell.fields.sectionManualOverride,
-  ),
+  // Full rows decode defaults for older servers. In a patch, omission leaves the held value alone.
+  sectionId: Schema.optionalKey(Schema.NullOr(TrimmedNonEmptyString)),
+  sectionManualOverride: Schema.optionalKey(Schema.Boolean),
   paused: Schema.optionalKey(OrchestrationV2ThreadShell.fields.paused),
-  childrenExpanded: Schema.optionalKey(OrchestrationV2ThreadShell.fields.childrenExpanded),
+  childrenExpanded: Schema.optionalKey(Schema.Boolean),
   createdBy: Schema.optionalKey(OrchestrationV2ThreadShell.fields.createdBy),
   creationSource: Schema.optionalKey(OrchestrationV2ThreadShell.fields.creationSource),
   projectId: Schema.optionalKey(OrchestrationV2ThreadShell.fields.projectId),
