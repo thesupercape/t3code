@@ -1,3 +1,4 @@
+import { T, useGT, Var } from "gt-react";
 import {
   BirthdayCelebrationPreference,
   MAX_BIRTHDAY_NOTES,
@@ -9,11 +10,13 @@ import { usePrimarySettings, useUpdatePrimarySettings } from "../../hooks/useSet
 import { usePrimaryEnvironment } from "../../state/environments";
 import { Button } from "../ui/button";
 import { SettingsSection } from "./settingsLayout";
-import { searchableSetting } from "./settingsSearch";
+import { useSearchableSetting } from "./settingsSearch";
 
 const isBirthdayPreference = Schema.is(BirthdayCelebrationPreference);
 
 export function BirthdaySettings() {
+  const gt = useGT();
+  const searchableSetting = useSearchableSetting();
   const saved = usePrimarySettings((settings) => settings.birthdayCelebration);
   const update = useUpdatePrimarySettings();
   const connected = usePrimaryEnvironment();
@@ -47,8 +50,10 @@ export function BirthdaySettings() {
   return (
     <SettingsSection {...searchableSetting("birthday-celebration")}>
       <p className="text-sm leading-relaxed text-muted-foreground">
-        A birthday palette, a little cake, and confetti when you tap. Only on your birthday, using
-        this device's local date. Your usual theme returns afterward.
+        <T>
+          A birthday palette, a little cake, and confetti when you tap. Only on your birthday, using
+          this device's local date. Your usual theme returns afterward.
+        </T>
       </p>
       <form
         className="mt-4 space-y-3"
@@ -63,7 +68,7 @@ export function BirthdaySettings() {
             notes.some((note) => note.length > MAX_BIRTHDAY_NOTE_LENGTH)
           ) {
             setError(
-              `Use up to ${MAX_BIRTHDAY_NOTES} notes, each ${MAX_BIRTHDAY_NOTE_LENGTH} characters or fewer.`,
+              gt`Use up to ${{ count: MAX_BIRTHDAY_NOTES }} notes, each ${{ length: MAX_BIRTHDAY_NOTE_LENGTH }} characters or fewer.`,
             );
             return;
           }
@@ -75,7 +80,7 @@ export function BirthdaySettings() {
             ...(notes.length || saved?.notes !== undefined ? { notes } : {}),
           };
           if (!isBirthdayPreference(next)) {
-            setError("Choose a valid month and day.");
+            setError(gt`Choose a valid month and day.`);
             return;
           }
           setError("");
@@ -84,16 +89,16 @@ export function BirthdaySettings() {
       >
         <div className="flex flex-wrap gap-3">
           <label className="flex min-w-0 flex-1 flex-col gap-1 text-sm">
-            Month
+            <T>Month</T>
             <select
-              aria-label="Birthday month"
+              aria-label={gt`Birthday month`}
               required
               value={month}
               onChange={(event) => setMonth(event.target.value)}
               className="min-h-11 w-full rounded-md border border-input bg-background px-3 text-base"
             >
               <option value="" disabled>
-                Select month
+                <T>Select month</T>
               </option>
               {Array.from({ length: 12 }, (_, index) => (
                 <option key={index} value={index + 1}>
@@ -103,9 +108,9 @@ export function BirthdaySettings() {
             </select>
           </label>
           <label className="flex w-24 flex-col gap-1 text-sm">
-            Day
+            <T>Day</T>
             <input
-              aria-label="Birthday day"
+              aria-label={gt`Birthday day`}
               type="number"
               inputMode="numeric"
               required
@@ -125,7 +130,7 @@ export function BirthdaySettings() {
             onChange={(event) => setEnabled(event.target.checked)}
             className="size-4 accent-current"
           />
-          Celebrate my birthday
+          <T>Celebrate my birthday</T>
         </label>
         <label className="flex min-h-11 cursor-pointer items-center gap-3 text-sm">
           <input
@@ -134,15 +139,17 @@ export function BirthdaySettings() {
             onChange={(event) => setTapEffects(event.target.checked)}
             className="size-4 accent-current"
           />
-          Confetti and tap effects
+          <T>Confetti and tap effects</T>
         </label>
         <p className="text-xs leading-relaxed text-muted-foreground">
-          Reduced motion turns animations off. The date is saved privately on your connected T3
-          server, shared with its paired clients, and never added to the code repository. No birth
-          year is stored.
+          <T>
+            Reduced motion turns animations off. The date is saved privately on your connected T3
+            server, shared with its paired clients, and never added to the code repository. No birth
+            year is stored.
+          </T>
         </p>
         <label className="flex flex-col gap-2 text-sm">
-          Personal birthday notes
+          <T>Personal birthday notes</T>
           <textarea
             aria-describedby="birthday-notes-help"
             value={notesText}
@@ -152,10 +159,12 @@ export function BirthdaySettings() {
           />
         </label>
         <p id="birthday-notes-help" className="text-xs leading-relaxed text-muted-foreground">
-          One note per line, up to {MAX_BIRTHDAY_NOTES} notes of {MAX_BIRTHDAY_NOTE_LENGTH}{" "}
-          characters. Saved privately with your birthday, not in Git. These replace the built-in
-          notes and appear in Usage and Limits. Leave blank to use the built-in notes again. Opening
-          a note never reads your chats or calls a model.
+          <T>
+            One note per line, up to <Var>{MAX_BIRTHDAY_NOTES}</Var> notes of{" "}
+            <Var>{MAX_BIRTHDAY_NOTE_LENGTH}</Var> characters. Saved privately with your birthday,
+            not in Git. These replace the built-in notes and appear in Usage and Limits. Leave blank
+            to use the built-in notes again. Opening a note never reads your chats or calls a model.
+          </T>
         </p>
         {error ? (
           <p role="alert" className="text-sm text-destructive">
@@ -164,7 +173,7 @@ export function BirthdaySettings() {
         ) : null}
         <div className="flex flex-wrap gap-2">
           <Button type="submit" disabled={!connected} className="min-h-11">
-            Save birthday
+            <T>Save birthday</T>
           </Button>
           {saved ? (
             <Button
@@ -176,7 +185,7 @@ export function BirthdaySettings() {
                 update({ birthdayCelebration: null });
               }}
             >
-              Remove birthday
+              <T>Remove birthday</T>
             </Button>
           ) : null}
         </div>

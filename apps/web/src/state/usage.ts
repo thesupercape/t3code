@@ -1,5 +1,3 @@
-import { resolveUsageAccess } from "@t3tools/client-runtime/state/usage-access";
-import { environmentSession } from "./session";
 /**
  * Multi-environment usage state.
  *
@@ -13,16 +11,24 @@ import type { EnvironmentConnectionPresentation } from "@t3tools/client-runtime/
 import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
 import { usageQueryInput } from "@t3tools/client-runtime/usageRefresh";
 import {
+  AuthProvidersManageScope,
+  AuthDiagnosticsReadScope,
   USAGE_CONTRACT_VERSION,
   type EnvironmentId,
   type UsageBucket,
+  type UsageAccessRequest,
   type UsageProviderKind,
   type UsageSummary,
   type UsageSummaryInput,
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
-import { usageSummaryInput } from "@t3tools/client-runtime/state/usage";
+import { needsCursorKeychainAccess, usageSummaryInput } from "@t3tools/client-runtime/state/usage";
+import {
+  resolveUsageAccess,
+  unansweredUsageAccessRequests,
+} from "@t3tools/client-runtime/state/usage-access";
 import { AsyncResult, Atom } from "effect/reactivity";
+import { msg } from "gt-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useStableCallback } from "../hooks/useStableCallback";
 
@@ -30,6 +36,8 @@ import { mergeUsage, type EnvironmentUsage, type MergedUsage } from "@t3tools/sh
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentPresentations } from "./presentation";
 import { serverEnvironment } from "./server";
+import { environmentSession, readEnvironmentScope, sessionHasScope } from "./session";
+import { m } from "../i18n/messages";
 
 const DEFERRED_TRANSCRIPT_REFRESH_BASE_MS = 750;
 const DEFERRED_TRANSCRIPT_REFRESH_MAX_MS = 8_000;
@@ -44,8 +52,11 @@ const isDeferredTranscriptSource = (
 export interface EnvironmentUsageStatus {
   readonly environmentId: EnvironmentId;
   readonly label: string;
+  readonly pinned: boolean;
   readonly connection: EnvironmentConnectionPresentation;
   readonly canReadDiagnostics: boolean;
+  /** Agents still waiting for a usage access answer that this session may save. */
+  readonly accessRequests: readonly UsageAccessRequest[];
   readonly isConnected: boolean;
   readonly needsCursorKeychainAccess: boolean;
   readonly isPending: boolean;
@@ -69,19 +80,24 @@ const usageByWindowAtom = Atom.family((windowKey: string) =>
     for (const [environmentId, presentation] of presentations) {
       const isConnected = presentation.connection.phase === "connected";
       const sessionResult = get(environmentSession.sessionStateAtom(environmentId));
-      const access = resolveUsageAccess({
-        connectionPhase: presentation.connection.phase,
-        session: AsyncResult.getOrElse(sessionResult, () => null),
-        hasSessionError: sessionResult._tag === "Failure",
-      });
+      const access = resolveUsageAccess(
+        {
+          connectionPhase: presentation.connection.phase,
+          session: AsyncResult.getOrElse(sessionResult, () => null),
+          hasSessionError: sessionResult._tag === "Failure",
+        },
+        m,
+      );
       if (!access.canReadDiagnostics) {
         statuses.push({
-          needsCursorKeychainAccess: false,
           environmentId,
           label: presentation.entry.target.label,
+          pinned: presentation.entry.pinned === true,
           connection: presentation.connection,
           isConnected,
           ...access,
+          needsCursorKeychainAccess: false,
+          accessRequests: [],
           summary: null,
         });
         continue;
@@ -97,14 +113,27 @@ const usageByWindowAtom = Atom.family((windowKey: string) =>
       );
       const summary = AsyncResult.getOrElse(result, () => null);
       statuses.push({
-        needsCursorKeychainAccess: false,
         environmentId,
         label: presentation.entry.target.label,
+        pinned: presentation.entry.pinned === true,
         connection: presentation.connection,
         isPending: result.waiting,
         canReadDiagnostics: true,
+        accessRequests:
+          (summary?.accessRequests?.length ?? 0) === 0
+            ? []
+            : unansweredUsageAccessRequests({
+                canAnswer: sessionHasScope(sessionResult, AuthProvidersManageScope),
+                summary,
+                config: get(serverEnvironment.configValueAtom(environmentId)),
+              }),
         isConnected,
-        error: result._tag === "Failure" ? "This environment could not report usage." : null,
+        error:
+          result._tag === "Failure" ? m(msg("This environment could not report usage.")) : null,
+        needsCursorKeychainAccess: needsCursorKeychainAccess(
+          summary,
+          get(serverEnvironment.providersValueAtom(environmentId)),
+        ),
         summary,
       });
     }
@@ -114,7 +143,11 @@ const usageByWindowAtom = Atom.family((windowKey: string) =>
 
 export interface UsageView {
   readonly merged: MergedUsage;
-  readonly shown: { readonly window: UsageSummaryInput; readonly merged: MergedUsage } | null;
+  readonly shown: {
+    readonly window: UsageSummaryInput;
+    readonly merged: MergedUsage;
+    readonly environments: readonly EnvironmentUsageStatus[];
+  } | null;
   readonly environments: readonly EnvironmentUsageStatus[];
   readonly selectedEnvironments: readonly EnvironmentUsageStatus[];
   /** True until at least one environment has answered. */
@@ -136,18 +169,34 @@ export function useUsage(
   const windowKey = (() => JSON.stringify(usageQueryInput(input, USAGE_CONTRACT_VERSION)))();
   const atom = usageByWindowAtom(windowKey);
   const observedEnvironments = useAtomValue(atom);
+  const observedSelection = observedEnvironments.filter(
+    (environment) =>
+      selectedEnvironmentIds === null || selectedEnvironmentIds.has(environment.environmentId),
+  );
+  const selectionKey = JSON.stringify([
+    selectedEnvironmentIds === null ? null : [...selectedEnvironmentIds].sort(),
+    observedSelection.map((environment) => environment.environmentId).sort(),
+    observedSelection
+      .filter((environment) => !environment.canReadDiagnostics)
+      .map((environment) => environment.environmentId)
+      .sort(),
+  ]);
   const [refreshed, setRefreshed] = useState<{
+    readonly selectionKey: string;
     readonly windowKey: string;
     readonly generation: number;
     readonly statuses: readonly EnvironmentUsageStatus[];
     readonly baselineReadAt: ReadonlyMap<string, string | undefined>;
   } | null>(null);
+  if (refreshed && refreshed.selectionKey !== selectionKey) setRefreshed(null);
   const environments = (() => {
-    if (refreshed?.windowKey !== windowKey) return observedEnvironments;
+    if (refreshed?.windowKey !== windowKey || refreshed.selectionKey !== selectionKey) {
+      return observedEnvironments;
+    }
     const byId = new Map(refreshed.statuses.map((status) => [status.environmentId, status]));
     return observedEnvironments.map((environment) => {
       const refreshedEnvironment = byId.get(environment.environmentId);
-      if (refreshedEnvironment === undefined) return environment;
+      if (!environment.canReadDiagnostics || refreshedEnvironment === undefined) return environment;
       const observedAt = environment.summary?.readAt;
       const refreshedAt = refreshedEnvironment.summary?.readAt;
       const baselineAt = refreshed.baselineReadAt.get(environment.environmentId);
@@ -185,12 +234,18 @@ export function useUsage(
     readonly promise: Promise<readonly EnvironmentUsageStatus[]>;
   } | null>(null);
   const refreshGeneration = useRef(0);
+  const refreshSelection = useRef({ key: selectionKey });
   const windowKeyRef = useRef(windowKey);
   const refreshAfterCommit = useRef<UsageView["refresh"] | null>(null);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Keeps in-flight request callbacks bound to the last committed window.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- In-flight RPCs must match the committed window, environment selection, and grants.
   useLayoutEffect(() => {
     windowKeyRef.current = windowKey;
-  }, [windowKey]);
+    if (refreshSelection.current.key !== selectionKey) {
+      // A restored selection starts fresh even when its IDs match an older request.
+      refreshSelection.current = { key: selectionKey };
+      refreshInFlight.current = null;
+    }
+  }, [windowKey, selectionKey]);
 
   // Refreshing only the derived atom would re-read the per-environment SWR
   // queries within their stale window and change nothing. Refresh each
@@ -205,17 +260,22 @@ export function useUsage(
       return inFlight.promise;
     }
     const requestInput = { ...input, refresh: nextInput?.refresh ?? true };
+    const selection = refreshSelection.current;
     const generation = refreshGeneration.current + 1;
     refreshGeneration.current = generation;
     const baselineReadAt = new Map(
       environments.map((environment) => [environment.environmentId, environment.summary?.readAt]),
     );
     const requestStatuses = environments.map((environment) =>
-      requestWindowKey === windowKey
-        ? { ...environment, isPending: true }
-        : { ...environment, isPending: true, error: null, summary: null },
+      !environment.canReadDiagnostics ||
+      (selectedEnvironmentIds !== null && !selectedEnvironmentIds.has(environment.environmentId))
+        ? environment
+        : requestWindowKey === windowKey
+          ? { ...environment, isPending: true }
+          : { ...environment, isPending: true, error: null, summary: null },
     );
     setRefreshed({
+      selectionKey,
       windowKey: requestWindowKey,
       generation,
       statuses: requestStatuses,
@@ -224,6 +284,23 @@ export function useUsage(
     const promise = (async () => {
       const statuses = await Promise.all(
         environments.map(async (environment) => {
+          if (
+            selectedEnvironmentIds !== null &&
+            !selectedEnvironmentIds.has(environment.environmentId)
+          )
+            return environment;
+          if (
+            !environment.canReadDiagnostics ||
+            !readEnvironmentScope(environment.environmentId, AuthDiagnosticsReadScope)
+          ) {
+            return {
+              ...environment,
+              canReadDiagnostics: false,
+              isPending: false,
+              error: null,
+              summary: null,
+            };
+          }
           const result = await executeAtomQuery(
             appAtomRegistry,
             serverEnvironment.usageSummary({
@@ -237,12 +314,18 @@ export function useUsage(
             }),
             { refresh: true, reportFailure: false, reportDefect: false },
           );
+          const allowed =
+            selection === refreshSelection.current &&
+            readEnvironmentScope(environment.environmentId, AuthDiagnosticsReadScope);
           const status = {
             ...environment,
+            canReadDiagnostics: allowed,
             isPending: false,
-            error: result._tag === "Failure" ? "This environment could not report usage." : null,
-            summary:
-              result._tag === "Failure" && requestWindowKey === windowKey
+            error:
+              result._tag === "Failure" ? m(msg("This environment could not report usage.")) : null,
+            summary: !allowed
+              ? null
+              : result._tag === "Failure" && requestWindowKey === windowKey
                 ? environment.summary
                 : Option.getOrNull(AsyncResult.value(result)),
           };
@@ -261,7 +344,7 @@ export function useUsage(
           ? { ...previous, windowKey: requestWindowKey, statuses }
           : previous,
       );
-      return statuses;
+      return selection === refreshSelection.current ? statuses : [];
     })();
     refreshInFlight.current = { requestWindowKey, promise };
     const settleInFlight = (statuses?: readonly EnvironmentUsageStatus[]) => {
@@ -280,7 +363,7 @@ export function useUsage(
     void promise.then(settleInFlight, () => settleInFlight());
     return promise;
   });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Installs the committed retry callback for externally resolving promises.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Async request completion uses the committed refresh callback.
   useLayoutEffect(() => {
     refreshAfterCommit.current = refresh;
   }, [refresh]);
@@ -288,7 +371,7 @@ export function useUsage(
   // Route navigation can remount this view while its shared atom still holds a
   // transient disconnected result. Retry that result once on entry so mobile
   // users do not need to reload the whole browser tab.
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Schedules recovery when the remote connection reports a failed read.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Retry external environment requests after reconnects.
   useEffect(() => {
     const failedIds = environments
       .filter((environment) => environment.error !== null && !environment.isPending)
@@ -337,7 +420,7 @@ export function useUsage(
     delayedRetryTimers.current.set(retryKey, timer);
   }, [environments, refresh, windowKey]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Disposes remote-read retry timers when the window changes or unmounts.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Cancel external retry timers when the query window changes.
   useEffect(() => {
     const timers = delayedRetryTimers.current;
     return () => {
@@ -358,9 +441,6 @@ export function useUsage(
   }, [windowKey, delayedRetryTimers, delayedRetries]);
 
   const hiddenProviderKey = JSON.stringify([...hiddenProviders].sort());
-  const selectionKey = JSON.stringify(
-    selectedEnvironmentIds === null ? null : [...selectedEnvironmentIds].sort(),
-  );
   const merged = (() =>
     mergeAnsweredUsage(withoutProviders(selectedEnvironments, hiddenProviders)))();
 
@@ -373,7 +453,7 @@ export function useUsage(
   // A bounded server scan intentionally returns partial data while its cache is
   // cold. Keep advancing that cache while the Usage page is mounted so totals
   // converge without asking the user to click Refresh once per 128 MiB batch.
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Schedules follow-up server scans while transcript coverage remains partial.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Continue bounded external scans until their cache converges.
   useEffect(() => {
     const retry = deferredTranscriptRetry.current;
     if (retry.windowKey !== windowKey) {
@@ -439,12 +519,15 @@ export function useUsage(
     (environment) => environment.summary !== null,
   ).length;
   const stillReporting = selectedEnvironments.filter(
-    (environment) => environment.summary === null && environment.error === null,
+    (environment) =>
+      environment.summary === null && environment.isPending && environment.error === null,
   ).length;
 
+  const isPending = answeredCount === 0 && stillReporting > 0;
   const [lastAnswered, setLastAnswered] = useState<{
     readonly window: UsageSummaryInput;
     readonly merged: MergedUsage;
+    readonly environments: readonly EnvironmentUsageStatus[];
     readonly selectionKey: string;
     readonly windowKey: string;
     readonly hiddenProviderKey: string;
@@ -456,7 +539,14 @@ export function useUsage(
       lastAnswered.selectionKey !== selectionKey ||
       lastAnswered.hiddenProviderKey !== hiddenProviderKey)
   ) {
-    setLastAnswered({ window: input, merged, windowKey, selectionKey, hiddenProviderKey });
+    setLastAnswered({
+      window: input,
+      merged,
+      environments: selectedEnvironments,
+      windowKey,
+      selectionKey,
+      hiddenProviderKey,
+    });
   } else if (
     lastAnswered !== null &&
     (lastAnswered.selectionKey !== selectionKey ||
@@ -464,18 +554,24 @@ export function useUsage(
   ) {
     setLastAnswered(null);
   }
+  const retained =
+    lastAnswered?.selectionKey === selectionKey &&
+    lastAnswered.hiddenProviderKey === hiddenProviderKey
+      ? lastAnswered
+      : null;
+  const fresh = { window: input, merged, environments: selectedEnvironments };
+  const failedWithoutAnswer =
+    answeredCount === 0 &&
+    selectedEnvironments.some(
+      (environment) => environment.canReadDiagnostics && environment.error !== null,
+    );
+  const shown = isPending || failedWithoutAnswer ? (retained ?? (isPending ? null : fresh)) : fresh;
   return {
     merged,
-    shown:
-      answeredCount > 0
-        ? { window: input, merged }
-        : lastAnswered?.selectionKey === selectionKey &&
-            lastAnswered.hiddenProviderKey === hiddenProviderKey
-          ? lastAnswered
-          : null,
+    shown,
     environments,
     selectedEnvironments,
-    isPending: answeredCount === 0 && stillReporting > 0,
+    isPending,
     isPartial: answeredCount > 0 && stillReporting > 0,
     refresh,
   };

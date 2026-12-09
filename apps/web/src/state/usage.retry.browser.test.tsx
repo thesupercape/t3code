@@ -11,6 +11,7 @@ const state = vi.hoisted(() => ({
     {
       environmentId: "desktop",
       label: "Desktop",
+      canReadDiagnostics: true,
       isPending: false,
       error: "This environment could not report usage." as string | null,
       summary: null as UsageSummary | null,
@@ -20,6 +21,7 @@ const state = vi.hoisted(() => ({
     label: string;
     connection?: EnvironmentConnectionPresentation;
     isConnected?: boolean;
+    canReadDiagnostics: boolean;
     isPending: boolean;
     error: string | null;
     summary: UsageSummary | null;
@@ -32,13 +34,19 @@ vi.mock("@t3tools/client-runtime/state/runtime", async (original) => ({
   ...(await original<typeof import("@t3tools/client-runtime/state/runtime")>()),
   executeAtomQuery: (...args: unknown[]) => state.execute(...args),
 }));
-vi.mock("../rpc/atomRegistry", () => ({ appAtomRegistry: {} }));
+vi.mock("../rpc/atomRegistry", () => ({ appAtomRegistry: { get: () => undefined } }));
 vi.mock("./presentation", () => ({
   environmentPresentations: { presentationsAtom: {} },
 }));
-vi.mock("./session", () => ({ environmentSession: { sessionStateAtom: vi.fn() } }));
+vi.mock("./session", () => ({
+  environmentSession: { sessionStateAtom: vi.fn() },
+  readEnvironmentScope: () => true,
+}));
 vi.mock("./server", () => ({
-  serverEnvironment: { usageSummary: (request: unknown) => request },
+  serverEnvironment: {
+    usageSummary: (request: unknown) => request,
+    usageModelFilterAtom: () => ({}),
+  },
 }));
 
 let useUsage: (typeof import("./usage"))["useUsage"];
@@ -197,6 +205,7 @@ async function setupUsageFixture() {
     {
       environmentId: "desktop",
       label: "Desktop",
+      canReadDiagnostics: true,
       isPending: false,
       error: "This environment could not report usage.",
       summary: null,
@@ -230,6 +239,7 @@ describe("usage route recovery", () => {
       {
         environmentId: "desktop",
         label: "Desktop",
+        canReadDiagnostics: true,
         isPending: false,
         error: null,
         summary: null,
@@ -249,6 +259,7 @@ describe("usage route recovery", () => {
       {
         environmentId: "desktop",
         label: "Desktop",
+        canReadDiagnostics: true,
         connection: { phase: "connected", error: null, traceId: null },
         isPending: false,
         error: null,
@@ -276,6 +287,7 @@ describe("usage route recovery", () => {
       {
         environmentId: "desktop",
         label: "Desktop",
+        canReadDiagnostics: true,
         isPending: false,
         error: null,
         summary: refreshedSummary,
@@ -289,12 +301,41 @@ describe("usage route recovery", () => {
     expect(container.textContent).toBe(refreshedSummary.readAt);
   });
 
+  it("drops manual readings after diagnostics access is revoked, including a read still in flight", async () => {
+    await setupUsageFixture();
+    const granted = { ...state.environments[0]!, error: null, summary: null };
+    state.environments = [granted];
+    state.execute.mockResolvedValue(AsyncResult.success(refreshedSummary));
+    const container = document.createElement("div");
+    await using root = await render(<RefreshProbe />, { container, router: false });
+    await act(async () => container.querySelector("button")?.click());
+    expect(container.textContent).toBe(refreshedSummary.readAt);
+
+    let finish!: (value: ReturnType<typeof AsyncResult.success<UsageSummary>>) => void;
+    state.execute.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    await act(async () => container.querySelector("button")?.click());
+    state.environments = [{ ...granted, canReadDiagnostics: false }];
+    await act(async () => root.rerender(<RefreshProbe />));
+    expect(container.textContent).toBe("missing");
+    state.environments = [granted];
+    await act(async () => root.rerender(<RefreshProbe />));
+    expect(container.textContent).toBe("missing");
+    await act(async () => finish(AsyncResult.success(refreshedSummary)));
+    expect(container.textContent).toBe("missing");
+  });
+
   it("does not carry same-environment totals into a failed different-window refresh", async () => {
     await setupUsageFixture();
     state.environments = [
       {
         environmentId: "desktop",
         label: "Desktop",
+        canReadDiagnostics: true,
         isPending: false,
         error: null,
         summary: refreshedSummary,
@@ -329,6 +370,7 @@ describe("usage route recovery", () => {
       {
         environmentId: "desktop",
         label: "Desktop",
+        canReadDiagnostics: true,
         isPending: true,
         error: "This environment could not report usage.",
         summary: null,
@@ -411,6 +453,7 @@ describe("usage route recovery", () => {
       {
         environmentId: "desktop",
         label: "Desktop",
+        canReadDiagnostics: true,
         isPending: false,
         error: null,
         isConnected: true,
@@ -434,6 +477,7 @@ describe("usage route recovery", () => {
       {
         environmentId: "desktop",
         label: "Desktop",
+        canReadDiagnostics: true,
         isConnected: true,
         isPending: false,
         error: "This environment could not report usage.",
@@ -460,6 +504,7 @@ describe("usage route recovery", () => {
       {
         environmentId: "desktop",
         label: "Desktop",
+        canReadDiagnostics: true,
         isPending: false,
         error: null,
         isConnected: true,
@@ -499,6 +544,7 @@ describe("usage route recovery", () => {
       {
         environmentId: "desktop",
         label: "Desktop",
+        canReadDiagnostics: true,
         isPending: false,
         error: null,
         isConnected: true,
@@ -529,6 +575,7 @@ describe("usage route recovery", () => {
       {
         environmentId: "desktop",
         label: "Desktop",
+        canReadDiagnostics: true,
         isPending: false,
         error: null,
         isConnected: true,
@@ -543,6 +590,7 @@ describe("usage route recovery", () => {
       {
         environmentId: "desktop",
         label: "Desktop",
+        canReadDiagnostics: true,
         isPending: false,
         error: "This environment could not report usage.",
         summary: deferredSummary,
@@ -565,6 +613,7 @@ describe("usage route recovery", () => {
       {
         environmentId: "desktop",
         label: "Desktop",
+        canReadDiagnostics: true,
         isPending: false,
         error: null,
         summary: null,
@@ -580,6 +629,7 @@ describe("usage route recovery", () => {
       {
         environmentId: "desktop",
         label: "Desktop",
+        canReadDiagnostics: true,
         isPending: false,
         error: null,
         summary: { ...refreshedSummary, readAt: "2026-09-01T12:01:00.000Z" },
@@ -600,6 +650,7 @@ describe("usage route recovery", () => {
       {
         environmentId: "desktop",
         label: "Desktop",
+        canReadDiagnostics: true,
         isPending: false,
         error: null,
         summary: null,
@@ -607,6 +658,7 @@ describe("usage route recovery", () => {
       {
         environmentId: "laptop",
         label: "Laptop",
+        canReadDiagnostics: true,
         isPending: false,
         error: null,
         summary: null,
@@ -631,6 +683,7 @@ describe("usage route recovery", () => {
       {
         environmentId: "laptop",
         label: "Laptop",
+        canReadDiagnostics: true,
         isPending: false,
         error: null,
         summary: { ...refreshedSummary, readAt: "2026-09-01T12:03:00.000Z" },
@@ -648,6 +701,7 @@ describe("usage route recovery", () => {
       {
         environmentId: "desktop",
         label: "Desktop",
+        canReadDiagnostics: true,
         isPending: false,
         error: null,
         summary: refreshedSummary,

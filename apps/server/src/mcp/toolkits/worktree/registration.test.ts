@@ -1,3 +1,17 @@
+import { WorkspaceFolders } from "../../../workspace/WorkspaceFolders.ts";
+import { Workflows } from "../../../workflows/Workflows.ts";
+import * as ThreadViewers from "../../../orchestration-v2/ThreadViewers.ts";
+import { ThreadIssueService } from "../../../orchestration-v2/ThreadIssueService.ts";
+import { ThreadImportService } from "../../../orchestration-v2/ThreadImportService.ts";
+import { ThreadHandoff } from "../../../peer/handoff/ThreadHandoff.ts";
+import { TaskFolders } from "../../../workspace/TaskFolders.ts";
+import { MilestoneHub } from "../../../milestones/MilestoneHub.ts";
+import { McpSignIn } from "../../../mcpApps/McpSignIn.ts";
+import { IssueService } from "../../../issue/IssueService.ts";
+import { HostResources } from "../../../resourceTelemetry/HostResources.ts";
+import { HandoffImport } from "../../../peer/handoff/HandoffImport.ts";
+import { GitManager } from "../../../git/GitManager.ts";
+import { FeedbackStore } from "../../../feedback/FeedbackStore.ts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ChromeAutomation from "../../../browser/ChromeAutomation.ts";
 import * as ExternalLauncher from "../../../process/externalLauncher.ts";
@@ -49,6 +63,20 @@ import * as PreviewBrowser from "../../../preview/PreviewBrowser.ts";
 import { EnvironmentThemeService } from "../../../environmentTheme.ts";
 
 const layerStubServices = Layer.mergeAll(
+  Layer.mock(WorkspaceFolders)({}),
+  Layer.mock(Workflows)({}),
+  ThreadViewers.layer,
+  Layer.mock(ThreadIssueService)({}),
+  Layer.mock(ThreadImportService)({}),
+  Layer.mock(ThreadHandoff)({}),
+  Layer.mock(TaskFolders)({}),
+  Layer.mock(MilestoneHub)({}),
+  Layer.mock(McpSignIn)({}),
+  Layer.mock(IssueService)({}),
+  Layer.mock(HostResources)({}),
+  Layer.mock(HandoffImport)({}),
+  Layer.mock(GitManager)({}),
+  Layer.mock(FeedbackStore)({}),
   Layer.mock(AssetSigner)({}),
   Layer.mock(DocumentText)({}),
   Layer.mock(PeerForwarding)({}),
@@ -60,7 +88,7 @@ const layerStubServices = Layer.mergeAll(
   Layer.mock(ChromeAutomation.ChromeAutomation)({}),
   Layer.mock(ExternalLauncher.ExternalLauncher)({}),
   Layer.mock(Orchestrator.OrchestratorV2)({}),
-  Layer.mock(ProjectionStore.ProjectionStoreV2)({}),
+  Layer.mock(ProjectionStore.ProjectionStoreV2)({ getThreadShell: () => Effect.succeed(null) }),
   Layer.mock(DeviceService.DeviceService)({}),
   Layer.mock(ThreadManagementService.ThreadManagementService)({}),
   Layer.mock(ProviderRegistry.ProviderRegistry)({}),

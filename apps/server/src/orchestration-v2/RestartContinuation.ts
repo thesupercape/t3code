@@ -23,6 +23,7 @@ import { isNativeMaintenanceCommand } from "./CommandPolicy.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import { liveRunRecovery, readUpdateCheckpoint } from "./UpdateCheckpoint.ts";
 import {
+  type BackgroundWorkLossCause,
   awaitingProviderThreadId,
   cancelledRosterTaskWork,
   cancelledTurnItemWork,
@@ -88,6 +89,7 @@ export const restartStopRequested = Effect.fn("RestartContinuation.restartStopRe
     const { turnItems } = yield* getThreadRecords(thread.id, ["turnItems"], {
       turnItemRunIds: [source.id],
       turnItemTypes: ["run_interrupt_request"],
+      turnItemStatuses: ["completed"],
     });
     if (turnItems.some((item) => item.runId === source.id && item.type === "run_interrupt_request"))
       return true;
@@ -114,6 +116,7 @@ export const restartStopRequested = Effect.fn("RestartContinuation.restartStopRe
     return (
       (yield* getThreadRecords(lineage.parentThreadId, ["turnItems"], {
         turnItemTypes: ["run_interrupt_request"],
+        turnItemStatuses: ["completed"],
         turnItemRunIds: [task.runId],
       })).turnItems.length > 0
     );
@@ -128,7 +131,11 @@ function hasOpenAwaitedWork(
   const openItem = projection.turnItems.some((item) => {
     if (item.status !== "pending" && item.status !== "running" && item.status !== "waiting")
       return false;
-    if (item.type === "subagent" && item.origin === "app_owned" && item.childThreadId !== null)
+    if (
+      item.type === "subagent" &&
+      item.origin === "app_owned" &&
+      (item.childThreadId !== null || item.remoteChild !== undefined)
+    )
       return false;
     const work = cancelledTurnItemWork(item);
     return (
@@ -224,6 +231,7 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
     readonly sourceRunId: RunId;
     readonly updateCheckpointDecision?: "continue" | "held" | undefined;
     readonly processLossCount?: number;
+    readonly cause?: BackgroundWorkLossCause;
   }) {
     const checkpoint =
       input.updateCheckpointDecision ?? (yield* readUpdateCheckpoint(input.sourceRunId));
@@ -315,7 +323,9 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
       projection.attempts,
     );
     const noteText =
-      note.work.length === 0 ? undefined : restartCancelledBackgroundWorkNote(note.work);
+      note.work.length === 0
+        ? undefined
+        : restartCancelledBackgroundWorkNote(note.work, input.cause);
     const recovery = liveRunRecovery(projection, source, yield* DateTime.now);
     const reconcile =
       recovery.unknownCallIds.length +
@@ -341,9 +351,12 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
         notification: {
           source: { kind: "system" },
           outcome: "updated",
-          summary: note.settled
-            ? "T3 Code restarted and stopped background work"
-            : "T3 Code restarted and resumed this turn",
+          summary:
+            input.cause === "provider_exit"
+              ? "The agent runtime exited and stopped background work"
+              : note.settled
+                ? "T3 Code restarted and stopped background work"
+                : "T3 Code restarted and resumed this turn",
           detail: text,
         },
         attachments: [],

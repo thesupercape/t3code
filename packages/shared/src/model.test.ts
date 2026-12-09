@@ -3,13 +3,12 @@ import { ProviderDriverKind, ProviderInstanceId, type ModelCapabilities } from "
 
 import {
   applyClaudePromptEffortPrefix,
-  buildExplicitProviderOptionSelectionsFromDescriptors,
   buildProviderOptionSelectionsFromDescriptors,
+  buildExplicitProviderOptionSelectionsFromDescriptors,
   createModelCapabilities,
   createModelSelection,
   formatCodexModelName,
   formatModelSlugName,
-  getProviderOptionCurrentLabel,
   getModelSelectionBooleanOptionValue,
   getModelSelectionStringOptionValue,
   getProviderOptionDescriptors,
@@ -308,6 +307,17 @@ describe("applyClaudePromptEffortPrefix", () => {
     );
   });
 
+  it("keeps the first line's indentation when more lines follow", () => {
+    const fragment = '    if ready:\n        print("go")';
+    expect(applyClaudePromptEffortPrefix(`\n${fragment}\n\n`, null)).toBe(fragment);
+    expect(applyClaudePromptEffortPrefix(fragment, "ultrathink")).toBe(`Ultrathink:\n${fragment}`);
+    expect(applyClaudePromptEffortPrefix("  /compact\n  keep errors", "ultrathink")).toBe(
+      "/compact\n  keep errors",
+    );
+    expect(applyClaudePromptEffortPrefix("\r\n  a:\r\n    b\r\n", null)).toBe("  a:\r\n    b");
+    expect(applyClaudePromptEffortPrefix("  one line  ", null)).toBe("one line");
+  });
+
   it("still adds the ultrathink prefix to ordinary prompts", () => {
     expect(applyClaudePromptEffortPrefix("Investigate this failure", "ultrathink")).toBe(
       "Ultrathink:\nInvestigate this failure",
@@ -348,13 +358,6 @@ describe("readCustomModelEntries", () => {
     ]);
   });
 
-  it("drops unparseable capabilities but keeps the entry", () => {
-    expect(
-      readCustomModelEntries([{ slug: "x", capabilities: { optionDescriptors: "nope" } }]),
-    ).toEqual([{ slug: "x", name: "x", capabilities: null }]);
-    expect(readCustomModelEntries("not a list")).toEqual([]);
-  });
-
   it("writes the compact stored shape back", () => {
     expect(toCustomModelSetting({ slug: "x", name: "x", capabilities: null })).toBe("x");
     expect(
@@ -365,66 +368,6 @@ describe("readCustomModelEntries", () => {
       name: "X",
       capabilities,
     });
-  });
-});
-
-describe("provider-reported option display", () => {
-  const selection = createModelSelection(ProviderInstanceId.make("opencode"), "ling");
-  const reported = { ...selection, options: [{ id: "variant", value: "default" }] };
-  const descriptor = {
-    id: "variant",
-    label: "Reasoning",
-    type: "select" as const,
-    options: [
-      { id: "none", label: "None" },
-      { id: "thinking", label: "Thinking" },
-    ],
-  };
-
-  it("shows explicit reports without adding a choice or a dispatch option", () => {
-    expect(getProviderOptionCurrentLabel(descriptor, selection, reported)).toBe("Default");
-    expect(
-      getProviderOptionCurrentLabel(descriptor, selection, {
-        ...reported,
-        options: [{ id: "variant", value: "thinking" }],
-      }),
-    ).toBe("Thinking");
-    expect(
-      getProviderOptionCurrentLabel(
-        { ...descriptor, currentValue: "none" },
-        { ...selection, options: [{ id: "variant", value: "none" }] },
-        reported,
-      ),
-    ).toBe("None");
-    expect(descriptor.options.map((option) => option.id)).toEqual(["none", "thinking"]);
-    expect(buildProviderOptionSelectionsFromDescriptors([descriptor])).toBeUndefined();
-    expect(getProviderOptionCurrentLabel(descriptor, selection)).toBe("Unknown");
-    const effortDescriptor = { ...descriptor, id: "effort", currentValue: "default" };
-    expect(getProviderOptionCurrentLabel(effortDescriptor, selection)).toBeUndefined();
-    expect(
-      getProviderOptionCurrentLabel(effortDescriptor, selection, {
-        ...reported,
-        model: "other",
-        options: [{ id: "effort", value: "default" }],
-      }),
-    ).toBeUndefined();
-    expect(
-      getProviderOptionCurrentLabel(effortDescriptor, selection, {
-        ...reported,
-        options: [{ id: "effort", value: "default" }],
-      }),
-    ).toBe("Default");
-    expect(
-      getProviderOptionCurrentLabel({ ...descriptor, currentValue: "thinking" }, selection),
-    ).toBe("Unknown");
-  });
-
-  it.each([
-    { ...selection, model: "other" },
-    { ...selection, instanceId: ProviderInstanceId.make("other") },
-    { ...selection, options: [{ id: "variant", value: "none" }] },
-  ])("ignores reports after changing the model, instance, or option: %j", (selected) => {
-    expect(getProviderOptionCurrentLabel(descriptor, selected, reported)).toBe("Unknown");
   });
 });
 

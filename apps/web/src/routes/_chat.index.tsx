@@ -1,131 +1,155 @@
-import { workspaceAreaProps } from "../lib/workspaceFocus";
-import { RefreshIcon } from "~/components/ui/refresh-icon";
-import { scopeProjectRef } from "@t3tools/client-runtime/environment";
-import { createFileRoute, useRouter } from "@tanstack/react-router";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
-
-import { isElectron } from "../env";
-import { NoProjectsHero } from "../components/NoProjectsHero";
-import { sortScopedProjectsForSidebar } from "../components/Sidebar.logic";
-import { Button } from "../components/ui/button";
-import { HostedEmptyState } from "../components/HostedEmptyState";
-import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "../components/ui/empty";
-import { SidebarInset } from "../components/ui/sidebar";
-import { WorkspacePageHeader } from "../components/WorkspacePageHeader";
-import { useNewThreadHandler } from "../hooks/useHandleNewThread";
-import { useSidebarEnvironmentScope } from "../hooks/useSidebarEnvironmentScope";
+import { useState } from "react";
+import { useAtomValue } from "@effect/atom-react";
+import { createFileRoute } from "@tanstack/react-router";
 import {
-  readProject,
-  useAllEnvironmentShellsBootstrapped,
-  useProjects,
-  useVisibleThreadShells,
-} from "../state/entities";
-import { useEnvironments } from "../state/environments";
+  createEnvironmentRpcCommand,
+  createEnvironmentRpcSubscriptionAtomFamily,
+} from "@t3tools/client-runtime/state/runtime";
+import {
+  WS_METHODS,
+  type TodayCollection,
+  type TodayPreferences,
+  type TodayPreferencesChange,
+} from "@t3tools/contracts";
+import { isElectron } from "../env";
+import { TodayPage } from "../components/today/TodayPage";
+import { waitingRow } from "../components/today/todayLogic";
+import { resolveWaitingOnYou } from "../components/sidebar/waitingOnYou.logic";
+import { HostedEmptyState } from "../components/HostedEmptyState";
+import { useNowMinute } from "../hooks/useNowMinute";
+import { connectionAtomRuntime } from "../connection/runtime";
+import { useProjects, useVisibleThreadShells } from "../state/entities";
+import { useEnvironments, usePrimaryEnvironmentId } from "../state/environments";
+import { useAtomCommand } from "../state/use-atom-command";
+import { useEnvironmentQuery } from "../state/query";
 
-function ChatIndexRouteView() {
+const today = createEnvironmentRpcSubscriptionAtomFamily(connectionAtomRuntime, {
+  label: "today",
+  tag: WS_METHODS.todayView,
+  idleTtlMs: 0,
+});
+
+const openReview = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "today-open-review",
+  tag: WS_METHODS.todayOpenReview,
+});
+
+const setPreferences = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "today-set-preferences",
+  tag: WS_METHODS.todaySetPreferences,
+});
+
+type SavedToday = {
+  preferences: TodayPreferences;
+  collection: TodayCollection | undefined;
+};
+
+function newerCollection(first: TodayCollection | undefined, second: TodayCollection | undefined) {
+  return second && second.revision > (first?.revision ?? -1) ? second : first;
+}
+
+function TodayRoute() {
   const { authGateState } = Route.useRouteContext();
   const { environments, isReady } = useEnvironments();
-
-  if (authGateState.status === "hosted-static") {
-    if (!isReady) return null;
-    if (environments.length === 0) return <HostedEmptyState />;
-  }
-
-  return <IndexDraftLanding />;
-}
-
-function IndexDraftLanding() {
+  const now = Date.parse(useNowMinute() + ":00Z");
+  const primary = usePrimaryEnvironmentId();
+  const canOpenReview = useAtomValue(openReview.permissionAtom(primary));
+  const open = useAtomCommand(openReview);
+  const canSetPreferences = useAtomValue(setPreferences.permissionAtom(primary));
+  const save = useAtomCommand(setPreferences);
+  const [saved, setSaved] = useState<ReadonlyMap<string, SavedToday>>(() => new Map());
+  const environment = environments.find((item) => item.environmentId === primary);
   const projects = useProjects();
   const threads = useVisibleThreadShells();
-  const bootstrapped = useAllEnvironmentShellsBootstrapped();
-  const handleNewThread = useNewThreadHandler();
-  const router = useRouter();
-  // Read at effect time; this page can stay mounted while the router is already navigating away.
-  const isStillOnIndex = useEffectEvent(() => router.state.location.pathname === "/");
-  const startedAttemptRef = useRef<number | null>(null);
-  const [startState, setStartState] = useState({ failed: false, retryRequest: 0 });
-
-  const { selectedEnvironmentId } = useSidebarEnvironmentScope();
-  const mostRecentProject = bootstrapped
-    ? (sortScopedProjectsForSidebar(
-        projects.filter(
-          (project) =>
-            project.archivedAt == null &&
-            (selectedEnvironmentId === null || project.environmentId === selectedEnvironmentId),
-        ),
-        selectedEnvironmentId === null
-          ? threads
-          : threads.filter((thread) => thread.environmentId === selectedEnvironmentId),
-        "updated_at",
-      )[0] ?? null)
-    : null;
-  const attempt = startState.retryRequest;
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts a draft thread in the most recent project and navigates to it while still on the index
-  useEffect(() => {
-    // Starting a draft after the user has left would replace the page they picked.
-    if (mostRecentProject === null || startedAttemptRef.current === attempt || !isStillOnIndex()) {
-      return;
-    }
-    const projectRef = scopeProjectRef(mostRecentProject.environmentId, mostRecentProject.id);
-    if (readProject(projectRef) === null) {
-      return;
-    }
-    startedAttemptRef.current = attempt;
-    void handleNewThread(projectRef, { replace: true })
-      .then((opened) => {
-        if (opened === null) {
-          setStartState((state) => ({ ...state, retryRequest: state.retryRequest + 1 }));
-        }
-      })
-      .catch(() => {
-        setStartState((state) => ({ ...state, failed: true }));
-      });
-  }, [attempt, handleNewThread, mostRecentProject]);
-
-  if (mostRecentProject !== null) {
-    return startState.failed ? (
-      <DraftStartError
-        onRetry={() => {
-          setStartState((state) => ({
-            failed: false,
-            retryRequest: state.retryRequest + 1,
-          }));
-        }}
-      />
-    ) : null;
+  const query = useEnvironmentQuery(primary ? today({ environmentId: primary, input: {} }) : null);
+  const connected = new Set<string>(
+    environments
+      .filter((entry) => entry.connection.phase === "connected")
+      .map((entry) => entry.environmentId),
+  );
+  if (authGateState.status === "hosted-static" && isReady && environments.length === 0)
+    return <HostedEmptyState />;
+  const rows = [
+    ...resolveWaitingOnYou(projects, threads).map(waitingRow),
+    ...(query.data?.entries ?? []).filter(
+      (row) =>
+        !row.id.startsWith("remote-waiting:") ||
+        !row.chat ||
+        !connected.has(row.chat.environmentId),
+    ),
+  ];
+  const unavailable = new Set(query.data?.unavailable ?? []);
+  if (
+    query.error ||
+    (environment && !connected.has(environment.environmentId) && !query.isPending)
+  ) {
+    unavailable.add(environment?.label.includes("Millie") ? "Millie" : "Elora");
   }
-  // A pending environment cannot prove the workspace is empty.
-  return bootstrapped ? <NoProjectsHero /> : null;
-}
-
-function DraftStartError({ onRetry }: { readonly onRetry: () => void }) {
-  const contentArea = workspaceAreaProps("home", 1, "Home");
+  const snapshot = query.data;
+  const local = primary ? saved.get(primary) : undefined;
+  const preferences =
+    local && local.preferences.revision > (snapshot?.preferences?.revision ?? -1)
+      ? local.preferences
+      : snapshot?.preferences;
+  const collection = newerCollection(snapshot?.collection, local?.collection);
+  const changePreferences = async (change: TodayPreferencesChange) => {
+    if (!primary || !canSetPreferences || !connected.has(primary)) return;
+    const result = await save({ environmentId: primary, input: change });
+    if (result._tag !== "Success" || !result.value) return;
+    const preferences = result.value;
+    setSaved((previous) => {
+      const current = previous.get(primary);
+      return new Map(previous).set(primary, {
+        preferences:
+          current && current.preferences.revision > preferences.revision
+            ? current.preferences
+            : preferences,
+        collection: newerCollection(current?.collection, preferences.collection),
+      });
+    });
+    return preferences;
+  };
   return (
-    <SidebarInset
-      {...contentArea}
-      role="main"
-      className="h-dvh min-h-0 overflow-hidden overscroll-y-none"
-    >
-      {isElectron ? <WorkspacePageHeader electron /> : null}
-      <Empty className="flex-1">
-        <EmptyHeader className="max-w-md">
-          <EmptyTitle>Couldn’t start a new thread</EmptyTitle>
-          <EmptyDescription>
-            The project is still available. Try opening the draft again.
-          </EmptyDescription>
-          <div className="mt-5 flex justify-center">
-            <Button size="sm" onClick={onRetry}>
-              <RefreshIcon size="md" />
-              Try again
-            </Button>
-          </div>
-        </EmptyHeader>
-      </Empty>
-    </SidebarInset>
+    <TodayPage
+      key={primary}
+      rows={rows}
+      projects={projects}
+      threads={threads}
+      unavailable={[...unavailable]}
+      connected={connected}
+      loading={!isReady || query.isPending || (!!primary && !query.error && !query.data)}
+      now={now}
+      progress={
+        snapshot
+          ? {
+              ...snapshot,
+              ...(preferences ? { preferences } : {}),
+              ...(collection ? { collection } : {}),
+            }
+          : undefined
+      }
+      {...(canSetPreferences && primary && connected.has(primary)
+        ? {
+            onPreferencesChange: async (change) => Boolean(await changePreferences(change)),
+            ...(!query.isPending && !query.error && snapshot
+              ? {
+                  onClaimHatch: async (dragon) =>
+                    (await changePreferences({ action: "claimHatch", dragon }))?.claimedHatch ===
+                    dragon,
+                }
+              : {}),
+          }
+        : {})}
+      {...(isElectron && canOpenReview && primary && !unavailable.has("Dragon Review")
+        ? {
+            openReview: async () => {
+              const result = await open({ environmentId: primary, input: {} });
+              return result._tag === "Success" && result.value;
+            },
+          }
+        : {})}
+    />
   );
 }
 
-export const Route = createFileRoute("/_chat/")({
-  component: ChatIndexRouteView,
-});
+export const Route = createFileRoute("/_chat/")({ component: TodayRoute });

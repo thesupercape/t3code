@@ -7,6 +7,7 @@
 import {
   ClaudeSettings,
   DEFAULT_PROVIDER_HEALTH_REFRESH_INTERVAL,
+  type HostPowerSnapshot,
   type ServerSettings,
 } from "@t3tools/contracts";
 import { resolveServerBackgroundActivitySettings } from "@t3tools/shared/backgroundActivitySettings";
@@ -19,6 +20,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
+import { ChildProcessSpawner } from "effect/process";
 
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
@@ -44,6 +46,14 @@ const decodeHistoryJson = Schema.decodeUnknownEffect(HistoryJson);
 const encodeHistoryJson = Schema.encodeEffect(HistoryJson);
 const decodeClaudeSettings = Schema.decodeUnknownEffect(ClaudeSettings);
 
+/** Quota history should keep sampling when the screen is locked. */
+export function allowsClaudeQuotaSampling(hostPower: HostPowerSnapshot, settings: ServerSettings) {
+  return !BackgroundPolicy.isHostConstrained(hostPower, {
+    ...resolveServerBackgroundActivitySettings(settings),
+    pauseWhenHostLocked: false,
+  });
+}
+
 /**
  * History needs readings while nobody has T3 open, so this checks only the
  * host's constraints rather than the client-activity leases other polling uses.
@@ -54,12 +64,7 @@ const hostAllowsSampling = Effect.fn("ClaudeQuotaSampler.hostAllowsSampling")(fu
 ) {
   const snapshot = yield* backgroundPolicy.snapshot;
   const settings = yield* settingsService.getSettings.pipe(Effect.orElseSucceed(() => null));
-  return settings === null
-    ? true
-    : !BackgroundPolicy.isHostConstrained(
-        snapshot.hostPower,
-        resolveServerBackgroundActivitySettings(settings),
-      );
+  return settings === null || allowsClaudeQuotaSampling(snapshot.hostPower, settings);
 });
 
 export class ClaudeQuotaSampler extends Context.Service<
@@ -85,6 +90,7 @@ const claudeSettingsFor = Effect.fn("ClaudeQuotaSampler.claudeSettingsFor")(func
 });
 
 export const make = Effect.gen(function* () {
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const config = yield* ServerConfig;
@@ -113,6 +119,7 @@ export const make = Effect.gen(function* () {
     yield* writeFileStringAtomically({ filePath: historyPath, contents });
     return reading._tag === "Windows";
   }).pipe(
+    Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
     Effect.provideService(FileSystem.FileSystem, fileSystem),
     Effect.provideService(Path.Path, path),
     lock.withPermits(1),

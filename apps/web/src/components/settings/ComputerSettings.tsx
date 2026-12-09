@@ -1,3 +1,4 @@
+import { useGT } from "gt-react";
 import { AuthSettingsWriteScope } from "@t3tools/contracts";
 import { COMPUTER_COLORS } from "@t3tools/client-runtime/connection";
 import { useEnvironments, type EnvironmentPresentation } from "../../state/environments";
@@ -6,9 +7,10 @@ import { useEnvironmentSettings, useUpdateEnvironmentSettings } from "../../hook
 import { ComputerBadge } from "../ComputerBadge";
 import { DraftInput } from "../ui/draft-input";
 import { SettingsRow, SettingsSection, SettingResetButton } from "./settingsLayout";
-import { searchableSetting } from "./settingsSearch";
+import { useSearchableSetting } from "./settingsSearch";
 
 function ComputerSettingsRows({ environment }: { environment: EnvironmentPresentation }) {
+  const gt = useGT();
   const settings = useEnvironmentSettings(environment.environmentId);
   const updateSettings = useUpdateEnvironmentSettings(environment.environmentId);
   const canWrite = useEnvironmentScope(environment.environmentId, AuthSettingsWriteScope);
@@ -20,26 +22,26 @@ function ComputerSettingsRows({ environment }: { environment: EnvironmentPresent
         <ComputerBadge environmentId={environment.environmentId} />
       </div>
       <SettingsRow
-        title="Computer name"
-        description="Saved on this computer and shown on every connected device."
+        title={gt`Computer name`}
+        description={gt`Saved on this computer and shown on every connected device.`}
         control={
           <DraftInput
             value={settings.environmentName}
             placeholder={environment.serverConfig?.environment.label ?? environment.label}
             onCommit={(name) => updateSettings({ environmentName: name.trim() })}
-            aria-label={`Computer name for ${environment.label}`}
+            aria-label={gt`Computer name for ${{ name: environment.label }}`}
             disabled={!editable}
             className="w-full sm:w-48"
           />
         }
       />
       <SettingsRow
-        title="Computer color"
-        description="Marks this computer's chats."
+        title={gt`Computer color`}
+        description={gt`Marks this computer's chats.`}
         resetAction={
           settings.environmentColor !== null ? (
             <SettingResetButton
-              label={`${environment.label} computer color`}
+              ariaLabel={gt`Reset ${{ name: environment.label }} computer color`}
               disabled={!editable}
               onClick={() => updateSettings({ environmentColor: null })}
             />
@@ -52,7 +54,7 @@ function ComputerSettingsRows({ environment }: { environment: EnvironmentPresent
                 key={color}
                 type="button"
                 disabled={!editable}
-                aria-label={`Use ${color} for ${environment.label}`}
+                aria-label={gt`Use ${{ color }} for ${{ name: environment.label }}`}
                 aria-pressed={environment.color === color}
                 onClick={() => updateSettings({ environmentColor: color })}
                 className="size-7 shrink-0 rounded-full border-2 border-foreground/30 disabled:opacity-50"
@@ -64,7 +66,7 @@ function ComputerSettingsRows({ environment }: { environment: EnvironmentPresent
               type="color"
               value={settings.environmentColor ?? environment.color}
               onCommit={(color) => updateSettings({ environmentColor: color })}
-              aria-label={`Computer color for ${environment.label}`}
+              aria-label={gt`Computer color for ${{ name: environment.label }}`}
               disabled={!editable}
               className="h-9 w-14 cursor-pointer"
             />
@@ -76,9 +78,11 @@ function ComputerSettingsRows({ environment }: { environment: EnvironmentPresent
 }
 
 export function ComputerSettings() {
+  const gt = useGT();
+  const searchableSetting = useSearchableSetting();
   const { environments } = useEnvironments();
   return (
-    <SettingsSection id={searchableSetting("computers").id} title="Computers">
+    <SettingsSection id={searchableSetting("computers").id} title={gt`Computers`}>
       {environments.map((environment) => (
         <ComputerSettingsRows key={environment.environmentId} environment={environment} />
       ))}

@@ -1,6 +1,12 @@
 import type { ProviderInstanceConfig, ServerSettings, UsageProviderKind } from "@t3tools/contracts";
-import { ProviderInstanceId } from "@t3tools/contracts";
+import {
+  ProviderDriverKind,
+  ProviderInstanceId,
+  providerInstanceConfigEnabledFlag,
+  resolveProviderInstanceEnabled,
+} from "@t3tools/contracts";
 import type { ProviderDriver } from "@t3tools/provider-core/server/driver";
+import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
 import type { ProviderUsageInstance, ProviderUsageScan } from "@t3tools/provider-core/server/usage";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -9,10 +15,12 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 
 import * as ServerConfig from "../config.ts";
 import { BUILT_IN_USAGE_DRIVERS, type BuiltInUsageReadersEnv } from "../provider/builtInDrivers.ts";
+import { grokUsageFormat } from "./grokTranscriptUsage.ts";
 import {
   listTranscriptFiles,
   readTranscriptRecords as readProviderTranscriptRecords,
@@ -28,6 +36,9 @@ import {
   type CachedFile,
 } from "./usageProviderScanCache.ts";
 
+export const hasUsageAccess = (instance: ProviderInstanceConfig): boolean =>
+  instance.usageAccess === "allowed" && resolveProviderInstanceEnabled(instance);
+
 // Codex and Claude retain the fork's bounded, resumable scanner and native attribution.
 const readers = BUILT_IN_USAGE_DRIVERS.filter(
   (driver) => driver.usage !== undefined && !["codex", "claude"].includes(driver.usage.provider),
@@ -35,6 +46,7 @@ const readers = BUILT_IN_USAGE_DRIVERS.filter(
 
 export const makeProviderUsageReader = Effect.gen(function* () {
   const hostEnvironment = yield* HostProcess.Environment;
+  const home = yield* HostProcess.HomeDirectory;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const config = yield* ServerConfig.ServerConfig;
@@ -46,6 +58,7 @@ export const makeProviderUsageReader = Effect.gen(function* () {
         : [],
     ),
   );
+  formats.set("grok", grokUsageFormat);
   const cachePath = path.join(config.stateDir, "usage-provider-scan-cache.json");
   const readCache = (filePath: string) =>
     fileSystem.readFileString(filePath).pipe(
@@ -72,60 +85,118 @@ export const makeProviderUsageReader = Effect.gen(function* () {
   );
   const encodeCache = makeScanCacheWriter();
   let dirty = false;
+  const persistLock = yield* Semaphore.make(1);
+  const persist = persistLock.withPermits(1)(
+    Effect.gen(function* () {
+      if (!dirty) return;
+      dirty = false;
+      yield* writeFileStringAtomically({
+        filePath: cachePath,
+        contents: encodeCache(transcripts, { sources: Object.fromEntries(sourceCache) }),
+      }).pipe(
+        Effect.provideService(FileSystem.FileSystem, fileSystem),
+        Effect.provideService(Path.Path, path),
+        Effect.onExit((exit) =>
+          Effect.sync(() => {
+            if (exit._tag === "Failure") dirty = true;
+          }),
+        ),
+        Effect.ignore,
+      );
+    }),
+  );
   const instancesFor = Effect.fnUntraced(function* <Config>(
     driver: ProviderDriver<Config, unknown, unknown>,
     settings: ServerSettings,
   ) {
-    const entries: Array<
-      readonly [ProviderInstanceId, Pick<ProviderInstanceConfig, "config" | "environment">, boolean]
-    > = Object.entries(settings.providerInstances)
-      .filter(([, instance]) => instance.driver === driver.driverKind)
-      .map(([id, instance]) => [ProviderInstanceId.make(id), instance, true] as const);
-    if (!Object.hasOwn(settings.providerInstances, driver.driverKind)) {
-      entries.push([ProviderInstanceId.make(driver.driverKind), {}, false]);
-    }
+    const entries = Object.entries(settings.providerInstances).filter(
+      ([, instance]) => instance.driver === driver.driverKind && hasUsageAccess(instance),
+    );
     const decode = Schema.decodeUnknownOption(driver.configSchema);
     return yield* Effect.forEach(
       entries,
-      Effect.fnUntraced(function* ([instanceId, instance, configured]) {
+      Effect.fnUntraced(function* ([instanceId, instance]) {
         return {
-          instanceId,
+          instanceId: ProviderInstanceId.make(instanceId),
           config: Option.getOrUndefined(decode(instance.config ?? {})),
           environment: yield* mergeProviderInstanceEnvironment(
             instance.environment,
             hostEnvironment,
           ),
-          configured,
+          configured: true,
         } satisfies ProviderUsageInstance<Config>;
       }),
     );
   });
 
+  const retiredGrokReader = {
+    kind: "transcripts",
+    provider: "grok",
+    format: grokUsageFormat,
+  } as const;
+  const grokDirectories = (settings: ServerSettings) =>
+    Effect.forEach(
+      Object.values(settings.providerInstances).filter((instance) => {
+        const configEnabled = providerInstanceConfigEnabledFlag(instance.config);
+        return (
+          instance.driver === ProviderDriverKind.make("grok") &&
+          instance.usageAccess === "allowed" &&
+          instance.enabled !== false &&
+          configEnabled !== false &&
+          (instance.enabled === true || configEnabled === true)
+        );
+      }),
+      Effect.fnUntraced(function* (instance) {
+        const environment = yield* mergeProviderInstanceEnvironment(
+          instance.environment?.filter(({ name }) => name.toUpperCase() === "GROK_HOME"),
+          hostEnvironment,
+        );
+        return {
+          dir: path.resolve(
+            expandHomePath(environment.GROK_HOME?.trim() || path.join(home, ".grok"), home),
+            "sessions",
+          ),
+          fileName: "updates.jsonl",
+        };
+      }),
+    );
+
   return Effect.fn("UsageService.readProviderUsage")(function* (input: {
     readonly settings: ServerSettings;
     readonly windowStartMs: number;
+    readonly window: { readonly sinceTimeMs: number; readonly untilTimeMs: number };
     readonly retentionCutoffMs: number;
     readonly awaitRefresh: boolean;
+    readonly maxStaleMs?: number;
     readonly providers?: readonly UsageProviderKind[];
   }) {
     const result = yield* Effect.forEach(
-      readers,
+      [...readers, null],
       Effect.fnUntraced(function* (driver) {
-        const reader = driver.usage;
+        const reader = driver === null ? retiredGrokReader : driver.usage;
         if (
           reader === undefined ||
           (input.providers !== undefined && !input.providers.includes(reader.provider))
         )
           return [];
-        const instances = yield* instancesFor(driver, input.settings);
+        const instances = driver === null ? [] : yield* instancesFor(driver, input.settings);
+        if (driver !== null && instances.length === 0) return [];
         let sources: readonly (ProviderUsageScan & { readonly malformedRecords?: number })[];
         if (reader.kind === "scan") {
-          sources = yield* reader.scan({ ...input, instances });
+          sources = yield* reader.scan({ ...input, instances, stateDir: config.stateDir });
         } else {
+          const listed: ReadonlyArray<{
+            readonly dir: string;
+            readonly fileName?: string;
+            readonly refreshing?: true;
+          }> =
+            "directories" in reader
+              ? (yield* Effect.forEach(instances, (instance) =>
+                  reader.directories(instance, { awaitRefresh: input.awaitRefresh }),
+                )).flat()
+              : yield* grokDirectories(input.settings);
           const directories = yield* Effect.forEach(
-            (yield* Effect.forEach(instances, (instance) =>
-              reader.directories(instance, { awaitRefresh: input.awaitRefresh }),
-            )).flat(),
+            listed.filter((directory) => !directory.refreshing),
             (directory) =>
               fileSystem.realPath(directory.dir).pipe(
                 Effect.orElseSucceed(
@@ -220,13 +291,12 @@ export const makeProviderUsageReader = Effect.gen(function* () {
                         parsed.resumed && cached !== undefined
                           ? [...cached.records, ...parsed.records]
                           : parsed.records;
-                      const seen = new Set<string>();
                       const entry: CachedFile = {
                         size: file.size,
                         mtimeMs: file.mtimeMs,
                         provider: reader.provider,
-                        records: dedupeWithinFile(records, seen),
-                        tailRecords: dedupeWithinFile(parsed.tailRecords, seen),
+                        records: dedupeWithinFile(records),
+                        tailRecords: parsed.tailRecords,
                         malformedRecords: parsed.malformedRecords,
                         position: parsed.position,
                       };
@@ -241,7 +311,11 @@ export const makeProviderUsageReader = Effect.gen(function* () {
                 listing.failedPaths +
                 parsed.filter((file) => file.parsed === null || "failed" in file.parsed).length;
               const malformedRecords = parsed.reduce(
-                (sum, file) => sum + (file.parsed?.malformedRecords ?? 0),
+                (sum, file) =>
+                  sum +
+                  (file.parsed?.malformedRecords.filter(
+                    (time) => time >= input.window.sinceTimeMs && time < input.window.untilTimeMs,
+                  ).length ?? 0),
                 0,
               );
               return {
@@ -254,7 +328,10 @@ export const makeProviderUsageReader = Effect.gen(function* () {
                     : [
                         {
                           path: file.path,
-                          records: [...file.parsed.records, ...file.parsed.tailRecords],
+                          records: dedupeWithinFile([
+                            ...file.parsed.records,
+                            ...file.parsed.tailRecords,
+                          ]),
                         },
                       ],
                 ),
@@ -269,10 +346,21 @@ export const makeProviderUsageReader = Effect.gen(function* () {
               } satisfies ProviderUsageScan & { readonly malformedRecords: number };
             }),
           );
+          sources = [
+            ...sources,
+            ...listed
+              .filter((directory) => directory.refreshing)
+              .map(({ dir }) => ({
+                dir,
+                files: [],
+                refreshing: true as const,
+              })),
+          ];
         }
         return sources.map((source) => ({
           ...source,
           provider: reader.provider,
+          localDirectory: reader.kind === "transcripts",
           malformedRecords:
             "malformedRecords" in source && typeof source.malformedRecords === "number"
               ? source.malformedRecords
@@ -285,21 +373,7 @@ export const makeProviderUsageReader = Effect.gen(function* () {
       Effect.provideContext(context),
     );
     if (pruneScanCache(transcripts, input.retentionCutoffMs) > 0) dirty = true;
-    if (dirty) {
-      yield* writeFileStringAtomically({
-        filePath: cachePath,
-        contents: encodeCache(transcripts, { sources: Object.fromEntries(sourceCache) }),
-      }).pipe(
-        Effect.provideService(FileSystem.FileSystem, fileSystem),
-        Effect.provideService(Path.Path, path),
-        Effect.tap(() =>
-          Effect.sync(() => {
-            dirty = false;
-          }),
-        ),
-        Effect.ignore,
-      );
-    }
+    yield* persist;
     return result;
   });
 });

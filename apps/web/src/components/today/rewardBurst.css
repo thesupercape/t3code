@@ -1,0 +1,114 @@
+.today-reward {
+  position: fixed;
+  z-index: 35;
+  inset-block-start: clamp(2.9rem, 7vh, 4.5rem);
+  inset-inline-end: max(1rem, env(safe-area-inset-right));
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  min-height: 4.9rem;
+  max-width: min(20rem, calc(100vw - 2rem));
+  overflow: hidden;
+  padding: 0.35rem 0.95rem 0.35rem 0.45rem;
+  border: 1px solid #e2c9fc;
+  border-radius: 1rem;
+  background: linear-gradient(120deg, #44305f, #24203e 78%);
+  box-shadow: 0 0.4rem 1.3rem #211a37a6;
+  color: #f1defe;
+  pointer-events: none;
+  animation: today-reward-appear var(--today-reward-time) both;
+}
+
+.today-reward[data-milestone] {
+  min-height: 5.8rem;
+  border-color: #f9dfa8;
+  background: linear-gradient(120deg, #654779, #292141 80%);
+  color: #fff3d5;
+}
+
+.today-reward-dragon {
+  flex: none;
+  width: 4.15rem;
+  height: 4.15rem;
+  border-radius: 50%;
+  object-fit: cover;
+  animation: today-reward-hop var(--today-reward-time) both;
+}
+
+.today-reward[data-milestone] .today-reward-dragon {
+  width: 5rem;
+  height: 5rem;
+}
+
+.today-reward-glitter {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.today-reward-message {
+  position: relative;
+  font-size: 0.92rem;
+  font-weight: 700;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+
+.today-reward-message p + p {
+  margin-block-start: 0.25rem;
+  color: #f1defe;
+  font-size: 0.77rem;
+  font-weight: 550;
+}
+
+.today-reward-static {
+  position: absolute;
+  display: none;
+  inset-block-start: 0.4rem;
+  inset-inline-start: 3.85rem;
+  color: #ffebad;
+  font-size: 1.15rem;
+  text-shadow: 0 0 0.4rem #f2d0ff;
+}
+
+@keyframes today-reward-appear {
+  0% {
+    opacity: 0;
+    transform: translateY(5px);
+  }
+  13%,
+  85% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes today-reward-hop {
+  0%,
+  32%,
+  100% {
+    transform: translateY(0) rotate(0);
+  }
+  13% {
+    transform: translateY(-5px) rotate(-6deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .today-reward,
+  .today-reward-dragon {
+    animation: none;
+  }
+
+  .today-reward-glitter {
+    display: none;
+  }
+
+  .today-reward-static {
+    display: block;
+  }
+}

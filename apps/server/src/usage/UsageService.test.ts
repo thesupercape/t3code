@@ -141,6 +141,7 @@ const serviceLayers = (input: {
   readonly home: string;
   readonly configBaseDir?: string;
   readonly settings: Parameters<typeof ServerSettings.layerTest>[0];
+  readonly grantUsageAccess?: boolean;
   readonly onRatesFetch?: () => void;
   readonly neverRates?: boolean;
   /** Defaults to an unavailable price document. */
@@ -154,7 +155,19 @@ const serviceLayers = (input: {
     Layer.provideMerge(
       Layer.succeed(MuseUsageHome.MuseUsageHome, { resolve: () => Effect.succeedNone }),
     ),
-    Layer.provideMerge(ServerSettings.layerTest(input.settings)),
+    Layer.provideMerge(
+      ServerSettings.layerTest({
+        ...input.settings,
+        providerInstances: Object.fromEntries(
+          Object.entries(input.settings?.providerInstances ?? {}).map(([id, instance]) => [
+            id,
+            input.grantUsageAccess === false || instance === undefined
+              ? instance
+              : { ...instance, usageAccess: instance.usageAccess ?? ("allowed" as const) },
+          ]),
+        ),
+      }),
+    ),
     Layer.provideMerge(
       Layer.succeed(CodexUsageHistory.CodexUsageHistory, {
         resolve: () => Effect.succeed(new Map()),
@@ -308,7 +321,7 @@ describe("UsageService", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.live("counts default-home Claude logs even when Claude chats are disabled", () =>
+  it.live("counts default-home Claude logs only after usage access is granted", () =>
     Effect.gen(function* () {
       const { home, settings } = yield* setup;
       const directory = NodePath.join(home, ".claude", "projects", "external-project");
@@ -322,13 +335,14 @@ describe("UsageService", () => {
       const layers = serviceLayers({
         prefix: "usage-default-claude-home",
         home,
+        grantUsageAccess: false,
         settings: {
           ...settings,
           providerInstances: {
             ...settings.providerInstances,
             [ProviderInstanceId.make("claudeAgent")]: {
               driver: ProviderDriverKind.make("claudeAgent"),
-              enabled: false,
+              enabled: true,
               config: {},
             },
           },
@@ -339,9 +353,32 @@ describe("UsageService", () => {
       });
       yield* Effect.gen(function* () {
         const service = yield* UsageService.make;
+        const settingsService = yield* ServerSettings.ServerSettingsService;
+        const request = { ...WINDOW, providers: ["claude"] as const };
+        const unasked = yield* service.readSummary(request);
+        assert.deepEqual(unasked.buckets, []);
+        assert.isTrue(
+          unasked.accessRequests?.some((request) => request.instanceId === "claudeAgent"),
+        );
+        yield* settingsService.updateSettings({
+          providerInstances: {
+            [ProviderInstanceId.make("claudeAgent")]: {
+              driver: ProviderDriverKind.make("claudeAgent"),
+              usageAccess: "allowed",
+            },
+          },
+        });
         for (const refresh of [true, false]) {
-          const summary = yield* service.readSummary({ ...WINDOW, providers: ["claude"], refresh });
+          const summary = yield* service.readSummary({ ...request, refresh });
           assert.strictEqual(summary.buckets.length, 1);
+          if (summary.revision) {
+            const unchanged = yield* service.readSummary({
+              ...request,
+              ifRevision: summary.revision,
+            });
+            assert.isTrue(unchanged.notModified);
+            assert.deepEqual(unchanged.buckets, []);
+          }
           assert.strictEqual(summary.buckets[0]?.provider, "claude");
           assert.strictEqual(summary.buckets[0]?.records, 1);
           assert.strictEqual(summary.buckets[0]?.totals.uncachedInputTokens, 10);
@@ -1322,7 +1359,8 @@ describe("UsageService", () => {
   );
 });
 
-vi.mock("./usageProviderReaders.ts", async () => {
+vi.mock(import("./usageProviderReaders.ts"), async (importOriginal) => {
+  const original = await importOriginal();
   const Effect = await import("effect/Effect");
-  return { makeProviderUsageReader: Effect.succeed(() => Effect.succeed([])) };
+  return { ...original, makeProviderUsageReader: Effect.succeed(() => Effect.succeed([])) };
 });

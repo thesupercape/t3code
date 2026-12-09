@@ -30,6 +30,7 @@ const make = Effect.gen(function* () {
   const pending: Array<string> = [];
   let listening: Electron.WebContents | null = null;
   let detachListening: (() => void) | null = null;
+  let rendererHasListened = false;
 
   const stopListening = () => {
     detachListening?.();
@@ -61,6 +62,7 @@ const make = Effect.gen(function* () {
     if (listening === webContents) return;
     stopListening();
     listening = webContents;
+    rendererHasListened = true;
     const onNavigation = (
       event: Electron.Event<Electron.WebContentsDidStartNavigationEventParams>,
     ) => {
@@ -77,18 +79,17 @@ const make = Effect.gen(function* () {
   });
 
   return DesktopWebLinks.of({
-    receive: Effect.fn("DesktopWebLinks.receive")(function (url) {
-      return Effect.suspend(() => {
-        pending.push(url);
-        return Effect.gen(function* () {
-          if (parseDesktopChatLink(url) !== null && listening === null) {
-            const window = yield* electronWindow.currentMainOrFirst;
-            if (Option.isSome(window)) yield* electronWindow.reveal(window.value, true);
-            else yield* desktopWindow.activate.pipe(Effect.ignore);
-          }
-          yield* flush;
-        });
-      });
+    receive: Effect.fn("DesktopWebLinks.receive")(function* (url) {
+      pending.push(url);
+      if (listening === null && parseDesktopChatLink(url) !== null) {
+        const window = yield* electronWindow.currentMainOrFirst;
+        if (Option.isSome(window)) yield* electronWindow.reveal(window.value, true);
+        else yield* desktopWindow.activate.pipe(Effect.ignore);
+      } else if (rendererHasListened && Option.isNone(yield* electronWindow.main)) {
+        // macOS fires `activate` only on reopen, not when a link opens the app.
+        yield* desktopWindow.activate.pipe(Effect.ignore);
+      }
+      yield* flush;
     }),
     setRendererReady: Effect.fn("DesktopWebLinks.setRendererReady")(function (ready) {
       return ready ? startListening : Effect.sync(stopListening);

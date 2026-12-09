@@ -9,6 +9,7 @@ import {
   ProjectSections,
   ProjectSectionHistory,
   ProjectSectionSortOrder,
+  ProjectTrackedFolders,
   ReceivedProjectIcon,
 } from "./project.ts";
 
@@ -35,6 +36,8 @@ export const OrchestrationProjectShell = Schema.Struct({
   unsortedSectionCollapsed: Schema.optional(Schema.Boolean).pipe(
     Schema.withDecodingDefault(Effect.succeed(false)),
   ),
+  // Absent from older servers; that means a single-folder project.
+  trackedFolders: Schema.optional(ProjectTrackedFolders),
   // Pinned projects lead project pickers; archived ones leave them. Optional so older servers decode.
   pinnedAt: Schema.optional(Schema.NullOr(IsoDateTime)),
   archivedAt: Schema.optional(Schema.NullOr(IsoDateTime)),

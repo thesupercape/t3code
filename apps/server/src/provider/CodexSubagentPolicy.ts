@@ -5,7 +5,7 @@ import {
 } from "./CodexAppServerTransport.ts";
 import { codexAppServerArgs } from "./codexLaunchArgs.ts";
 export function codexSubagentBackendAppServerArgs(input: {
-  readonly subagentBackend?: SubagentBackend;
+  readonly subagentBackend?: SubagentBackend | undefined;
 }): ReadonlyArray<string> {
   if (input.subagentBackend === "v1") {
     return [
@@ -34,7 +34,7 @@ export function buildCodexAppServerCommandArgs(options: {
   readonly appServerArgs?: ReadonlyArray<string>;
   readonly appServerTransport?: CodexAppServerTransport;
   readonly launchArgs?: string;
-  readonly subagentBackend?: SubagentBackend;
+  readonly subagentBackend?: SubagentBackend | undefined;
 }): ReadonlyArray<string> {
   return codexAppServerCommandArgs(options.appServerTransport ?? "stdio", [
     ...codexAppServerArgs(options.launchArgs).slice(1),

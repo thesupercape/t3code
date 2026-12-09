@@ -56,8 +56,7 @@ vi.mock("./sidebar/SidebarChrome", () => ({
 }));
 
 describe("sidebar project sections", () => {
-  it("searches section names and chat titles, restores collapsed sections, and saves dragged order until reset", async () => {
-    using stack = new DisposableStack();
+  async function setupSectionSearch(stack: DisposableStack) {
     const previousSettings = getClientSettings();
     stack.defer(() => __setClientSettingsForTests(previousSettings));
     const previousScope = useUiStateStore.getState().sidebarEnvironmentScopeId;
@@ -75,20 +74,22 @@ describe("sidebar project sections", () => {
     __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, boringSidebarEnabled: false });
     const environmentId = EnvironmentId.make("environment-test");
     const projectId = ProjectId.make("project-test");
-    let project: EnvironmentProject = {
-      id: projectId,
-      environmentId,
-      title: "Workroom",
-      workspaceRoot: "/workroom",
-      repositoryIdentity: null,
-      defaultModelSelection: null,
-      scripts: [],
-      createdAt: "2026-01-01T00:00:00.000Z",
-      updatedAt: "2026-01-01T00:00:00.000Z",
-      sections: [
-        { id: "zulu", name: "Zulu", collapsed: true },
-        { id: "alpha", name: "Alpha", collapsed: false },
-      ],
+    const data: { project: EnvironmentProject } = {
+      project: {
+        id: projectId,
+        environmentId,
+        title: "Workroom",
+        workspaceRoot: "/workroom",
+        repositoryIdentity: null,
+        defaultModelSelection: null,
+        scripts: [],
+        createdAt: "2026-01-01T00:00:00.000Z",
+        updatedAt: "2026-01-01T00:00:00.000Z",
+        sections: [
+          { id: "zulu", name: "Zulu", collapsed: true },
+          { id: "alpha", name: "Alpha", collapsed: false },
+        ],
+      },
     };
     const threads = [
       makeThreadFixture({
@@ -120,7 +121,7 @@ describe("sidebar project sections", () => {
         sectionId: null,
       }),
     ];
-    vi.mocked(useProjects).mockImplementation(() => [project]);
+    vi.mocked(useProjects).mockImplementation(() => [data.project]);
     vi.mocked(useQuietThreadShells).mockReturnValue(threads);
     vi.mocked(useServerConfigs).mockReturnValue(
       new Map([
@@ -134,7 +135,7 @@ describe("sidebar project sections", () => {
     );
     const update = vi.fn(
       async (value: { environmentId: EnvironmentId; input?: ProjectUpdatePayload }) => {
-        project = { ...project, ...JSON.parse(JSON.stringify(value.input)) };
+        data.project = { ...data.project, ...JSON.parse(JSON.stringify(value.input)) };
         return AsyncResult.success(undefined);
       },
     );
@@ -147,6 +148,12 @@ describe("sidebar project sections", () => {
       </SidebarProvider>
     );
     await page.viewport(1024, 900);
+    return { ui, update, data, environmentId, projectId };
+  }
+
+  it("searches section names and chat titles and restores collapsed sections", async () => {
+    using stack = new DisposableStack();
+    const { ui, update } = await setupSectionSearch(stack);
     await using screen = await render(ui());
     const search = screen.getByRole("combobox", { name: /search.*threads/i });
     await userEvent.fill(search, "zulu");
@@ -173,6 +180,12 @@ describe("sidebar project sections", () => {
     await userEvent.fill(search, "");
     await expect.element(screen.getByRole("button", { name: "Expand Zulu section" })).toBeVisible();
     expect(update).not.toHaveBeenCalled();
+  });
+
+  it("saves dragged section order until reset", async () => {
+    using stack = new DisposableStack();
+    const { ui, update, data } = await setupSectionSearch(stack);
+    await using screen = await render(ui());
     const order = () =>
       [...screen.container.querySelectorAll("[data-project-section]")].map((node) =>
         node.getAttribute("data-project-section"),
@@ -219,15 +232,23 @@ describe("sidebar project sections", () => {
     await userEvent.click(screen.getByRole("button", { name: "Manage Workroom project" }));
     await userEvent.click(page.getByRole("menuitemradio", { name: "Alphabetical", exact: true }));
     await screen.rerender(ui());
-    expect(project.sectionSortOrder).toBe("alphabetical");
+    expect(data.project.sectionSortOrder).toBe("alphabetical");
     expect(order()).toEqual(["zulu", "alpha", "unsorted"]);
     await userEvent.click(screen.getByRole("button", { name: "Manage Workroom project" }));
     await userEvent.click(page.getByRole("menuitem", { name: "Reset section order" }));
     await screen.rerender(ui());
-    expect(project.sectionSortOrder).toBe("recent");
-    expect(project.sections?.every((section) => section.sidebarOrder === undefined)).toBe(true);
+    expect(data.project.sectionSortOrder).toBe("recent");
+    expect(data.project.sections?.every((section) => section.sidebarOrder === undefined)).toBe(
+      true,
+    );
     expect(order()).toEqual(["alpha", "zulu", "unsorted"]);
+  });
 
+  it("opens a section search result with Enter and preserves its saved collapse state", async () => {
+    using stack = new DisposableStack();
+    const { ui, environmentId, projectId, data } = await setupSectionSearch(stack);
+    await using screen = await render(ui());
+    const search = screen.getByRole("combobox", { name: /search.*threads/i });
     using scroll = vi.spyOn(Element.prototype, "scrollIntoView");
     await userEvent.fill(search, "zulu");
     const header = screen.getByRole("option", {
@@ -251,17 +272,28 @@ describe("sidebar project sections", () => {
     expect(scroll.mock.contexts).toContain(
       screen.container.querySelector('[data-project-section="zulu"]'),
     );
-    expect(project.sections?.find((section) => section.id === "zulu")?.collapsed).toBe(true);
+    expect(data.project.sections?.find((section) => section.id === "zulu")?.collapsed).toBe(true);
+  });
 
-    await act(() => screen.router!.navigate({ to: "/" }));
-    await expect.element(search).toHaveValue("");
+  it("opens a section search result by pointer", async () => {
+    using stack = new DisposableStack();
+    const { ui } = await setupSectionSearch(stack);
+    await using screen = await render(ui());
+    const search = screen.getByRole("combobox", { name: /search.*threads/i });
     await userEvent.fill(search, "alpha");
     await userEvent.click(
       screen.getByRole("option", { name: "Go to section Alpha in Workroom", exact: true }),
     );
     await vi.waitFor(() => expect(useSectionLinkStore.getState().target?.sectionId).toBe("alpha"));
     await expect.element(search).toHaveValue("");
+  });
 
+  it("clears the search when opening a matching chat", async () => {
+    using stack = new DisposableStack();
+    const { ui, environmentId, projectId } = await setupSectionSearch(stack);
+    await using screen = await render(ui());
+    const search = screen.getByRole("combobox", { name: /search.*threads/i });
+    useSectionLinkStore.setState({ target: { environmentId, projectId, sectionId: "alpha" } });
     await userEvent.fill(search, "unsorted");
     await expect
       .element(screen.getByRole("option", { name: /Go to section Unsorted/ }))
@@ -272,11 +304,18 @@ describe("sidebar project sections", () => {
     );
     await expect.element(search).toHaveValue("");
     expect(useSectionLinkStore.getState().target).toBeNull();
+  });
 
-    project = {
-      ...project,
+  it("opens a nested section from search without changing its saved collapse state", async () => {
+    using stack = new DisposableStack();
+    const { ui, environmentId, projectId, data } = await setupSectionSearch(stack);
+    await using screen = await render(ui());
+    const search = screen.getByRole("combobox", { name: /search.*threads/i });
+    using scroll = vi.spyOn(Element.prototype, "scrollIntoView");
+    data.project = {
+      ...data.project,
       sections: [
-        ...project.sections!,
+        ...data.project.sections!,
         { id: "empty", name: "Empty child", parentSectionId: "zulu", collapsed: true },
       ],
     };
@@ -304,7 +343,13 @@ describe("sidebar project sections", () => {
       screen.container.querySelector('[data-project-section="empty"]'),
     );
     expect(useUiStateStore.getState().sidebarEnvironmentScopeId).toBe(environmentId);
-    expect(project.sections?.find((section) => section.id === "empty")?.collapsed).toBe(true);
+    expect(data.project.sections?.find((section) => section.id === "empty")?.collapsed).toBe(true);
+  });
+
+  it("opens section details by pointer and keyboard", async () => {
+    using stack = new DisposableStack();
+    const { ui } = await setupSectionSearch(stack);
+    await using screen = await render(ui());
     await userEvent.click(screen.getByRole("button", { name: "Alpha section", exact: true }));
     await expect.element(page.getByRole("dialog", { name: "Section: Alpha" })).toBeVisible();
     await userEvent.keyboard("{Escape}");
@@ -315,6 +360,7 @@ describe("sidebar project sections", () => {
     await userEvent.keyboard("{Enter}");
     await expect.element(page.getByRole("dialog", { name: "Section: Zulu" })).toBeVisible();
   });
+
   it.each(["folder", "project", "section"] as const)("opens %s schedules", async (menu) => {
     const sections = menu !== "folder";
     using stack = new DisposableStack();

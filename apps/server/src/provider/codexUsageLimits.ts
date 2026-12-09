@@ -100,7 +100,9 @@ function codexRateLimitsToWindows(
 function codexResetCreditsToContract(
   summary: CodexResetCreditsSummary | null | undefined,
 ): ServerProviderResetCredits | undefined {
-  if (!summary) return undefined;
+  if (!summary || !Number.isSafeInteger(summary.availableCount) || summary.availableCount < 0) {
+    return undefined;
+  }
   const expiries = (summary.credits ?? [])
     .filter((credit) => credit.status === "available")
     .map((credit) => credit.expiresAt)
@@ -108,7 +110,7 @@ function codexResetCreditsToContract(
   const nextExpiresAt =
     expiries.length > 0 ? isoFromEpochSeconds(Math.min(...expiries)) : undefined;
   return {
-    availableCount: Math.max(0, summary.availableCount),
+    availableCount: summary.availableCount,
     ...(nextExpiresAt ? { nextExpiresAt } : {}),
   };
 }

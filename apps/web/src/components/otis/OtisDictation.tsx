@@ -1,3 +1,4 @@
+import { useGT } from "gt-react";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { createBrowserAudio, requestSpeech } from "../../voice/browserSpeech";
 import { useEffect, useRef, useState } from "react";
@@ -15,6 +16,7 @@ export function OtisDictation({
   onText: (text: string) => void;
   onActiveChange: (active: boolean) => void;
 }) {
+  const gt = useGT();
   const [recording, setRecording] = useState(false);
   const [transcribing, setTranscribing] = useState(false);
   const audio = useRef<ReturnType<typeof createBrowserAudio> | null>(null);
@@ -38,7 +40,7 @@ export function OtisDictation({
       <button
         type="button"
         disabled={disabled || transcribing}
-        aria-label={recording ? "Finish dictation" : "Dictate message"}
+        aria-label={recording ? gt`Finish dictation` : gt`Dictate message`}
         onClick={async () => {
           if (recording) {
             if (preparing.current) {
@@ -93,10 +95,10 @@ export function OtisDictation({
               );
               text = result.text ?? "";
             }
-            if (!controller.signal.aborted && text.trim()) onText(text.trim());
+            if (!controller.signal.aborted && text?.trim()) onText(text.trim());
           } catch (error) {
             if (!controller.signal.aborted)
-              setError(error instanceof Error ? error.message : "Dictation failed.");
+              setError(error instanceof Error ? error.message : gt`Dictation failed.`);
           } finally {
             microphone?.close();
             if (audio.current === microphone) audio.current = null;
