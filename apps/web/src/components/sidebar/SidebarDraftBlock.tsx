@@ -7,6 +7,7 @@ import { SquarePenIcon, XIcon } from "lucide-react";
 import {
   memo,
   useState,
+  type ComponentProps,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
 } from "react";
@@ -20,6 +21,7 @@ import {
   composerDraftHasUserContent,
   DraftId,
   useComposerDraftStore,
+  useComposerThreadDraft,
   type ComposerThreadDraftState,
   type DraftSessionState,
 } from "../../composerDraftStore";
@@ -27,12 +29,13 @@ import { draftPenClassName, draftSurfaceClassName } from "./SidebarThreadRow";
 
 const SidebarDraftRow = memo(function SidebarDraftRow(props: {
   draftId: DraftId;
-  composer: ComposerThreadDraftState;
+  composer: ComposerThreadDraftState | null;
   project: ProjectFaviconProject | null;
   projectDisplayName: string | null;
   isActive: boolean;
+  promoting?: boolean;
   onNavigate: (draftId: DraftId) => void;
-  onDiscard: (draftId: DraftId) => void;
+  onDiscard?: (draftId: DraftId) => void;
   onContextMenu: (
     draftId: DraftId,
     position: { x: number; y: number },
@@ -42,25 +45,27 @@ const SidebarDraftRow = memo(function SidebarDraftRow(props: {
   const { composer, draftId, onContextMenu, onDiscard, onNavigate } = props;
   const promptPreview =
     assistantCitationsToPlainText(
-      replaceComposerContextReferences(composer.prompt, (occurrence) => occurrence.label),
+      replaceComposerContextReferences(composer?.prompt ?? "", (occurrence) => occurrence.label),
     )
       .trim()
       .split("\n", 1)[0] ?? "";
   // images mirrors persistedAttachments once rehydration finishes; before
   // that only the persisted list is populated, hence max not sum.
-  const attachmentCount =
-    Math.max(composer.images.length, composer.persistedAttachments.length) +
-    composer.files.length +
-    composer.terminalContexts.length +
-    composer.previewAnnotations.length +
-    composer.reviewComments.length;
+  const attachmentCount = composer
+    ? Math.max(composer.images.length, composer.persistedAttachments.length) +
+      composer.files.length +
+      composer.terminalContexts.length +
+      composer.previewAnnotations.length +
+      composer.reviewComments.length
+    : 0;
   const preview =
-    promptPreview.length > 0
-      ? promptPreview
-      : `${attachmentCount} attachment${attachmentCount === 1 ? "" : "s"}`;
+    promptPreview ||
+    (attachmentCount > 0
+      ? `${attachmentCount} attachment${attachmentCount === 1 ? "" : "s"}`
+      : "New chat");
   const accessibility = resolveSidebarRowAccessibility({
     title: preview,
-    statusLabel: "Unsent draft",
+    statusLabel: props.promoting ? "Starting chat" : "Unsent draft",
     projectDisplayName: props.projectDisplayName,
     isActive: props.isActive,
   });
@@ -86,7 +91,7 @@ const SidebarDraftRow = memo(function SidebarDraftRow(props: {
   const handleDiscard = (event: ReactMouseEvent) => {
     event.preventDefault();
     event.stopPropagation();
-    onDiscard(draftId);
+    onDiscard?.(draftId);
   };
   return (
     <li className="list-none py-0.5">
@@ -115,21 +120,23 @@ const SidebarDraftRow = memo(function SidebarDraftRow(props: {
               {props.projectDisplayName}
             </span>
             <span className="ml-auto flex h-5 min-w-5 shrink-0 items-center justify-end">
-              <Tooltip>
-                <TooltipTrigger
-                  render={
-                    <button
-                      type="button"
-                      aria-label="Discard draft"
-                      onClick={handleDiscard}
-                      className="pointer-events-none inline-flex cursor-pointer items-center rounded-md bg-transparent px-1 text-muted-foreground opacity-0 transition-opacity hover:text-foreground focus-visible:pointer-events-auto focus-visible:opacity-100 group-hover/sidebar-row:pointer-events-auto group-hover/sidebar-row:opacity-100"
-                    >
-                      <XIcon className="size-3" />
-                    </button>
-                  }
-                />
-                <TooltipPopup side="top">Discard draft</TooltipPopup>
-              </Tooltip>
+              {onDiscard ? (
+                <Tooltip>
+                  <TooltipTrigger
+                    render={
+                      <button
+                        type="button"
+                        aria-label="Discard draft"
+                        onClick={handleDiscard}
+                        className="pointer-events-none inline-flex cursor-pointer items-center rounded-md bg-transparent px-1 text-muted-foreground opacity-0 transition-opacity hover:text-foreground focus-visible:pointer-events-auto focus-visible:opacity-100 group-hover/sidebar-row:pointer-events-auto group-hover/sidebar-row:opacity-100"
+                      >
+                        <XIcon className="size-3" />
+                      </button>
+                    }
+                  />
+                  <TooltipPopup side="top">Discard draft</TooltipPopup>
+                </Tooltip>
+              ) : null}
             </span>
           </div>
           <div className="mt-0.5 truncate text-sm font-medium text-foreground/90">{preview}</div>
@@ -138,6 +145,24 @@ const SidebarDraftRow = memo(function SidebarDraftRow(props: {
     </li>
   );
 });
+
+export function SidebarSectionDraftRow(
+  props: Omit<
+    ComponentProps<typeof SidebarDraftRow>,
+    "composer" | "onDiscard" | "project" | "projectDisplayName"
+  >,
+) {
+  const composer = useComposerThreadDraft(props.draftId);
+  return (
+    <SidebarDraftRow
+      {...props}
+      composer={composer}
+      project={null}
+      projectDisplayName={null}
+      {...(props.promoting ? {} : { onDiscard: discardComposerDraft })}
+    />
+  );
+}
 
 interface SidebarDraftRowData {
   draftId: DraftId;
@@ -149,6 +174,7 @@ export const SidebarDraftBlock = memo(function SidebarDraftBlock(props: {
   projectByKey: ReadonlyMap<string, EnvironmentProject>;
   projectDisplayNameByKey: ReadonlyMap<string, string>;
   scopedProjectKeys: ReadonlySet<string> | null;
+  sectionDraftIds?: ReadonlySet<DraftId>;
   routeDraftId: string | null;
   onNavigateToDraft: (draftId: DraftId) => void;
   onDraftContextMenu: (
@@ -187,7 +213,7 @@ export const SidebarDraftBlock = memo(function SidebarDraftBlock(props: {
   const drafts = (() => {
     const rows: SidebarDraftRowData[] = [];
     for (const [draftKey, session] of Object.entries(draftThreadsByThreadKey)) {
-      if (session.promotedTo != null) {
+      if (session.promotedTo != null || props.sectionDraftIds?.has(DraftId.make(draftKey))) {
         continue;
       }
       if (

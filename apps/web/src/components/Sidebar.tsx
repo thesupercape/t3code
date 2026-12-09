@@ -290,7 +290,7 @@ import {
   type SidebarSweepAction,
 } from "./sidebar/SidebarThreadRow";
 import { ComputerBadge } from "./ComputerBadge";
-import { SidebarDraftBlock } from "./sidebar/SidebarDraftBlock";
+import { SidebarDraftBlock, SidebarSectionDraftRow } from "./sidebar/SidebarDraftBlock";
 import {
   SidebarProjectFolderHeader,
   sidebarFolderRowId,
@@ -302,7 +302,7 @@ import {
 } from "./sidebar/SidebarListMarkers";
 import { useSpokenAvailable } from "../state/spoken";
 import { SidebarWaitingGroup } from "./sidebar/SidebarWaitingGroup";
-import { SidebarProjectSections } from "./sidebar/SidebarProjectSections";
+import { SidebarProjectSections, type SectionDraft } from "./sidebar/SidebarProjectSections";
 import { SectionPanel } from "./sections/SectionPanel";
 import { useSectionLinkStore } from "../sectionLinkStore";
 import { Sheet, SheetPopup, SheetHeader, SheetTitle } from "./ui/sheet";
@@ -1431,6 +1431,38 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     (project) =>
       scopedProjectKeys === null || scopedProjectKeys.has(`${project.environmentId}:${project.id}`),
   );
+  const draftSessions = useComposerDraftStore((store) => store.draftThreadsByThreadKey);
+  const sectionDraftIds = new Set<DraftId>();
+  const sectionDrafts = new Map<string, SectionDraft[]>();
+  if (
+    sectionLayoutEnabled &&
+    Object.values(draftSessions).some((draft) => draft.sectionId != null)
+  ) {
+    const listedThreadKeys = new Set(threads.map(threadShellKey));
+    for (const [id, draft] of Object.entries(draftSessions)) {
+      if (draft.sectionId == null) continue;
+      const projectKey = `${draft.environmentId}:${draft.projectId}` as const;
+      if (scopedProjectKeys !== null && !scopedProjectKeys.has(projectKey)) continue;
+      const project = projectByKey.get(projectKey);
+      if (!project?.sections?.some((section) => section.id === draft.sectionId)) continue;
+      const draftId = DraftId.make(id);
+      sectionDraftIds.add(draftId);
+      const ref = draft.promotedTo ?? scopeThreadRef(draft.environmentId, draft.threadId);
+      if (listedThreadKeys.has(scopedThreadKey(ref))) continue;
+      const key = projectSectionDropId(
+        scopeProjectRef(draft.environmentId, draft.projectId),
+        draft.sectionId,
+      );
+      const rows = sectionDrafts.get(key) ?? [];
+      rows.push({
+        id: draft.threadId,
+        draftId,
+        createdAt: draft.createdAt,
+        promoting: draft.promotedTo != null,
+      });
+      sectionDrafts.set(key, rows);
+    }
+  }
   const threadSearch = useThreadSearch(
     connectedEnvironmentIds,
     threadSearchQuery,
@@ -3891,6 +3923,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           {!isSearchingThreads &&
           !hasProjectFolders &&
           visibleDraftSessionCount === 0 &&
+          sectionDrafts.size === 0 &&
           pinnedThreads.length +
             activeThreads.length +
             workingThreads.length +
@@ -4151,6 +4184,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           projectByKey={projectByKey}
                           projectDisplayNameByKey={projectDisplayNameByKey}
                           scopedProjectKeys={scopedProjectKeys}
+                          sectionDraftIds={sectionDraftIds}
                           routeDraftId={routeDraftIdForRows}
                           onNavigateToDraft={navigateToDraft}
                           onDraftContextMenu={handleDraftContextMenu}
@@ -4163,6 +4197,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             onOpenSpoken={spokenAvailable ? openSpoken : undefined}
                             linkedSection={linkedSection}
                             projects={sectionProjects}
+                            drafts={sectionDrafts}
+                            renderDraft={(draft) => (
+                              <SidebarSectionDraftRow
+                                key={draft.draftId}
+                                draftId={draft.draftId}
+                                isActive={draft.draftId === routeDraftIdForRows}
+                                promoting={draft.promoting}
+                                onNavigate={navigateToDraft}
+                                onContextMenu={handleDraftContextMenu}
+                              />
+                            )}
                             threads={searchableThreads.filter(
                               (thread) => !workKeys.has(threadShellKey(thread)),
                             )}

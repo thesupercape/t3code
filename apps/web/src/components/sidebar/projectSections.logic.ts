@@ -162,6 +162,25 @@ function orderedProjectSections(sections: readonly ProjectSection[]) {
   ];
 }
 
+export function sortSectionThreads<T extends { readonly id?: string; readonly createdAt?: string }>(
+  section: ProjectSection,
+  threads: readonly T[],
+): T[] {
+  const order =
+    section.threadOrder ?? section.nativeSource?.threads.map((source) => source.threadId) ?? [];
+  const positions = new Map<string, number>(order.map((id, index) => [id, index]));
+  return threads.toSorted((a, b) => {
+    const aPosition = positions.get(a.id ?? "");
+    const bPosition = positions.get(b.id ?? "");
+    if (aPosition !== undefined || bPosition !== undefined) {
+      return (aPosition ?? Number.MAX_SAFE_INTEGER) - (bPosition ?? Number.MAX_SAFE_INTEGER);
+    }
+    return (
+      (a.createdAt ?? "").localeCompare(b.createdAt ?? "") || (a.id ?? "").localeCompare(b.id ?? "")
+    );
+  });
+}
+
 export function groupThreadsIntoSections<
   T extends {
     readonly sectionId?: string | null;
@@ -186,27 +205,10 @@ export function groupThreadsIntoSections<
     (bySection.get(thread.sectionId ?? "") ?? unsorted).push(thread);
   }
   return [
-    ...orderedProjectSections(sections).map((section) => {
-      const order =
-        section.threadOrder ?? section.nativeSource?.threads.map((source) => source.threadId) ?? [];
-      const positions = new Map<string, number>(order.map((id, index) => [id, index]));
-      const assigned = bySection.get(section.id)!;
-      return {
-        ...section,
-        threads: [...assigned].sort((a, b) => {
-          const aPosition = positions.get(a.id ?? "");
-          const bPosition = positions.get(b.id ?? "");
-          if (aPosition !== undefined || bPosition !== undefined) {
-            return (aPosition ?? Number.MAX_SAFE_INTEGER) - (bPosition ?? Number.MAX_SAFE_INTEGER);
-          }
-          // New chats append. Session/run/update timestamps are never order inputs.
-          return (
-            (a.createdAt ?? "").localeCompare(b.createdAt ?? "") ||
-            (a.id ?? "").localeCompare(b.id ?? "")
-          );
-        }),
-      };
-    }),
+    ...orderedProjectSections(sections).map((section) => ({
+      ...section,
+      threads: sortSectionThreads(section, bySection.get(section.id)!),
+    })),
     { id: null, name: "Unsorted", collapsed: unsortedCollapsed, threads: unsorted },
   ];
 }

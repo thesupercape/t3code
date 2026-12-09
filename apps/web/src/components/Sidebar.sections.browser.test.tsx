@@ -15,7 +15,14 @@ import { page, userEvent } from "vite-plus/test/browser";
 import { useState } from "react";
 import { act, render } from "../../test/render";
 import { __setClientSettingsForTests, getClientSettings } from "../hooks/useSettings";
-import { useProjects, useQuietThreadShells, useServerConfigs } from "../state/entities";
+import {
+  readProject,
+  readProjects,
+  useProjects,
+  useQuietThreadShells,
+  useServerConfigs,
+} from "../state/entities";
+import { DraftId, useComposerDraftStore } from "../composerDraftStore";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useUiStateStore } from "../uiStateStore";
 import { useSectionLinkStore } from "../sectionLinkStore";
@@ -629,6 +636,131 @@ describe("sidebar project sections", () => {
     await screen.rerender(ui());
     expect(row(child.id)).toBeNull();
     expect(screen.container.textContent).not.toContain("hidden-infrastructure");
+  });
+
+  it("lists a new client chat immediately and keeps its row through the first send", async () => {
+    using stack = new DisposableStack();
+    const store = useComposerDraftStore.getState();
+    stack.defer(() => useComposerDraftStore.setState(store, true));
+    useComposerDraftStore.setState({
+      draftsByThreadKey: {},
+      draftThreadsByThreadKey: {},
+      logicalProjectDraftThreadKeyByLogicalProjectKey: {},
+    });
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, boringSidebarEnabled: false });
+    const environmentId = EnvironmentId.make("environment-test");
+    const projectId = ProjectId.make("project-test");
+    const sectionId = "client";
+    const project: EnvironmentProject = {
+      id: projectId,
+      environmentId,
+      title: "Workroom",
+      workspaceRoot: "/workroom",
+      repositoryIdentity: null,
+      defaultModelSelection: null,
+      scripts: [],
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+      sections: [{ id: sectionId, name: "Client", collapsed: false, threadOrder: [] }],
+    };
+    const older = makeThreadFixture({
+      id: ThreadId.make("older-client-chat"),
+      title: "Earlier client chat",
+      sectionId,
+    });
+    let shells = [older];
+    vi.mocked(readProjects).mockReturnValue([project]);
+    vi.mocked(readProject).mockReturnValue(project);
+    stack.defer(() => vi.mocked(readProjects).mockRestore());
+    stack.defer(() => vi.mocked(readProject).mockRestore());
+    vi.mocked(useProjects).mockReturnValue([project]);
+    vi.mocked(useQuietThreadShells).mockImplementation(() => shells);
+    vi.mocked(useServerConfigs).mockReturnValue(
+      new Map([
+        [
+          environmentId,
+          { environment: { capabilities: { projectSections: true } } } as EnvironmentServerConfig,
+        ],
+      ]),
+    );
+    const ui = () => (
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>
+    );
+    await using screen = await render(ui());
+    const section = screen.container.querySelector('[data-project-section="client"]');
+    expect(section).not.toBeNull();
+    const draftsInSection = () => section!.querySelectorAll('[data-testid="sidebar-draft-row"]');
+    const rowsInSection = () =>
+      Array.from(section!.querySelectorAll("[data-thread-item]"), (row) =>
+        row.getAttribute("data-thread-item"),
+      );
+    await screen.getByRole("button", { name: "New chat in Client" }).click();
+    await vi.waitFor(() =>
+      expect(Object.keys(useComposerDraftStore.getState().draftThreadsByThreadKey)).toHaveLength(1),
+    );
+    const [key, draft] = Object.entries(
+      useComposerDraftStore.getState().draftThreadsByThreadKey,
+    )[0]!;
+    const draftId = DraftId.make(key);
+    expect.soft(draft.sectionId).toBe(sectionId);
+    expect.soft(draft.environmentSelection).toBe("manual");
+    expect.soft(draftsInSection(), "before the first message").toHaveLength(1);
+
+    await act(() => store.setPrompt(draftId, "First message"));
+    expect.soft(draftsInSection(), "after writing the first message").toHaveLength(1);
+    await act(() => {
+      store.markDraftThreadPromoting(draftId);
+      store.setPrompt(draftId, "");
+    });
+    expect.soft(draftsInSection(), "while the server is creating the chat").toHaveLength(1);
+
+    const created = makeThreadFixture({
+      id: draft.threadId,
+      title: "New client chat",
+      createdAt: draft.createdAt,
+      sectionId,
+    });
+    const helper = makeThreadFixture({
+      id: ThreadId.make("thread:subagent:client-helper"),
+      title: "/root/helper",
+      createdAt: draft.createdAt,
+      sectionId,
+      lineage: {
+        rootThreadId: created.id,
+        parentThreadId: created.id,
+        relationshipToParent: "subagent",
+      },
+    });
+    shells = [created, helper, older];
+    await screen.rerender(ui());
+    expect(draftsInSection()).toHaveLength(0);
+    expect(rowsInSection()).toEqual([
+      `${environmentId}:${older.id}`,
+      `${environmentId}:${created.id}`,
+    ]);
+
+    await act(() => store.finalizePromotedDraftThread(draftId));
+    shells = [{ ...created, hasPendingApprovals: true }, { ...older }];
+    await screen.rerender(ui());
+    expect(rowsInSection(), "after the next shell update").toEqual([
+      `${environmentId}:${older.id}`,
+      `${environmentId}:${created.id}`,
+    ]);
+
+    shells = [{ ...created, settledOverride: "settled" }, older];
+    await screen.rerender(ui());
+    expect(rowsInSection()).toEqual([`${environmentId}:${older.id}`]);
+    await expect.element(screen.getByRole("button", { name: "Settled (1)" })).toBeVisible();
+    shells = [{ ...created, archivedAt: draft.createdAt }, older];
+    await screen.rerender(ui());
+    expect(rowsInSection()).toEqual([`${environmentId}:${older.id}`]);
+    await expect
+      .element(screen.getByRole("button", { name: "Settled (1)" }))
+      .not.toBeInTheDocument();
   });
 
   it("moves a chat by dragging and by its menu, then reads the assignments back from a fresh snapshot", async () => {

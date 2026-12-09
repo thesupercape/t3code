@@ -323,9 +323,12 @@ describe.each([
     );
     testState.completeProjectFileRead(null);
     const opened = await pending;
-    expect(testState.draftStore.setDraftThreadContext).toHaveBeenCalledWith(opened?.draftId, {
-      sectionId: "ita",
-    });
+    expect(testState.draftStore.setLogicalProjectDraftThreadId).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({ projectId: "project-remote" }),
+      opened?.draftId,
+      expect.objectContaining({ sectionId: "ita", environmentSelection: "manual" }),
+    );
     expect(testState.draftStore.setModelSelection).toHaveBeenLastCalledWith(
       opened?.draftId,
       {

@@ -131,8 +131,6 @@ export function createNewThreadHandler(router: AnyRouter) {
     // Never over text the user wrote: a draft can gain some while this awaits.
     const seedPrompt = (draftId: DraftId) => {
       if (composerDraftHasUserContent(getComposerDraft(draftId))) return;
-      if (options?.sectionId !== undefined)
-        setDraftThreadContext(draftId, { sectionId: options.sectionId });
       if (project?.workspaceRoot.endsWith("/Codex_Workroom")) {
         setModelSelection(
           draftId,
@@ -258,6 +256,15 @@ export function createNewThreadHandler(router: AnyRouter) {
     const hasWorktreePathOption = options?.worktreePath !== undefined;
     const hasEnvModeOption = options?.envMode !== undefined;
     const hasStartFromOriginOption = options?.startFromOrigin !== undefined;
+    const sectionId = options?.sectionId ?? null;
+    // A section belongs to this physical project, so automatic balancing would lose it.
+    const sectionContext =
+      sectionId === null ? { sectionId } : { sectionId, environmentSelection: "manual" as const };
+    const canReuseSection = (draft: DraftThreadState) =>
+      (draft.sectionId ?? null) === sectionId &&
+      (sectionId === null ||
+        (draft.environmentId === projectRef.environmentId &&
+          draft.projectId === projectRef.projectId));
     const storedDraftThread = getDraftSessionByLogicalProjectKey(logicalProjectKey);
     const storedDraftThreadRef = storedDraftThread
       ? scopeThreadRef(storedDraftThread.environmentId, storedDraftThread.threadId)
@@ -274,6 +281,7 @@ export function createNewThreadHandler(router: AnyRouter) {
     }
     const emptyStoredDraftThread =
       reusableStoredDraftThread &&
+      canReuseSection(reusableStoredDraftThread) &&
       !composerDraftHasUserContent(getComposerDraft(reusableStoredDraftThread.draftId))
         ? reusableStoredDraftThread
         : null;
@@ -350,6 +358,7 @@ export function createNewThreadHandler(router: AnyRouter) {
           emptyStoredDraftThread.draftId,
           {
             threadId: emptyStoredDraftThread.threadId,
+            ...sectionContext,
             ...workspaceContext,
             ...(!isDraftAlreadyOpen ? { runtimeMode: defaultRuntimeMode } : {}),
             ...(carryInteractionMode ? { interactionMode: carryInteractionMode } : {}),
@@ -380,6 +389,7 @@ export function createNewThreadHandler(router: AnyRouter) {
       latestActiveDraftThread &&
       currentRouteTarget?.kind === "draft" &&
       latestActiveDraftThread.logicalProjectKey === logicalProjectKey &&
+      canReuseSection(latestActiveDraftThread) &&
       latestActiveDraftThread.promotedTo == null &&
       !composerDraftHasUserContent(getComposerDraft(currentRouteTarget.draftId))
     ) {
@@ -393,6 +403,7 @@ export function createNewThreadHandler(router: AnyRouter) {
       }
       setLogicalProjectDraftThreadId(logicalProjectKey, projectRef, currentRouteTarget.draftId, {
         threadId: latestActiveDraftThread.threadId,
+        ...sectionContext,
         createdAt: latestActiveDraftThread.createdAt,
         runtimeMode: latestActiveDraftThread.runtimeMode,
         interactionMode: latestActiveDraftThread.interactionMode,
@@ -418,10 +429,13 @@ export function createNewThreadHandler(router: AnyRouter) {
       if (
         racedDraft &&
         racedDraft.draftId !== storedDraftThread?.draftId &&
+        racedDraft.promotedTo == null &&
+        canReuseSection(racedDraft) &&
         readThreadShell(scopeThreadRef(racedDraft.environmentId, racedDraft.threadId)) === null
       ) {
         setLogicalProjectDraftThreadId(logicalProjectKey, projectRef, racedDraft.draftId, {
           threadId: racedDraft.threadId,
+          ...sectionContext,
           createdAt: racedDraft.createdAt,
           runtimeMode: racedDraft.runtimeMode,
           interactionMode: racedDraft.interactionMode,
@@ -437,6 +451,7 @@ export function createNewThreadHandler(router: AnyRouter) {
       }
       setLogicalProjectDraftThreadId(logicalProjectKey, projectRef, draftId, {
         threadId,
+        ...sectionContext,
         createdAt,
         branch: options?.branch ?? null,
         worktreePath: options?.worktreePath ?? null,

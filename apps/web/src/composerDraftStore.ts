@@ -584,6 +584,7 @@ interface ComposerDraftStoreState {
     draftId: DraftId,
     options?: {
       threadId?: ThreadId;
+      sectionId?: string | null;
       branch?: string | null;
       worktreePath?: string | null;
       createdAt?: string;
@@ -601,6 +602,7 @@ interface ComposerDraftStoreState {
     draftId: DraftId,
     options?: {
       threadId?: ThreadId;
+      sectionId?: string | null;
       branch?: string | null;
       worktreePath?: string | null;
       createdAt?: string;
@@ -1717,6 +1719,7 @@ function createDraftThreadState(
   existingThread: DraftThreadState | undefined,
   options?: {
     threadId?: ThreadId;
+    sectionId?: string | null;
     branch?: string | null;
     worktreePath?: string | null;
     createdAt?: string;
@@ -1761,7 +1764,12 @@ function createDraftThreadState(
     environmentId: projectRef.environmentId,
     projectId: projectRef.projectId,
     logicalProjectKey,
-    sectionId: projectChanged ? null : (existingThread?.sectionId ?? null),
+    sectionId:
+      options?.sectionId !== undefined
+        ? options.sectionId
+        : projectChanged
+          ? null
+          : (existingThread?.sectionId ?? null),
     ...(environmentSelection ? { environmentSelection } : {}),
     ...(options?.loadBalancedEnvironmentId !== undefined
       ? { loadBalancedEnvironmentId: options.loadBalancedEnvironmentId }

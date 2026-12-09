@@ -5,7 +5,7 @@ import type {
   EnvironmentProject,
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/models";
-import type { ScopedProjectRef, ProjectSectionSortOrder } from "@t3tools/contracts";
+import type { ScopedProjectRef, ProjectSectionSortOrder, ThreadId } from "@t3tools/contracts";
 import { ChevronDownIcon, Clock3Icon, InfoIcon, MoreHorizontalIcon, PlusIcon } from "lucide-react";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useSectionLinkStore } from "../../sectionLinkStore";
@@ -35,16 +35,25 @@ import {
 import {
   groupThreadsIntoSections,
   sortProjectSections,
+  sortSectionThreads,
   pinProjectSection,
   projectSectionDropId,
   type ProjectSection,
 } from "./projectSections.logic";
+import type { DraftId } from "../../composerDraftStore";
 import { SidebarWaitingGroup } from "./SidebarWaitingGroup";
 import {
   countWaitingBySection,
   resolveWaitingOnYou,
   type WaitingOnYouEntry,
 } from "./waitingOnYou.logic";
+
+export interface SectionDraft {
+  readonly id: ThreadId;
+  readonly draftId: DraftId;
+  readonly createdAt: string;
+  readonly promoting: boolean;
+}
 
 export interface SidebarProjectSectionsProps {
   readonly onOpenSpoken?: (() => void) | undefined;
@@ -57,6 +66,8 @@ export interface SidebarProjectSectionsProps {
     | undefined;
   readonly projects: readonly EnvironmentProject[];
   readonly threads: readonly EnvironmentThreadShell[];
+  readonly drafts?: ReadonlyMap<string, readonly SectionDraft[]>;
+  readonly renderDraft?: (draft: SectionDraft) => ReactNode;
   readonly workThreads?: readonly EnvironmentThreadShell[];
   readonly workExpanded?: boolean;
   readonly onWorkExpandedChange?: (value: boolean) => void;
@@ -453,11 +464,20 @@ export function SidebarProjectSections(props: SidebarProjectSectionsProps) {
           );
           const siblingIndex = siblings.findIndex((entry) => entry.id === section?.id);
           const parent = projectSectionDropId(projectRef, group.id);
+          const drafts = props.drafts?.get(parent) ?? [];
           const isSettled =
             props.isSettled ??
             ((thread: EnvironmentThreadShell) => thread.settledOverride === "settled");
           const settled = group.threads.filter(isSettled);
           const active = group.threads.filter((thread) => !isSettled(thread));
+          const sectionRows = section
+            ? drafts.length > 0
+              ? sortSectionThreads(section, [...active, ...drafts])
+              : active
+            : [
+                ...active.filter((thread) => byThread.has(thread)),
+                ...active.filter((thread) => !byThread.has(thread)),
+              ];
           const reveal = revealed?.id === parent ? revealed : null;
           const revealChild = children.some(
             (child) => projectSectionDropId(projectRef, child.id) === revealed?.id,
@@ -489,10 +509,12 @@ export function SidebarProjectSections(props: SidebarProjectSectionsProps) {
                   : undefined
               }
               count={
-                active.length +
+                sectionRows.length +
                 children.reduce(
                   (count, entry) =>
-                    count + entry.threads.filter((thread) => !isSettled(thread)).length,
+                    count +
+                    entry.threads.filter((thread) => !isSettled(thread)).length +
+                    (props.drafts?.get(projectSectionDropId(projectRef, entry.id))?.length ?? 0),
                   0,
                 )
               }
@@ -510,6 +532,15 @@ export function SidebarProjectSections(props: SidebarProjectSectionsProps) {
               onNewThread={
                 props.onNewThread
                   ? () => {
+                      if (
+                        section &&
+                        (group.collapsed ||
+                          sections.some(
+                            (entry) => entry.id === section.parentSectionId && entry.collapsed,
+                          ))
+                      ) {
+                        setRevealed({ id: parent });
+                      }
                       props.onNewThread?.(projectRef, group.id);
                     }
                   : undefined
@@ -553,12 +584,11 @@ export function SidebarProjectSections(props: SidebarProjectSectionsProps) {
                   );
               }}
             >
-              {active
-                .filter((thread) => byThread.has(thread))
-                .map((thread) => props.renderThread(thread, parent, byThread.get(thread)))}
-              {active
-                .filter((thread) => !byThread.has(thread))
-                .map((thread) => props.renderThread(thread, parent))}
+              {sectionRows.map((row) =>
+                "draftId" in row
+                  ? props.renderDraft?.(row)
+                  : props.renderThread(row, parent, byThread.get(row)),
+              )}
               {settled.length > 0 ? (
                 <li className="px-2">
                   <Button
