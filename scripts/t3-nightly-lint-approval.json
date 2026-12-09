@@ -1,0 +1,381 @@
+{
+  "baseCommit": "663008232ccbaf448dabfd1187d1ec51db7e3157",
+  "approvedBy": "Jared",
+  "approvalDateCentral": "2026-12-09",
+  "direction": "don't hold Christine's work on gates nobody will clear.",
+  "scope": "pre-existing lint errors, no new ones",
+  "errors": [
+    {
+      "rule": "t3code(no-untranslated-copy)",
+      "file": "apps/mobile/src/features/threads/MessageFeedbackButtons.tsx",
+      "message": "Untranslated copy. Wrap JSX text in <T>, props in gt`…`, and strings outside React in m(msg(…)). See docs/internals/14_i18n.md.",
+      "count": 6
+    },
+    {
+      "rule": "t3code(no-untranslated-copy)",
+      "file": "apps/mobile/src/features/threads/RunRecoveryStatus.tsx",
+      "message": "Untranslated copy. Wrap JSX text in <T>, props in gt`…`, and strings outside React in m(msg(…)). See docs/internals/14_i18n.md.",
+      "count": 5
+    },
+    {
+      "rule": "t3code(no-untranslated-copy)",
+      "file": "apps/mobile/src/features/usage/CommunityCheckPanel.tsx",
+      "message": "Untranslated copy. Wrap JSX text in <T>, props in gt`…`, and strings outside React in m(msg(…)). See docs/internals/14_i18n.md.",
+      "count": 15
+    },
+    {
+      "rule": "t3code(no-untranslated-copy)",
+      "file": "apps/mobile/src/features/usage/RepeatedInputRouteScreen.tsx",
+      "message": "Untranslated copy. Wrap JSX text in <T>, props in gt`…`, and strings outside React in m(msg(…)). See docs/internals/14_i18n.md.",
+      "count": 15
+    },
+    {
+      "rule": "t3code(no-untranslated-copy)",
+      "file": "apps/mobile/src/features/usage/RepeatedInputSection.tsx",
+      "message": "Untranslated copy. Wrap JSX text in <T>, props in gt`…`, and strings outside React in m(msg(…)). See docs/internals/14_i18n.md.",
+      "count": 85
+    },
+    {
+      "rule": "t3code(no-untranslated-copy)",
+      "file": "apps/mobile/src/features/usage/ResetCheckPanel.tsx",
+      "message": "Untranslated copy. Wrap JSX text in <T>, props in gt`…`, and strings outside React in m(msg(…)). See docs/internals/14_i18n.md.",
+      "count": 19
+    },
+    {
+      "rule": "t3code(no-untranslated-copy)",
+      "file": "apps/mobile/src/features/usage/UsagePaceChart.tsx",
+      "message": "Untranslated copy. Wrap JSX text in <T>, props in gt`…`, and strings outside React in m(msg(…)). See docs/internals/14_i18n.md.",
+      "count": 42
+    },
+    {
+      "rule": "t3code(no-untranslated-copy)",
+      "file": "apps/mobile/src/features/usage/UsageQuotaCharts.tsx",
+      "message": "Untranslated copy. Wrap JSX text in <T>, props in gt`…`, and strings outside React in m(msg(…)). See docs/internals/14_i18n.md.",
+      "count": 14
+    },
+    {
+      "rule": "t3code(no-untranslated-copy)",
+      "file": "apps/mobile/src/features/usage/UsageResetScreen.tsx",
+      "message": "Untranslated copy. Wrap JSX text in <T>, props in gt`…`, and strings outside React in m(msg(…)). See docs/internals/14_i18n.md.",
+      "count": 57
+    },
+    {
+      "rule": "t3code(no-untranslated-copy)",
+      "file": "apps/web/src/components/AgentBrowserBadge.tsx",
+      "message": "Untranslated copy. Wrap JSX text in <T>, props in gt`…`, and strings outside React in m(msg(…)). See docs/internals/14_i18n.md.",
+      "count": 2
+    },
+    {
+      "rule": "t3code(no-untranslated-copy)",
+      "file": "apps/web/src/components/ArchivedChatView.tsx",
+      "message": "Untranslated copy. Wrap JSX text in <T>, props in gt`…`, and strings outside React in m(msg(…)). See docs/internals/14_i18n.md.",
+      "count": 7
+    },
+    {
+      "rule": "t3code(no-untranslated-copy)",
+      "file": "apps/web/src/components/BirthdayCelebration.tsx",
+      "message": "Untranslated copy. Wrap JSX text in <T>, props in gt`…`, and strings outside React in m(msg(…)). See docs/internals/14_i18n.md.",
+      "count": 12
+    },
+    {
+      "rule": "t3code(no-untranslated-copy)",
+      "file": "apps/web/src/components/CodexChatsView.tsx",
+      "message": "Untranslated copy. Wrap JSX text in <T>, props in gt`…`, and strings outside React in m(msg(…)). See docs/internals/14_i18n.md.",
+      "count": 42
+    },
+    {
+      "rule": "t3code(no-untranslated-copy)",
+      "file": "apps/web/src/components/ComputerBadge.tsx",
+      "message": "Untranslated copy. Wrap JSX text in <T>, props in gt`…`, and strings outside React in m(msg(…)). See docs/internals/14_i18n.md.",
+      "count": 2
+    },
+    {
+      "rule": "t3code(no-untranslated-copy)",
+      "file": "apps/web/src/components/ConnectButtons.tsx",
+      "message": "Untranslated copy. Wrap JSX text in <T>, props in gt`…`, and strings outside React in m(msg(…)). See docs/internals/14_i18n.md.",
+      "count": 11
+    },
+    {
+      "rule": "t3code(no-untranslated-copy)",
+      "file": "apps/web/src/components/chat/CallModelSelectors.tsx",
+      "message": "Untranslated copy. Wrap JSX text in <T>, props in gt`…`, and strings outside React in m(msg(…)). See docs/internals/14_i18n.md.",
+      "count": 5
+    },
+    {
+      "rule": "t3code(no-untranslated-copy)",
+      "file": "apps/web/src/components/chat/MessageFeedbackButtons.tsx",
+      "message": "Untranslated copy. Wrap JSX text in <T>, props in gt`…`, and strings outside React in m(msg(…)). See docs/internals/14_i18n.md.",
+      "count": 9
+    },
+    {
+      "rule": "t3code(no-untranslated-copy)",
+      "file": "apps/web/src/components/chat/RunRecoveryStatus.tsx",
+      "message": "Untranslated copy. Wrap JSX text in <T>, props in gt`…`, and strings outside React in m(msg(…)). See docs/internals/14_i18n.md.",
+      "count": 5
+    },
+    {
+      "rule": "t3code(no-untranslated-copy)",
+      "file": "apps/web/src/components/chat/ThreadVoiceControls.tsx",
+      "message": "Untranslated copy. Wrap JSX text in <T>, props in gt`…`, and strings outside React in m(msg(…)). See docs/internals/14_i18n.md.",
+      "count": 25
+    },
+    {
+      "rule": "t3code(no-untranslated-copy)",
+      "file": "apps/web/src/components/chat/ToolScreenshotPreview.tsx",
+      "message": "Untranslated copy. Wrap JSX text in <T>, props in gt`…`, and strings outside React in m(msg(…)). See docs/internals/14_i18n.md.",
+      "count": 3
+    },
+    {
+      "rule": "t3code(no-untranslated-copy)",
+      "file": "apps/web/src/components/otis/OtisButton.tsx",
+      "message": "Untranslated copy. Wrap JSX text in <T>, props in gt`…`, and strings outside React in m(msg(…)). See docs/internals/14_i18n.md.",
+      "count": 3
+    },
+    {
+      "rule": "t3code(no-untranslated-copy)",
+      "file": "apps/web/src/components/otis/OtisChrome.tsx",
+      "message": "Untranslated copy. Wrap JSX text in <T>, props in gt`…`, and strings outside React in m(msg(…)). See docs/internals/14_i18n.md.",
+      "count": 11
+    },
+    {
+      "rule": "t3code(no-untranslated-copy)",
+      "file": "apps/web/src/components/preview/AgentBrowserView.tsx",
+      "message": "Untranslated copy. Wrap JSX text in <T>, props in gt`…`, and strings outside React in m(msg(…)). See docs/internals/14_i18n.md.",
+      "count": 7
+    },
+    {
+      "rule": "t3code(no-untranslated-copy)",
+      "file": "apps/web/src/components/sections/SectionPanel.tsx",
+      "message": "Untranslated copy. Wrap JSX text in <T>, props in gt`…`, and strings outside React in m(msg(…)). See docs/internals/14_i18n.md.",
+      "count": 44
+    },
+    {
+      "rule": "t3code(no-untranslated-copy)",
+      "file": "apps/web/src/components/settings/ProviderContinuationSettings.tsx",
+      "message": "Untranslated copy. Wrap JSX text in <T>, props in gt`…`, and strings outside React in m(msg(…)). See docs/internals/14_i18n.md.",
+      "count": 4
+    },
+    {
+      "rule": "t3code(no-untranslated-copy)",
+      "file": "apps/web/src/components/sidebar/SidebarProjectSections.tsx",
+      "message": "Untranslated copy. Wrap JSX text in <T>, props in gt`…`, and strings outside React in m(msg(…)). See docs/internals/14_i18n.md.",
+      "count": 30
+    },
+    {
+      "rule": "t3code(no-untranslated-copy)",
+      "file": "apps/web/src/components/sidebar/SidebarWaitingGroup.tsx",
+      "message": "Untranslated copy. Wrap JSX text in <T>, props in gt`…`, and strings outside React in m(msg(…)). See docs/internals/14_i18n.md.",
+      "count": 4
+    },
+    {
+      "rule": "t3code(no-untranslated-copy)",
+      "file": "apps/web/src/components/sidebar/projectSections.logic.ts",
+      "message": "Untranslated copy. Wrap JSX text in <T>, props in gt`…`, and strings outside React in m(msg(…)). See docs/internals/14_i18n.md.",
+      "count": 2
+    },
+    {
+      "rule": "t3code(no-untranslated-copy)",
+      "file": "apps/web/src/components/spoken/SpokenPage.tsx",
+      "message": "Untranslated copy. Wrap JSX text in <T>, props in gt`…`, and strings outside React in m(msg(…)). See docs/internals/14_i18n.md.",
+      "count": 23
+    },
+    {
+      "rule": "t3code(no-untranslated-copy)",
+      "file": "apps/web/src/components/today/MyClients.tsx",
+      "message": "Untranslated copy. Wrap JSX text in <T>, props in gt`…`, and strings outside React in m(msg(…)). See docs/internals/14_i18n.md.",
+      "count": 15
+    },
+    {
+      "rule": "t3code(no-untranslated-copy)",
+      "file": "apps/web/src/components/today/ReviewAnswer.tsx",
+      "message": "Untranslated copy. Wrap JSX text in <T>, props in gt`…`, and strings outside React in m(msg(…)). See docs/internals/14_i18n.md.",
+      "count": 3
+    },
+    {
+      "rule": "t3code(no-untranslated-copy)",
+      "file": "apps/web/src/components/today/TodayDragonCollection.tsx",
+      "message": "Untranslated copy. Wrap JSX text in <T>, props in gt`…`, and strings outside React in m(msg(…)). See docs/internals/14_i18n.md.",
+      "count": 9
+    },
+    {
+      "rule": "t3code(no-untranslated-copy)",
+      "file": "apps/web/src/components/today/TodayPage.tsx",
+      "message": "Untranslated copy. Wrap JSX text in <T>, props in gt`…`, and strings outside React in m(msg(…)). See docs/internals/14_i18n.md.",
+      "count": 29
+    },
+    {
+      "rule": "t3code(no-untranslated-copy)",
+      "file": "apps/web/src/components/today/todayLogic.ts",
+      "message": "Untranslated copy. Wrap JSX text in <T>, props in gt`…`, and strings outside React in m(msg(…)). See docs/internals/14_i18n.md.",
+      "count": 3
+    },
+    {
+      "rule": "t3code(no-untranslated-copy)",
+      "file": "apps/web/src/components/usage/CodexUsageButton.tsx",
+      "message": "Untranslated copy. Wrap JSX text in <T>, props in gt`…`, and strings outside React in m(msg(…)). See docs/internals/14_i18n.md.",
+      "count": 1
+    },
+    {
+      "rule": "t3code(no-untranslated-copy)",
+      "file": "apps/web/src/components/usage/RepeatedInputPage.tsx",
+      "message": "Untranslated copy. Wrap JSX text in <T>, props in gt`…`, and strings outside React in m(msg(…)). See docs/internals/14_i18n.md.",
+      "count": 23
+    },
+    {
+      "rule": "t3code(no-untranslated-copy)",
+      "file": "apps/web/src/components/usage/RepeatedInputSection.tsx",
+      "message": "Untranslated copy. Wrap JSX text in <T>, props in gt`…`, and strings outside React in m(msg(…)). See docs/internals/14_i18n.md.",
+      "count": 115
+    },
+    {
+      "rule": "t3code(no-untranslated-copy)",
+      "file": "apps/web/src/components/usage/TokenBudgetPanel.tsx",
+      "message": "Untranslated copy. Wrap JSX text in <T>, props in gt`…`, and strings outside React in m(msg(…)). See docs/internals/14_i18n.md.",
+      "count": 48
+    },
+    {
+      "rule": "t3code(no-untranslated-copy)",
+      "file": "apps/web/src/components/usage/UsageActivityPanel.tsx",
+      "message": "Untranslated copy. Wrap JSX text in <T>, props in gt`…`, and strings outside React in m(msg(…)). See docs/internals/14_i18n.md.",
+      "count": 28
+    },
+    {
+      "rule": "t3code(no-untranslated-copy)",
+      "file": "apps/web/src/components/usage/UsageCycleComparison.tsx",
+      "message": "Untranslated copy. Wrap JSX text in <T>, props in gt`…`, and strings outside React in m(msg(…)). See docs/internals/14_i18n.md.",
+      "count": 42
+    },
+    {
+      "rule": "t3code(no-untranslated-copy)",
+      "file": "apps/web/src/components/usage/UsageLimitCards.tsx",
+      "message": "Untranslated copy. Wrap JSX text in <T>, props in gt`…`, and strings outside React in m(msg(…)). See docs/internals/14_i18n.md.",
+      "count": 10
+    },
+    {
+      "rule": "t3code(no-untranslated-copy)",
+      "file": "apps/web/src/components/usage/UsageModelHourlyChart.tsx",
+      "message": "Untranslated copy. Wrap JSX text in <T>, props in gt`…`, and strings outside React in m(msg(…)). See docs/internals/14_i18n.md.",
+      "count": 12
+    },
+    {
+      "rule": "t3code(no-untranslated-copy)",
+      "file": "apps/web/src/components/usage/UsageModelTracker.tsx",
+      "message": "Untranslated copy. Wrap JSX text in <T>, props in gt`…`, and strings outside React in m(msg(…)). See docs/internals/14_i18n.md.",
+      "count": 15
+    },
+    {
+      "rule": "t3code(no-untranslated-copy)",
+      "file": "apps/web/src/components/usage/UsageMonitorSettings.tsx",
+      "message": "Untranslated copy. Wrap JSX text in <T>, props in gt`…`, and strings outside React in m(msg(…)). See docs/internals/14_i18n.md.",
+      "count": 11
+    },
+    {
+      "rule": "t3code(no-untranslated-copy)",
+      "file": "apps/web/src/components/usage/UsagePaceChart.tsx",
+      "message": "Untranslated copy. Wrap JSX text in <T>, props in gt`…`, and strings outside React in m(msg(…)). See docs/internals/14_i18n.md.",
+      "count": 126
+    },
+    {
+      "rule": "t3code(no-untranslated-copy)",
+      "file": "apps/web/src/components/usage/UsagePrompts.tsx",
+      "message": "Untranslated copy. Wrap JSX text in <T>, props in gt`…`, and strings outside React in m(msg(…)). See docs/internals/14_i18n.md.",
+      "count": 38
+    },
+    {
+      "rule": "t3code(no-untranslated-copy)",
+      "file": "apps/web/src/components/usage/UsagePublicResets.tsx",
+      "message": "Untranslated copy. Wrap JSX text in <T>, props in gt`…`, and strings outside React in m(msg(…)). See docs/internals/14_i18n.md.",
+      "count": 22
+    },
+    {
+      "rule": "t3code(no-untranslated-copy)",
+      "file": "apps/web/src/components/usage/UsageQuotaCharts.tsx",
+      "message": "Untranslated copy. Wrap JSX text in <T>, props in gt`…`, and strings outside React in m(msg(…)). See docs/internals/14_i18n.md.",
+      "count": 17
+    },
+    {
+      "rule": "t3code(no-untranslated-copy)",
+      "file": "apps/web/src/components/usage/UsageResetHistory.tsx",
+      "message": "Untranslated copy. Wrap JSX text in <T>, props in gt`…`, and strings outside React in m(msg(…)). See docs/internals/14_i18n.md.",
+      "count": 15
+    },
+    {
+      "rule": "t3code(no-untranslated-copy)",
+      "file": "apps/web/src/components/usage/UsageResetPage.tsx",
+      "message": "Untranslated copy. Wrap JSX text in <T>, props in gt`…`, and strings outside React in m(msg(…)). See docs/internals/14_i18n.md.",
+      "count": 31
+    },
+    {
+      "rule": "t3code(no-untranslated-copy)",
+      "file": "apps/web/src/components/usage/UsageRunwayPlanner.tsx",
+      "message": "Untranslated copy. Wrap JSX text in <T>, props in gt`…`, and strings outside React in m(msg(…)). See docs/internals/14_i18n.md.",
+      "count": 52
+    },
+    {
+      "rule": "t3code(no-untranslated-copy)",
+      "file": "apps/web/src/components/usage/UsageValueHistory.tsx",
+      "message": "Untranslated copy. Wrap JSX text in <T>, props in gt`…`, and strings outside React in m(msg(…)). See docs/internals/14_i18n.md.",
+      "count": 7
+    },
+    {
+      "rule": "t3code(no-untranslated-copy)",
+      "file": "apps/web/src/components/usage/repeatedInputPresentation.ts",
+      "message": "Untranslated copy. Wrap JSX text in <T>, props in gt`…`, and strings outside React in m(msg(…)). See docs/internals/14_i18n.md.",
+      "count": 6
+    },
+    {
+      "rule": "t3code(no-untranslated-copy)",
+      "file": "apps/web/src/components/usage/usageLimitWindows.ts",
+      "message": "Untranslated copy. Wrap JSX text in <T>, props in gt`…`, and strings outside React in m(msg(…)). See docs/internals/14_i18n.md.",
+      "count": 4
+    },
+    {
+      "rule": "t3code(no-untranslated-copy)",
+      "file": "apps/web/src/components/usage/usageTokenBudget.ts",
+      "message": "Untranslated copy. Wrap JSX text in <T>, props in gt`…`, and strings outside React in m(msg(…)). See docs/internals/14_i18n.md.",
+      "count": 4
+    },
+    {
+      "rule": "t3code(no-untranslated-copy)",
+      "file": "apps/web/src/connectLinks.ts",
+      "message": "Untranslated copy. Wrap JSX text in <T>, props in gt`…`, and strings outside React in m(msg(…)). See docs/internals/14_i18n.md.",
+      "count": 7
+    },
+    {
+      "rule": "t3code(no-untranslated-copy)",
+      "file": "apps/web/src/lib/plainError.ts",
+      "message": "Untranslated copy. Wrap JSX text in <T>, props in gt`…`, and strings outside React in m(msg(…)). See docs/internals/14_i18n.md.",
+      "count": 8
+    },
+    {
+      "rule": "t3code(no-untranslated-copy)",
+      "file": "apps/web/src/routes/_chat.section.$sectionId.tsx",
+      "message": "Untranslated copy. Wrap JSX text in <T>, props in gt`…`, and strings outside React in m(msg(…)). See docs/internals/14_i18n.md.",
+      "count": 1
+    },
+    {
+      "rule": "t3code(no-untranslated-copy)",
+      "file": "apps/web/src/routes/_chat.spoken.tsx",
+      "message": "Untranslated copy. Wrap JSX text in <T>, props in gt`…`, and strings outside React in m(msg(…)). See docs/internals/14_i18n.md.",
+      "count": 5
+    },
+    {
+      "rule": "t3code(no-untranslated-copy)",
+      "file": "apps/web/src/voice/callStatus.ts",
+      "message": "Untranslated copy. Wrap JSX text in <T>, props in gt`…`, and strings outside React in m(msg(…)). See docs/internals/14_i18n.md.",
+      "count": 4
+    },
+    {
+      "rule": "t3code(no-untranslated-copy)",
+      "file": "packages/client-runtime/src/resetCheckPresentation.ts",
+      "message": "Untranslated copy. Wrap JSX text in <T>, props in gt`…`, and strings outside React in m(msg(…)). See docs/internals/14_i18n.md.",
+      "count": 1
+    },
+    {
+      "rule": "t3code(no-untranslated-copy)",
+      "file": "packages/client-runtime/src/usageRefresh.ts",
+      "message": "Untranslated copy. Wrap JSX text in <T>, props in gt`…`, and strings outside React in m(msg(…)). See docs/internals/14_i18n.md.",
+      "count": 3
+    }
+  ]
+}

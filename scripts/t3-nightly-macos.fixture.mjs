@@ -664,8 +664,14 @@ NodeTest.test(
     const { result, commands } = await scenario("elora-only");
     NodeAssert.equal(result.result, "landed", result.reason);
     const index = (arg) => commands.findIndex(([, args]) => args.includes(arg));
+    const checker = NodePath.join(import.meta.dirname, "t3-nightly-lint.mjs");
     NodeAssert.ok(index("--frozen-lockfile") < index("typecheck"));
+    NodeAssert.ok(index("typecheck") < index(checker));
+    NodeAssert.ok(index(checker) < index("check:changed"));
     NodeAssert.ok(index("check:changed") < index("--build-only"));
+    NodeAssert.ok(
+      commands.some(([, args]) => args.includes("--build-only") && args.includes(checker)),
+    );
     NodeAssert.ok(index("--build-only") < index("update-ref"));
     NodeAssert.ok(index("update-ref") < index("deploy"));
     NodeAssert.ok(

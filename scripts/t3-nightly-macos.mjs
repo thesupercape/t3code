@@ -705,13 +705,16 @@ export async function runMacNightly(input, io = {}) {
       }
     }
     run(config.vp, ["run", "typecheck"]);
-    run(config.vp, ["check"]);
+    const nightlyChecker = NodePath.join(import.meta.dirname, "t3-nightly-lint.mjs");
+    if (eloraOnly) run(config.node, [nightlyChecker, config.vp]);
+    else run(config.vp, ["check"]);
     const suites = [...new Set([...config.focusedTests, "scripts/t3-nightly-controller.test.mjs"])];
     git("ls-files", "--error-unmatch", "--", ...suites);
     run(config.vp, ["test", "run", ...suites]);
     run(config.node, [
       "--test",
       NodePath.join(repository, "scripts/t3-nightly-macos.fixture.mjs"),
+      NodePath.join(repository, "scripts/t3-nightly-lint.fixture.mjs"),
       NodePath.join(repository, "scripts/t3-nightly-resolver.fixture.mjs"),
       NodePath.join(repository, "scripts/t3-nightly-web-proof.fixture.mjs"),
     ]);
@@ -747,6 +750,7 @@ export async function runMacNightly(input, io = {}) {
       NodePath.join(root, "build-logs"),
       "--artifact-dir",
       NodePath.join(directory, "artifact"),
+      ...(eloraOnly ? ["--nightly-checker", nightlyChecker] : []),
     ]);
     if (io.stage) await io.stage(directory, committed);
     else {

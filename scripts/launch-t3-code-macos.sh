@@ -14,7 +14,7 @@ DRY_RUN=0; PREPARE_ONLY=0; BUILD_ONLY=0; SKIP_BUILD=0
 HEADLESS_ROLLBACK=0
 RUN_ID=""; RUN_DIR=""; LOG_PATH=/dev/null; STATE_PATH=""; STAGED_APP=""; PREVIOUS_APP=""
 EXPECTED_ENVIRONMENT_ID=""
-VP_PATH=""; declare -a OWNED_PIDS=()
+VP_PATH=""; NIGHTLY_CHECKER=""; declare -a OWNED_PIDS=()
 STORAGE_HELPER="$(dirname -- "${BASH_SOURCE[0]}")/macos-storage.py"
 release_recovery() {
   /usr/bin/python3 "$ROOT/scripts/macos-release-supervisor.py" "$@"
@@ -63,6 +63,7 @@ Usage: launch-t3-code-macos.sh --expected-commit <full-sha> --backup-root <dir> 
   --dry-run                 Validate/print only; no writes, builds, or process stops.
   --prepare-only            Locked install, checks, and build; no app install.
   --build-only              Prepare and package macOS artifact; no app install/launch.
+  --nightly-checker <path>   Use the pinned repository checker for a nightly build-only run.
   --source-root <dir>       Source checkout (default: this repository).
   --expected-branch <name>  Exact branch (default: feat/t3-workers-prototype).
   --expected-commit <sha>   Required exact 40-character source commit.
@@ -89,6 +90,7 @@ while [[ "$#" -gt 0 ]]; do
   case "$1" in
     --dry-run) DRY_RUN=1; shift;; --prepare-only) PREPARE_ONLY=1; shift;;
     --build-only) BUILD_ONLY=1; shift;; --skip-build) SKIP_BUILD=1; shift;;
+    --nightly-checker) NIGHTLY_CHECKER="$(need "$1" "${2:-}")"; shift 2;;
     --headless-rollback) HEADLESS_ROLLBACK=1; shift;;
     --source-root) SOURCE_ROOT="$(need "$1" "${2:-}")"; shift 2;;
     --expected-branch) EXPECTED_BRANCH="$(need "$1" "${2:-}")"; shift 2;;
@@ -148,6 +150,10 @@ validate() {
   if [[ "$PREPARE_ONLY" -eq 0 && "$BUILD_ONLY" -eq 0 ]]; then
     [[ -n "$BACKUP_ROOT" ]] || fail "deployment requires explicit --backup-root"
   fi
+  if [[ -n "$NIGHTLY_CHECKER" ]]; then
+    [[ "$BUILD_ONLY" -eq 1 && "$SKIP_BUILD" -eq 0 && "$NIGHTLY_CHECKER" == /* ]] || fail "expected a pinned checker for a nightly build"
+    real_file "$NIGHTLY_CHECKER" "nightly checker"
+  fi
 }
 
 vp_run() {
@@ -163,7 +169,16 @@ prepare() {
   export VITE_OTIS_ENABLED=false VITE_OTIS_CALL_ENABLED=false
   [[ "$SKIP_BUILD" -eq 1 ]] && { plan "Skipping locked install/check/build (--skip-build)."; return; }
   vp_run "frozen dependency install" install --frozen-lockfile
-  vp_run "workspace typecheck" run typecheck; vp_run "repository checks" check; vp_run "desktop/server build" run build:desktop
+  vp_run "workspace typecheck" run typecheck
+  if [[ -n "$NIGHTLY_CHECKER" ]]; then
+    plan "RUN nightly repository checks: (cd $SOURCE_ROOT && node $NIGHTLY_CHECKER $VP_PATH)"
+    if [[ "$DRY_RUN" -eq 0 ]]; then
+      (cd "$SOURCE_ROOT" && node "$NIGHTLY_CHECKER" "$VP_PATH") >>"$LOG_PATH" 2>&1 || fail "nightly repository checks failed; see $LOG_PATH"
+    fi
+  else
+    vp_run "repository checks" check
+  fi
+  vp_run "desktop/server build" run build:desktop
 }
 dirs() {
   RUN_ID="$(date -u +%Y%m%d-%H%M%S)-$$"; [[ -n "$ARTIFACT_DIR" ]] || ARTIFACT_DIR="${TMPDIR:-/tmp}/t3code-macos-artifacts-$RUN_ID"
