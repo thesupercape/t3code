@@ -38,6 +38,16 @@ class EloraNightlyTests(unittest.TestCase):
             command.assert_not_called()
             versions.assert_not_called()
 
+    def test_nightly_accepts_local_host_name_when_mdns_hostname_drifts(self):
+        home = Path("/Users/christinesmith")
+        current = dict(hostname="Elora-Mavis.local", home=str(home))
+        account = SimpleNamespace(pw_name=home.name)
+        with patch.object(host.socket, "gethostname", return_value="Elora-Mavis-2.local"),              patch.object(host, "local_host_name", return_value="Elora-Mavis"),              patch.object(host.Path, "home", return_value=home),              patch.object(host.pwd, "getpwuid", return_value=account):
+            host.require_host_identity(current)
+        with patch.object(host.socket, "gethostname", return_value="Elora-Mavis-2.local"),              patch.object(host, "local_host_name", return_value="Other-Mac"),              patch.object(host.Path, "home", return_value=home),              patch.object(host.pwd, "getpwuid", return_value=account):
+            with self.assertRaisesRegex(host.guard.Hold, "host identity changed"):
+                host.require_host_identity(current)
+
     def test_recent_hid_and_low_battery_hold_but_unreadable_power_fails(self):
         for power, idle, reason in [
             ("Now drawing from 'AC Power'\n100%; charged;", 1199, "at the Mac"),
@@ -50,12 +60,14 @@ class EloraNightlyTests(unittest.TestCase):
         self.assertEqual(host.power_and_hid("Now drawing from 'Battery Power'\n40%; discharging;",
                                             '"HIDIdleTime" = 1201000000000')["idleSeconds"], 1201)
 
-    def test_live_exec_only_counts_other_job_and_ignores_daemons(self):
-        table = "10 10 S codex\n11 11 S /bin/codex\n12 12 S /bin/codex\n13 13 Z codex\n14 14 S /bin/afplay"
-        cmds = {11: "/bin/codex exec -m example", 12: "/bin/codex app-server daemon run"}
+    def test_live_exec_only_counts_other_job_and_ignores_daemons_and_stopped(self):
+        table = "10 10 S codex\n11 11 S /bin/codex\n12 12 S /bin/codex\n13 13 Z codex\n14 14 S /bin/afplay\n15 15 TN /bin/codex"
+        cmds = {11: "/bin/codex exec -m example", 12: "/bin/codex app-server daemon run", 15: "/bin/codex exec -m stopped"}
         agents, audio = host.working_processes(table, 10, lambda pid: cmds[pid])
         self.assertEqual(agents, 1)
         self.assertTrue(audio)
+        with self.assertRaisesRegex(host.QuietHold, "Zoom meeting"):
+            host.working_processes("20 20 S /Applications/zoom.us.app/Contents/Frameworks/CptHost.app/Contents/MacOS/CptHost", 10, lambda pid: "")
 
     def test_concurrent_guarded_installer_holds_without_counting_its_own_group(self):
         rows = "10 10 S /bin/bash\n20 20 S /bin/bash"
@@ -87,7 +99,9 @@ class EloraNightlyTests(unittest.TestCase):
                 ("listening", 990, [dashboard("busy", at=900), dashboard("busy", version="old")],
                  {}, None, ""),
                 ("listening", 960, [], {}, host.guard.Hold, "heartbeat"),
-                ("paused", 990, [], {}, host.guard.Hold, "listening"),
+                ("paused", 990, [], {}, None, ""),
+                ("paused", 960, [], {}, host.guard.Hold, "heartbeat"),
+                ("error", 990, [], {}, host.guard.Hold, "listening"),
                 (None, 990, [], {}, host.guard.Hold, "listener"),
             ]:
                 with self.subTest(state=state, at=at, pages=pages, flags=flags):

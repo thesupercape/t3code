@@ -59,8 +59,10 @@ def working_processes(rows, own_group, arguments):
     for row in rows.splitlines():
         pid, group, state, comm = row.split(None, 3)
         name = Path(comm).name
-        if int(group) == own_group or "Z" in state:
+        if int(group) == own_group or "Z" in state or "T" in state:
             continue
+        if name == "CptHost":
+            raise QuietHold("a Zoom meeting is in progress")
         if name in {"afplay", "say", "private-audio-player"}:
             audio = True
         if name not in {"codex", "claude", "bash"}:
@@ -99,7 +101,7 @@ def deck_listener_quiet(home):
                   "Deck listener heartbeat unavailable or stale")
     if state == "hearing" or listener.get("hearing") is True:
         raise QuietHold("the Deck is hearing speech")
-    guard.require(state == "listening", "Deck listener has not confirmed listening")
+    guard.require(state in ("listening", "paused"), "Deck listener has not confirmed listening or paused")
 
     # The dashboard can report active capture between native listener heartbeats.
     try:
@@ -121,9 +123,28 @@ def deck_listener_quiet(home):
             raise QuietHold("the Deck is hearing speech or recording")
 
 
+def local_host_name():
+    try:
+        result = subprocess.run(["/usr/sbin/scutil", "--get", "LocalHostName"],
+                                capture_output=True, text=True, check=False)
+        return result.stdout.strip() if result.returncode == 0 else ""
+    except OSError:
+        return ""
+
+
+def host_matches(expected):
+    if socket.gethostname() == expected:
+        return True
+    if expected.endswith(".local"):
+        local = local_host_name()
+        if local and local == expected[:-len(".local")]:
+            return True
+    return False
+
+
 def require_host_identity(host):
     home = host["home"]
-    guard.require(socket.gethostname() == host["hostname"] and str(Path.home()) == home
+    guard.require(host_matches(host["hostname"]) and str(Path.home()) == home
                   and pwd.getpwuid(os.getuid()).pw_name == Path(home).name,
                   "nightly host identity changed")
 
