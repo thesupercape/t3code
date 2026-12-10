@@ -52,15 +52,24 @@ export function nightlyPlist(config, configPath) {
     config.branch,
   ];
   const log = NodePath.join(config.artifactRoot, "launchd.log");
+  const home = config.elora?.home ?? NodeOS.homedir();
+  const path = [
+    NodePath.dirname(config.node),
+    NodePath.dirname(config.vp),
+    NodePath.join(home, ".local/bin"),
+    NodePath.join(home, ".cargo/bin"),
+    "/usr/bin:/bin:/usr/sbin:/sbin",
+  ].join(":");
   return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
 <key>Label</key><string>${nightlyLabel}</string>
 <key>ProgramArguments</key><array>${args.map((arg) => `<string>${escape(arg)}</string>`).join("")}</array>
-<key>WorkingDirectory</key><string>${escape(config.elora?.home ?? NodeOS.homedir())}</string>
+<key>WorkingDirectory</key><string>${escape(home)}</string>
 <key>StartCalendarInterval</key><dict><key>Hour</key><integer>3</integer><key>Minute</key><integer>30</integer></dict>
 <key>ProcessType</key><string>Background</string>
-<key>EnvironmentVariables</key><dict><key>PATH</key><string>${escape(`${NodePath.dirname(config.node)}:${NodePath.dirname(config.vp)}:${NodePath.join(config.elora?.home ?? NodeOS.homedir(), ".cargo/bin")}:/usr/bin:/bin:/usr/sbin:/sbin`)}</string></dict>
+<key>Nice</key><integer>19</integer>
+<key>EnvironmentVariables</key><dict><key>PATH</key><string>${escape(path)}</string></dict>
 <key>StandardOutPath</key><string>${escape(log)}</string>
 <key>StandardErrorPath</key><string>${escape(log)}</string>
 </dict></plist>\n`;

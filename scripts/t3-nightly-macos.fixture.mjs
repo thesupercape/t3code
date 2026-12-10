@@ -37,7 +37,9 @@ async function scenario(kind, review) {
     vp: "/vp",
     stopRoot: "/Users/christinesmith/Codex_Workroom/task_evidence/otis-control",
     focusedTests: ["scripts/deploy-macos-backend.test.ts"],
-    ...(kind === "prepare" ? { maintenanceMode: "prepare-only" } : {}),
+    ...(["prepare", "elora-conflict-prepare"].includes(kind)
+      ? { maintenanceMode: "prepare-only" }
+      : {}),
     ...(isolated
       ? {
           repository: "/Users/christinesmith/Developer/t3code/.git",
@@ -165,11 +167,14 @@ async function scenario(kind, review) {
           return ok();
         }
         merging = true;
-        unresolved = kind.startsWith("conflict");
-        return { code: unresolved || kind === "merge-error" ? 1 : 0, text: "" };
+        unresolved = kind.startsWith("conflict") || kind.startsWith("elora-conflict");
+        return {
+          code: unresolved || ["merge-error", "elora-merge-error"].includes(kind) ? 1 : 0,
+          text: "",
+        };
       }
       if (args[0] === "diff" && args.includes("--diff-filter=U"))
-        return ok(unresolved ? "apps/server/src/example.ts\0" : "");
+        return ok(unresolved ? "apps/server/src/example.ts\0scripts/another.mjs\0" : "");
       if (args[0] === "add") {
         unresolved = false;
         return ok();
@@ -193,7 +198,7 @@ async function scenario(kind, review) {
       return ok();
     }
     if (exe === "/usr/bin/python3" && args[3] === "idle")
-      return kind === "elora-busy"
+      return ["elora-busy", "elora-conflict-prepare"].includes(kind)
         ? { code: 75, text: "2 active agents" }
         : ok('{"admitted":true}');
     if (exe === "/vp" && args[0] === "install" && kind === "elora-deps")
@@ -319,6 +324,12 @@ async function scenario(kind, review) {
       head,
       merging,
       persistedSwaps,
+      receipt: JSON.parse(
+        NodeFS.readFileSync(
+          NodePath.join(result.directory, isolated ? "journal.json" : "result.json"),
+          "utf8",
+        ),
+      ),
       prior: priorPath ? JSON.parse(NodeFS.readFileSync(priorPath, "utf8")) : null,
     };
   } finally {
@@ -580,24 +591,127 @@ NodeTest.test(
   },
 );
 
-NodeTest.test("launchd uses the canonical controller at 03:30 without a model or RunAtLoad", () => {
-  const text = nightlyPlist(
-    {
-      repository: "/Users/christinesmith/Developer/t3code/.git",
-      branch: "christine/guarded-continuations-sol",
-      node: "/node",
-      vp: "/vp",
-      artifactRoot: "/private",
-    },
+NodeTest.test(
+  "launchd schedules the pinned controller at 2:30 AM Central with low priority",
+  () => {
+    const text = nightlyPlist(
+      {
+        repository: "/Users/christinesmith/Developer/t3code/.git",
+        branch: "christine/guarded-continuations-sol",
+        node: "/node",
+        vp: "/vp",
+        artifactRoot: "/private",
+      },
+      "/private/config.json",
+    );
+    NodeAssert.match(text, /<integer>3<\/integer>.*<integer>30<\/integer>/s);
+    NodeAssert.match(text, /refs\/heads\//);
+    NodeAssert.match(text, /scripts\/t3-nightly-macos-lock\.py/);
+    NodeAssert.match(text, /christine\/guarded-continuations-sol<\/string>/);
+    NodeAssert.match(text, /<key>ProcessType<\/key><string>Background<\/string>/);
+    NodeAssert.match(text, /<key>Nice<\/key><integer>19<\/integer>/);
+    NodeAssert.match(text, /\.cargo\/bin/);
+    NodeAssert.doesNotMatch(text, /RunAtLoad|codex exec|claude|speak|say/);
+  },
+);
+
+NodeTest.test("the LaunchAgent PATH finds the user-installed Claude CLI", (t) => {
+  const home = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "nightly-launch-agent-"));
+  t.after(() => NodeFS.rmSync(home, { recursive: true, force: true }));
+  const bin = NodePath.join(home, ".local/bin");
+  NodeFS.mkdirSync(bin, { recursive: true });
+  const executable = NodePath.join(bin, "claude");
+  NodeFS.writeFileSync(executable, "#!/bin/sh\nprintf 'fixture Claude version\\n'\n", {
+    mode: 0o700,
+  });
+  const plist = nightlyPlist(
+    { node: "/node", vp: "/vp", artifactRoot: "/private", elora: { home } },
     "/private/config.json",
   );
-  NodeAssert.match(text, /<integer>3<\/integer>.*<integer>30<\/integer>/s);
-  NodeAssert.match(text, /refs\/heads\//);
-  NodeAssert.match(text, /scripts\/t3-nightly-macos-lock\.py/);
-  NodeAssert.match(text, /christine\/guarded-continuations-sol<\/string>/);
-  NodeAssert.match(text, /<key>ProcessType<\/key><string>Background<\/string>/);
-  NodeAssert.match(text, /\.cargo\/bin/);
-  NodeAssert.doesNotMatch(text, /RunAtLoad|codex exec|claude|speak|say/);
+  const path = plist.match(/<key>PATH<\/key><string>([^<]+)<\/string>/)[1];
+  const proc = NodeChildProcess.spawnSync("claude", ["--version"], {
+    encoding: "utf8",
+    env: { PATH: path },
+  });
+  NodeAssert.equal(proc.status, 0, proc.error?.message);
+  NodeAssert.equal(proc.stdout.trim(), "fixture Claude version");
+});
+
+NodeTest.test(
+  "Elora aborts verified conflicts, records them, and builds the exact fork tip",
+  async () => {
+    const { result, commands, head, merging, receipt } = await scenario("elora-conflict");
+    NodeAssert.equal(result.result, "landed", result.reason);
+    NodeAssert.deepEqual(receipt.upstreamSync, {
+      upstream: "3".repeat(40),
+      conflicts: 2,
+      reason: "upstream sync deferred: 2 conflicts",
+    });
+    NodeAssert.equal(head, fixtureBase);
+    NodeAssert.equal(merging, false);
+    NodeAssert.equal(receipt.swaps.elora.phase, "accepted");
+    NodeAssert.deepEqual(pickCommandOrder(commands), [
+      "abort",
+      "typecheck",
+      "lint",
+      "focused",
+      "build",
+      "deploy",
+    ]);
+    const build = commands.find(([, args]) => args.includes("--build-only"))[1];
+    NodeAssert.equal(build[build.indexOf("--expected-commit") + 1], fixtureBase);
+    NodeAssert.ok(!commands.some(([exe, args]) => exe === "resolver" || args[0] === "commit"));
+  },
+);
+
+function pickCommandOrder(commands) {
+  return commands.flatMap(([exe, args]) => {
+    if (args[0] === "merge" && args[1] === "--abort") return ["abort"];
+    if (args.includes("typecheck")) return ["typecheck"];
+    if (args[0]?.endsWith("/t3-nightly-lint.mjs")) return ["lint"];
+    if (exe === "/vp" && args[0] === "test") return ["focused"];
+    if (args.includes("--build-only")) return ["build"];
+    if (exe === "/usr/bin/python3" && args[3] === "deploy") return ["deploy"];
+    return [];
+  });
+}
+
+NodeTest.test("Elora still commits a clean upstream merge and packages that commit", async () => {
+  const { result, commands, head, receipt } = await scenario("elora-only");
+  NodeAssert.equal(result.result, "landed", result.reason);
+  NodeAssert.equal(head, candidate);
+  NodeAssert.equal(receipt.upstreamSync, undefined);
+  NodeAssert.ok(commands.some(([exe, args]) => exe === "git" && args[0] === "commit"));
+  NodeAssert.ok(!commands.some(([exe, args]) => exe === "resolver" || args.includes("--abort")));
+  const build = commands.find(([, args]) => args.includes("--build-only"))[1];
+  NodeAssert.equal(build[build.indexOf("--expected-commit") + 1], candidate);
+});
+
+NodeTest.test("Elora holds on an unverified merge failure", async () => {
+  const { result, commands } = await scenario("elora-merge-error");
+  NodeAssert.equal(result.result, "failed");
+  NodeAssert.match(result.reason, /without verified conflicts/);
+  NodeAssert.equal(result.upstreamSync, undefined);
+  NodeAssert.ok(!commands.some(([, args]) => args.includes("--build-only")));
+});
+
+NodeTest.test("Elora prepare-only records an idle hold and builds without installing", async () => {
+  const { result, commands, receipt } = await scenario("elora-conflict-prepare");
+  NodeAssert.equal(result.result, "prepared", result.reason);
+  NodeAssert.equal(receipt.upstreamSync.conflicts, 2);
+  NodeAssert.deepEqual(receipt.prepareIdleHolds, Array(4).fill("2 active agents"));
+  NodeAssert.deepEqual(pickCommandOrder(commands), [
+    "abort",
+    "typecheck",
+    "lint",
+    "focused",
+    "build",
+  ]);
+  NodeAssert.ok(
+    !commands.some(([, args]) =>
+      ["capture", "update-ref", "deploy"].some((op) => args.includes(op)),
+    ),
+  );
 });
 
 NodeTest.test("Elora builds from the combined branch and installs only on Elora", async () => {
@@ -802,11 +916,7 @@ NodeTest.test(
           git,
           run,
         });
-        NodeAssert.equal(
-          commands.some(([exe]) => exe === "resolver"),
-          !usable,
-          result.reason,
-        );
+        NodeAssert.ok(!commands.some(([exe]) => exe === "resolver"), result.reason);
         if (usable) {
           NodeAssert.equal(result.result, "landed", result.reason);
           NodeAssert.equal(result.reviewedMerge.commit, commit);
@@ -822,8 +932,12 @@ NodeTest.test(
             commands.some(([, args]) => args[0] === "read-tree"),
             false,
           );
-          NodeAssert.ok(git("ls-files", "-u"));
-          NodeAssert.equal(git("rev-parse", "MERGE_HEAD"), fetched);
+          NodeAssert.equal(result.result, "landed", result.reason);
+          NodeAssert.equal(result.upstreamSync.upstream, fetched);
+          NodeAssert.equal(result.upstreamSync.conflicts, 1);
+          NodeAssert.equal(git("rev-parse", "HEAD"), base);
+          NodeAssert.equal(git("status", "--porcelain"), "");
+          NodeAssert.equal(run(["rev-parse", "--verify", "MERGE_HEAD"]).code, 128);
         }
       });
     }

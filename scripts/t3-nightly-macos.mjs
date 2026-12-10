@@ -330,6 +330,16 @@ export async function runMacNightly(input, io = {}) {
             .map(quote)
             .join(" "),
         );
+  const checkEloraIdle = () => {
+    try {
+      host("elora", "idle");
+    } catch (error) {
+      // Prepare-only never swaps an app. Preserve the observed hold in its receipt.
+      if (!eloraOnly || !prepareOnly || !error.admissionHold) throw error;
+      (ledger.prepareIdleHolds ??= []).push(error.message);
+      saveLedger();
+    }
+  };
   const transferControls = () => {
     if (eloraOnly) return;
     const local = NodePath.join(directory, "control");
@@ -432,7 +442,7 @@ export async function runMacNightly(input, io = {}) {
       )
         throw Error("The pinned nightly base differs from the release branch.");
       git("merge-base", "--is-ancestor", "29daa650819f8f1f7ca0f74e8cb3e8abb1f6b3c9", base);
-      host("elora", "idle");
+      checkEloraIdle();
     }
     if (branch === combinedBranch) git("merge-base", "--is-ancestor", combinedBase, base);
     if (!eloraOnly) {
@@ -621,8 +631,8 @@ export async function runMacNightly(input, io = {}) {
           git("rev-parse", "HEAD") !== base
         )
           throw Error("The owned merge failed without verified conflicts.");
-        if (workspace) host("elora", "idle");
-        captureHosts();
+        if (workspace) checkEloraIdle();
+        if (!prepareOnly) captureHosts();
         const reviewed = eloraOnly && workspace && findReviewedMerge(base, upstream, execute);
         if (reviewed) {
           ledger.reviewedMerge = reviewed;
@@ -640,6 +650,22 @@ export async function runMacNightly(input, io = {}) {
           git("read-tree", "--reset", "-u", reviewed.tree);
           if (git("write-tree") !== reviewed.tree)
             throw Error("The restored index differs from the reviewed merge tree.");
+        } else if (eloraOnly) {
+          git("merge", "--abort");
+          if (
+            git("rev-parse", "HEAD") !== base ||
+            git("branch", "--show-current") !== expectedBranch ||
+            git("status", "--porcelain", "--untracked-files=normal") ||
+            execute("git", ["rev-parse", "-q", "--verify", "MERGE_HEAD"]).code !== 1
+          )
+            throw Error("Aborting the upstream merge did not restore the clean fork checkout.");
+          mergeOwned = false;
+          ledger.upstreamSync = {
+            upstream,
+            conflicts: conflicts.length,
+            reason: `upstream sync deferred: ${conflicts.length} conflicts`,
+          };
+          saveLedger();
         } else {
           resolverMayBeRunning = true;
           setStep("resolve upstream merge conflicts");
@@ -663,19 +689,21 @@ export async function runMacNightly(input, io = {}) {
                 `The merge resolver ${ledger.resolver.status} (exit ${ledger.resolver.code ?? "unknown"}).`,
             );
         }
-        if (
-          git("rev-parse", "HEAD") !== base ||
-          git("branch", "--show-current") !== expectedBranch ||
-          git("rev-parse", "MERGE_HEAD") !== upstream ||
-          git("ls-files", "--others", "--exclude-standard")
-        )
-          throw Error("The conflict resolver changed source ownership or left untracked files.");
-        if (!reviewed?.tree) git("add", "--update");
-        if (git("diff", "--name-only", "--diff-filter=U") || git("diff", "--name-only"))
-          throw Error("The conflict resolver left unresolved or unstaged changes.");
+        if (mergeOwned) {
+          if (
+            git("rev-parse", "HEAD") !== base ||
+            git("branch", "--show-current") !== expectedBranch ||
+            git("rev-parse", "MERGE_HEAD") !== upstream ||
+            git("ls-files", "--others", "--exclude-standard")
+          )
+            throw Error("The conflict resolver changed source ownership or left untracked files.");
+          if (!reviewed?.tree) git("add", "--update");
+          if (git("diff", "--name-only", "--diff-filter=U") || git("diff", "--name-only"))
+            throw Error("The conflict resolver left unresolved or unstaged changes.");
+        }
       }
     }
-    if (workspace) host("elora", "idle");
+    if (workspace) checkEloraIdle();
     // The launchd PATH includes vp but omits the pnpm directory managed by Vite+.
     const pnpmBin = cachedPnpmBin(config.vp, repository);
     if (pnpmBin) env.PATH = `${pnpmBin}:${env.PATH}`;
@@ -738,7 +766,7 @@ export async function runMacNightly(input, io = {}) {
     committed = git("rev-parse", "HEAD");
     ledger.commit = committed;
     transferControls();
-    if (workspace) host("elora", "idle");
+    if (workspace) checkEloraIdle();
     run("/bin/bash", [
       NodePath.join(repository, "scripts/launch-t3-code-macos.sh"),
       "--build-only",
