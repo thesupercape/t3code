@@ -884,6 +884,8 @@ export const make = Effect.gen(function* () {
           )
           .map((request) => request.id),
       );
+      // Past this point nothing belongs to a run this pass cut: the rest ends leftover state.
+      const cutRunEventCount = events.length;
       const cancelledStaleNodeIds = new Set<string>();
       for (const item of projection.turnItems ?? []) {
         if (item.runId !== null && recoveredNonterminalRunIds.has(item.runId)) {
@@ -1126,7 +1128,9 @@ export const make = Effect.gen(function* () {
             threadId: projection.thread.id,
             commandType: "provider-runtime.reconcile",
             acceptedAt: now,
-            events,
+            events: events.map((event, index) =>
+              index < cutRunEventCount ? event : { ...event, cleanup: true as const },
+            ),
             effects,
             cancelUnsettledEffects: {
               effectTypes: EffectOutbox.PROCESS_BOUND_EFFECT_TYPES,

@@ -215,6 +215,8 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
   };
 
   const handleCopy = (resolveValue: () => Promise<string>, title: string) => {
+    const failureTitle =
+      title === "Relative path" ? gt`Failed to copy relative path` : gt`Failed to copy full path`;
     const value = resolveValue().then((text) => formatFilePathForClipboard(text, targetPath));
     const write = writeResolvedTextToClipboard(value, title.toLowerCase());
     void Promise.all([write, value]).then(
@@ -233,7 +235,7 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
         toastManager.add(
           stackedThreadToast({
             type: "error",
-            title: gt`Failed to copy ${{ target: title.toLowerCase() }}`,
+            title: failureTitle,
             description: error instanceof Error ? error.message : gt`An error occurred.`,
           }),
         );

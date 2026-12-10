@@ -35,6 +35,7 @@ import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { downloadMedia, readMediaBlob, readMediaPng } from "./mediaContent";
+import { focusedClipboard } from "../../threadPopoutStore";
 
 export interface MediaActionSource {
   readonly kind: "image" | "video";
@@ -156,7 +157,7 @@ export function MediaActions({
       const canCopyImage =
         (typeof window !== "undefined" && Boolean(window.desktopBridge?.writeClipboard)) ||
         (typeof navigator !== "undefined" &&
-          Boolean(navigator.clipboard?.write) &&
+          Boolean(focusedClipboard()?.write) &&
           typeof ClipboardItem !== "undefined");
       const items: ContextMenuItem<MediaActionId>[] = [];
       if (reference?.kind === "file") {

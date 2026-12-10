@@ -183,6 +183,7 @@ const make = Effect.gen(function* () {
         Effect.sync(() => {
           paused = value;
         }),
+      setFrameCap: () => Effect.void,
     } satisfies ServerBrowserViewer;
   });
 
