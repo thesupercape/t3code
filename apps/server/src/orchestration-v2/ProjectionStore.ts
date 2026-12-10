@@ -11237,6 +11237,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               AND json_extract(t.payload_json, '$.pinnedAt') IS NULL
               AND json_extract(t.payload_json, '$.autoSettleDisabledAt') IS NULL
               AND (
+                json_extract(t.payload_json, '$.sectionId') IS NULL
+                OR json_extract(t.payload_json, '$.lineage.relationshipToParent') = 'subagent'
+                OR json_extract(t.payload_json, '$.delegatedFrom.threadId') IS NOT NULL
+              )
+              AND (
                 json_extract(t.payload_json, '$.lineage.relationshipToParent') IS NOT 'subagent'
                 OR NOT EXISTS (
                   SELECT 1 FROM orchestration_v2_projection_threads parent
@@ -11916,7 +11921,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       )
       OR t.thread_id IN (
         SELECT node.thread_id FROM orchestration_v2_projection_nodes node
-        WHERE node.run_id IS NULL AND node.kind = 'root_turn' AND node.status IN ('pending', 'running', 'waiting')
+          ${LIVE_NODES_INDEX}
+        WHERE node.status IN ('pending', 'starting', 'running', 'waiting')
+          AND node.status != 'starting'
+          AND node.run_id IS NULL
+          AND node.kind = 'root_turn'
       )
       -- Matches migration 079's partial index: an open delegated completion delivery can hold a
       -- completed parent in running until its wake run starts.

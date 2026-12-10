@@ -3744,6 +3744,108 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     }),
   );
 
+  it.effect(
+    "auto-settle settles finished sectioned subagents without rejecting while keeping sectioned user threads open",
+    () =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+        const projects = yield* ProjectStore.ProjectStoreV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const now = yield* DateTime.now;
+        const nowIso = DateTime.formatIso(now);
+        const projectId = ProjectId.make("runtime-section-subagent-settle-project");
+        const parentId = ThreadId.make("runtime-section-subagent-settle-parent");
+        const subagentId = ThreadId.make("runtime-section-subagent-settle-child");
+        yield* seedProject({
+          projectId,
+          title: "Section Subagent Settle Project",
+          workspaceRoot: "/workspace/section-subagent-settle",
+          defaultModelSelection: null,
+          createdAt: nowIso,
+        });
+        yield* projects.apply({
+          sequence: 0,
+          eventId: EventId.make("runtime-section-subagent-sections-set"),
+          aggregateKind: "project",
+          aggregateId: projectId,
+          occurredAt: nowIso,
+          commandId: null,
+          causationEventId: null,
+          correlationId: null,
+          metadata: {},
+          type: "project.meta-updated",
+          payload: {
+            projectId,
+            sections: [{ id: "client-section", name: "Client Section", collapsed: false }],
+            updatedAt: nowIso,
+          },
+        });
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make("runtime-section-subagent-parent-create"),
+          createdBy: "user",
+          creationSource: "web",
+          threadId: parentId,
+          projectId,
+          title: "Sectioned Parent",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+          sectionId: "client-section",
+        });
+        const parent = (yield* orchestrator.getThreadProjection(parentId)).thread;
+        yield* eventSink.write({
+          events: [
+            {
+              id: EventId.make("runtime-section-subagent-child-created"),
+              type: "thread.created" as const,
+              threadId: subagentId,
+              occurredAt: now,
+              payload: {
+                ...parent,
+                id: subagentId,
+                title: "Sectioned Subagent",
+                creationSource: "provider" as const,
+                lineage: {
+                  parentThreadId: parentId,
+                  rootThreadId: parentId,
+                  relationshipToParent: "subagent" as const,
+                },
+              },
+            },
+          ],
+        });
+        const child = (yield* orchestrator.getThreadProjection(subagentId)).thread;
+        assert.equal(child.sectionId, "client-section");
+
+        // Non-delegated sectioned parent is excluded from settlement candidates and rejected by auto-settle.
+        const parentCandidates = yield* projectionStore.getSettlementCandidates(parentId);
+        assert.equal(parentCandidates.length, 0);
+        const parentRejected = yield* orchestrator
+          .dispatch({
+            type: "thread.auto-settle",
+            commandId: CommandId.make("runtime-section-subagent-parent-auto-settle"),
+            threadId: parentId,
+            snapshotAt: parent.updatedAt,
+          })
+          .pipe(Effect.flip);
+        assert.instanceOf(parentRejected, Orchestrator.OrchestratorDispatchError);
+
+        // Finished subagent in a named section can auto-settle without rejection loops.
+        yield* orchestrator.dispatch({
+          type: "thread.auto-settle",
+          commandId: CommandId.make("runtime-section-subagent-child-auto-settle"),
+          threadId: subagentId,
+          snapshotAt: child.updatedAt,
+        });
+        const settledChild = (yield* orchestrator.getThreadProjection(subagentId)).thread;
+        assert.equal(settledChild.settledOverride, "settled");
+      }),
+  );
+
   it.effect("deleting a thread deletes nested and archived subagent threads", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
