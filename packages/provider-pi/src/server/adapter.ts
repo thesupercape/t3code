@@ -63,6 +63,7 @@ import {
   makeProviderFailure,
   makeProviderRetryTurnItem,
 } from "@t3tools/provider-core/server/failure";
+import { formatSectionContextBlock } from "@t3tools/provider-core/server/runtimeInstructions";
 import { turnScopedSelectionTransition } from "@t3tools/provider-core/server/selectionTransition";
 import {
   findReportedPiModel,
@@ -3543,10 +3544,24 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             const compactCommand = continuation
               ? null
               : parsePiCompactCommand(turnInput.message.text);
-            const payload =
+            const rawPayload =
               !continuation && compactCommand === null
                 ? yield* resolvePromptPayload(turnInput.message.text, turnInput.message.attachments)
                 : null;
+            const sectionBlock =
+              rawPayload === null || turnInput.message.text.trimStart().startsWith("/")
+                ? undefined
+                : formatSectionContextBlock(turnInput.sectionContext);
+            const payload =
+              rawPayload === null || sectionBlock === undefined
+                ? rawPayload
+                : {
+                    ...rawPayload,
+                    message:
+                      rawPayload.message.length === 0
+                        ? sectionBlock
+                        : `${sectionBlock}\n\n${rawPayload.message}`,
+                  };
             const startedAt = yield* DateTime.now;
             const syntheticNativeTurnId = `${state.providerThread.id}:attempt:${turnInput.attemptId}`;
             const providerTurn: OrchestrationV2ProviderTurn = {

@@ -47,6 +47,12 @@ export function buildRuntimeInstructions(runtime: {
   return [linked + feedback, ...(workspace === "" ? [] : [workspace])].join("\n\n");
 }
 
+export function formatSectionContextBlock(sectionContext: string | undefined): string | undefined {
+  const trimmed = sectionContext?.trim() ?? "";
+  if (trimmed.length === 0) return undefined;
+  return `<t3_code_section>\n${trimmed}\n</t3_code_section>`;
+}
+
 function toSingleLine(value: string): string {
   return value.replaceAll(/\s+/g, " ").trim();
 }

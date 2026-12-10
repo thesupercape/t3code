@@ -1593,8 +1593,8 @@ function makeLocalCommandHarness(input: {
   };
 }
 
-effectIt.effect.each(["codex", "antigravity"] as const)(
-  "attaches section context only through supported provider context (%s)",
+effectIt.effect.each(["codex", "antigravity", "claudeAgent"] as const)(
+  "attaches section context to every provider without altering stored user text (%s)",
   (driver) =>
     Effect.gen(function* () {
       const harness = makeLocalCommandHarness({
@@ -1620,20 +1620,6 @@ effectIt.effect.each(["codex", "antigravity"] as const)(
         })),
       });
       yield* harness.start;
-      if (driver !== "codex") {
-        expect(harness.startRootRun).not.toHaveBeenCalled();
-        expect(harness.open).not.toHaveBeenCalled();
-        expect(harness.events).toContainEqual(
-          expect.objectContaining({
-            type: "turn-item.updated",
-            payload: expect.objectContaining({
-              type: "error",
-              title: "Section rules require Codex",
-            }),
-          }),
-        );
-        return;
-      }
       const input = harness.startRootRun.mock.calls[0]![0];
       expect(input.sectionContext).toContain("Review source invoices.");
       expect(input.message.text).toBe("Continue.");

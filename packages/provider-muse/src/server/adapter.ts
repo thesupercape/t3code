@@ -43,7 +43,10 @@ import * as Stream from "effect/Stream";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
-import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
+import {
+  buildRuntimeInstructions,
+  formatSectionContextBlock,
+} from "@t3tools/provider-core/server/runtimeInstructions";
 import { museModelCapabilities, resolveMuseReasoningEffort } from "./modelCatalog.ts";
 import {
   MuseApproval,
@@ -2209,6 +2212,9 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
               turnInput.runtimePolicy.workspace?.extraRoots ?? [],
               (root) => museCanonicalPath(root).pipe(Effect.flatMap(museWorkspaceRoot)),
             );
+            const sectionBlock = turnInput.message.text.trimStart().startsWith("/")
+              ? undefined
+              : formatSectionContextBlock(turnInput.sectionContext);
             const result = yield* request(
               "turn/start",
               {
@@ -2223,6 +2229,9 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
                       runtimePolicy: turnInput.runtimePolicy,
                     }),
                   },
+                  ...(sectionBlock === undefined
+                    ? []
+                    : [{ type: "text" as const, text: sectionBlock }]),
                   ...parts,
                 ],
                 displayText: turnInput.message.text || "Image attachment",

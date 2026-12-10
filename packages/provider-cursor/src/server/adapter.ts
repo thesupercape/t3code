@@ -64,7 +64,10 @@ import {
 } from "./skills.ts";
 import { cursorWorkspaceMcpServers } from "./workspaceMcpServers.ts";
 import { t3OrchestrationPrompt } from "@t3tools/provider-core/server/orchestrationInstructions";
-import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
+import {
+  buildRuntimeInstructions,
+  formatSectionContextBlock,
+} from "@t3tools/provider-core/server/runtimeInstructions";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import { turnScopedSelectionTransition } from "@t3tools/provider-core/server/selectionTransition";
@@ -3048,11 +3051,20 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
           });
           // Resend only on a new/compacted/rewound conversation or when the instructions change.
           const sendRuntimeInstructions = delivered.runtime !== runtimeInstructions;
+          const sectionBlock = userText.trimStart().startsWith("/")
+            ? undefined
+            : formatSectionContextBlock(turnInput.sectionContext);
+          const withSection =
+            sectionBlock === undefined
+              ? userText
+              : userText.length === 0
+                ? sectionBlock
+                : `${sectionBlock}\n\n${userText}`;
           const text = sendRuntimeInstructions
-            ? userText.length === 0
+            ? withSection.length === 0
               ? runtimeInstructions
-              : `${userText}\n\n${runtimeInstructions}`
-            : userText;
+              : `${withSection}\n\n${runtimeInstructions}`
+            : withSection;
           return {
             message: images.length === 0 ? text : ({ text, images } satisfies SDKUserMessage),
             prompt: userText,

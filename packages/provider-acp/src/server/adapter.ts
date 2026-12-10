@@ -147,7 +147,10 @@ import {
   t3AcpPromptWithInstructions,
   type T3AcpInstructionState,
 } from "@t3tools/provider-core/server/orchestrationInstructions";
-import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
+import {
+  buildRuntimeInstructions,
+  formatSectionContextBlock,
+} from "@t3tools/provider-core/server/runtimeInstructions";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import type * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import {
@@ -11096,6 +11099,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 text: formatAcpAppContextEntry(entry),
               })),
             );
+          }
+          const sectionBlock = isNativeSlashCommand
+            ? undefined
+            : formatSectionContextBlock(turnInput.sectionContext);
+          if (sectionBlock !== undefined) {
+            prompt.unshift({ type: "text" as const, text: sectionBlock });
           }
           if (sendRuntimeInstructions) {
             prompt.push({ type: "text", text: runtimeInstructions });

@@ -6481,6 +6481,78 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     ),
   );
 
+  it.effect("delivers sectionContext on every non-slash Claude turn and skips slash commands", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeWakeHarnessWithOptions({
+        close: (sdkMessages) => Queue.shutdown(sdkMessages),
+        freshQueueOnReopen: true,
+      });
+      const lastOffered = () => {
+        const content = harness.offeredMessages.at(-1)?.message.content;
+        return typeof content === "string"
+          ? content
+          : (content ?? []).map((block) => (block.type === "text" ? block.text : "")).join("\n");
+      };
+      const sendTurn = Effect.fnUntraced(function* (
+        ordinal: number,
+        text: string,
+        sectionContext: string,
+      ) {
+        yield* harness.runtime.startTurn({
+          ...makeClaudeTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now: yield* DateTime.now,
+            attemptId: RunAttemptId.make(`section-context-${ordinal}`),
+            providerTurnOrdinal: ordinal,
+            text,
+            attachments: [],
+          }),
+          sectionContext,
+        });
+        const offered = lastOffered();
+        yield* harness.offerAndWait(
+          makeResultFrame({ uuid: `section-context-result-${ordinal}`, result: "Done." }),
+        );
+        yield* Queue.take(harness.terminalReceipts);
+        return offered;
+      });
+
+      const first = yield* sendTurn(
+        0,
+        "Check bills",
+        "Section: HT ITA\nRules:\nVerify source bills.",
+      );
+      assert.include(
+        first,
+        "<t3_code_section>\nSection: HT ITA\nRules:\nVerify source bills.\n</t3_code_section>",
+      );
+      assert.include(first, "Check bills");
+
+      const second = yield* sendTurn(
+        1,
+        "Follow up",
+        "Section: HT ITA\nRules:\nVerify source bills.",
+      );
+      assert.include(
+        second,
+        "<t3_code_section>\nSection: HT ITA\nRules:\nVerify source bills.\n</t3_code_section>",
+      );
+
+      const slash = yield* sendTurn(2, "/compact", "Section: HT ITA\nRules:\nVerify source bills.");
+      assert.notInclude(slash, "<t3_code_section>");
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
   it.effect("sends the model id Claude Code reported for the selected catalog model", () =>
     Effect.scoped(
       Effect.gen(function* () {

@@ -1110,16 +1110,6 @@ export const layer: Layer.Layer<
           return;
         }
       }
-      if (turnSection.sectionId !== null && providerThread.driver !== "codex") {
-        yield* settleStartFailure({
-          signal: "section-context-unsupported",
-          title: "Section rules require Codex",
-          error: new Error("This provider cannot receive section context separately from history."),
-          message:
-            "Section rules require Codex. Switch this chat to Codex to continue; other providers do not support section context yet.",
-        });
-        return;
-      }
       const recreateResult = yield* Effect.result(restoreMissingWorktree(projection.thread));
       if (recreateResult._tag === "Failure") {
         if (input.willRetry === true) return yield* recreateResult.failure;

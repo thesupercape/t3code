@@ -9661,6 +9661,109 @@ describe("AcpAdapterV2", () => {
       }).pipe(Effect.provide(layerTest)),
   );
 
+  it.live("delivers sectionContext on every non-slash ACP turn and skips slash commands", () =>
+    Effect.gen(function* () {
+      const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const selfInvocation = yield* resolveSelfInvocation();
+      const mockAgentPath = yield* bundledMockAgentPath;
+      const prompts: Array<string> = [];
+      const instanceId = ProviderInstanceId.make("acp-test-section-context");
+      const threadId = ThreadId.make("thread-acp-section-context");
+      const adapter = yield* makeAcpAdapterV2({
+        instanceId,
+        selfInvocation,
+        flavor: {
+          driver: ACP_TEST_DRIVER,
+          capabilities: AcpProviderCapabilitiesV2,
+          makeRuntime: makeMockRuntime({
+            childProcessSpawner,
+            mockAgentPath,
+            wrapRuntime: (runtime) => ({
+              ...runtime,
+              prompt: (payload, promptOptions) =>
+                Effect.gen(function* () {
+                  prompts.push(
+                    payload.prompt
+                      .flatMap((block) => (block.type === "text" ? [block.text] : []))
+                      .join("\n"),
+                  );
+                  if (promptOptions?.dispatched) {
+                    yield* Deferred.succeed(promptOptions.dispatched, undefined);
+                  }
+                  return { stopReason: "end_turn" as const };
+                }),
+            }),
+          }),
+        },
+      });
+      const runtimePolicy = {
+        cwd: process.cwd(),
+        runtimeMode: "full-access",
+        interactionMode: "default",
+      } as const;
+      const modelSelection = { instanceId, model: "default" } as const;
+      const runtime = yield* adapter.openSession({
+        threadId,
+        providerSessionId: ProviderSessionId.make("session-acp-section-context"),
+        modelSelection,
+        runtimePolicy,
+      });
+      const providerThread = yield* runtime.ensureThread({
+        threadId,
+        modelSelection,
+        runtimePolicy,
+      });
+      const sendTurn = Effect.fnUntraced(function* (
+        ordinal: number,
+        messageText: string,
+        sectionContext: string,
+      ) {
+        const before = prompts.length;
+        yield* runtime.startTurn({
+          ...makeTurnInput({
+            threadId,
+            providerThread,
+            instanceId,
+            runtimePolicy,
+            now: yield* DateTime.now,
+            ordinal,
+            messageText,
+          }),
+          sectionContext,
+        });
+        yield* runtime.events.pipe(
+          Stream.takeUntil((event) => event.type === "turn.terminal"),
+          Stream.runDrain,
+        );
+        return prompts[before] ?? "";
+      });
+
+      const first = yield* sendTurn(
+        1,
+        "Check bills",
+        "Section: HT ITA\nRules:\nVerify source bills.",
+      );
+      assert.include(
+        first,
+        "<t3_code_section>\nSection: HT ITA\nRules:\nVerify source bills.\n</t3_code_section>",
+      );
+      assert.include(first, "Check bills");
+
+      const second = yield* sendTurn(
+        2,
+        "Follow up",
+        "Section: HT ITA\nRules:\nVerify source bills.",
+      );
+      assert.include(
+        second,
+        "<t3_code_section>\nSection: HT ITA\nRules:\nVerify source bills.\n</t3_code_section>",
+      );
+
+      const slash = yield* sendTurn(3, "/compact", "Section: HT ITA\nRules:\nVerify source bills.");
+      assert.notInclude(slash, "<t3_code_section>");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.live("sends an image to an agent without image prompts as a file path", () =>
     Effect.gen(function* () {
       const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
