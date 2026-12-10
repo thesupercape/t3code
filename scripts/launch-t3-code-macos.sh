@@ -492,7 +492,11 @@ extract_app() {
   size="$(/usr/bin/python3 -c 'import sys,zipfile; print(sum(x.file_size for x in zipfile.ZipFile(sys.argv[1]).infolist()))' "$z")"
   space_gate "$ARTIFACT_DIR" "$size"; mkdir -p "$x"; ditto -x -k "$z" "$x" >>"$LOG_PATH" 2>&1 || fail "artifact extraction failed"
   while read -r p; do [[ -z "$p" ]] || { app="$p"; apps=$((apps+1)); }; done < <(find "$x" -type d -name '*.app' -prune -print)
-  [[ "$apps" -eq 1 ]] || fail "expected one app in ZIP; found $apps"; STAGED_APP="$app"; validate_app "$STAGED_APP" 1 >/dev/null
+  [[ "$apps" -eq 1 ]] || fail "expected one app in ZIP; found $apps"; STAGED_APP="$app"
+  if [[ -x "$HOME/.local/share/t3-nightly/signing/sign-app.sh" ]]; then
+    "$HOME/.local/share/t3-nightly/signing/sign-app.sh" "$STAGED_APP" >>"$LOG_PATH" 2>&1 || plan "Local code-signing helper skipped; retaining built app signature."
+  fi
+  validate_app "$STAGED_APP" 1 >/dev/null
 }
 package_app() {
   if [[ -n "${T3CODE_PREPARED_APP:-}" ]]; then STAGED_APP="$T3CODE_PREPARED_APP"; validate_app "$STAGED_APP" 1 >/dev/null; return; fi
