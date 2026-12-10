@@ -82,9 +82,10 @@ const checked = <A>(run: () => A) =>
     catch: (error) =>
       isAgentCliError(error) ? error : new AgentCliError({ message: "Invalid agent request." }),
   });
+const AGENT_READ_HTTP_TIMEOUT = Duration.seconds(40);
 const boundedHttp = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   effect.pipe(
-    Effect.timeout(Duration.seconds(10)),
+    Effect.timeout(AGENT_READ_HTTP_TIMEOUT),
     Effect.mapError(
       () =>
         new AgentCliError({

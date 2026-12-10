@@ -64,7 +64,7 @@ const runMigrationsAsOwner = Effect.fn("SqlitePersistence.runMigrationsAsOwner")
   yield* runMigrations();
 }, Effect.scoped);
 
-const makeLayerSetup = <E, R>(migrate: Effect.Effect<unknown, E, R>) =>
+const makeLayerSetup = <E, R>(migrate: Effect.Effect<unknown, E, R>, ensureRuntimeIndexes = true) =>
   Layer.effectDiscard(
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
@@ -88,6 +88,18 @@ const makeLayerSetup = <E, R>(migrate: Effect.Effect<unknown, E, R>) =>
       // PASSIVE checkpoints retain peak WAL size until the last connection closes.
       yield* sql.unsafe(`PRAGMA journal_size_limit = ${WAL_SIZE_LIMIT_BYTES};`);
       yield* migrate;
+      if (ensureRuntimeIndexes) {
+        const nodesTable =
+          yield* sql`SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'orchestration_v2_projection_nodes'`;
+        if (nodesTable.length > 0) {
+          // Covers selectShellThreadRows's native_child_node lookup without colliding with upstream migration ids.
+          yield* sql`
+            CREATE INDEX IF NOT EXISTS orchestration_v2_projection_nodes_native_root_turn_idx
+            ON orchestration_v2_projection_nodes(thread_id, provider_thread_id, started_at DESC, node_id DESC)
+            WHERE run_id IS NULL AND kind = 'root_turn'
+          `;
+        }
+      }
       // Collecting stats scans every page, and stale small-table stats cause scans after growth; use indexes by default.
       // Connections cache stats; reload after deleting them.
       const statTables = yield* sql`SELECT 1 FROM sqlite_schema WHERE name = 'sqlite_stat1'`;
@@ -154,5 +166,5 @@ export const layerConfig = makeLayerConfig(layerFromPath);
 
 /** For CLI commands: pending migrations run only while no server owns the T3 home. */
 export const layerCliConfig = makeLayerConfig(
-  makeLayerFromPath(() => makeLayerSetup(runMigrationsAsOwner())),
+  makeLayerFromPath(() => makeLayerSetup(runMigrationsAsOwner(), false)),
 );

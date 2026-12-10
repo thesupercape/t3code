@@ -132,4 +132,33 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("layerCliConfig",
       yield* Effect.void.pipe(Effect.provide(SqlitePersistence.layerCliConfig));
     }).pipe(Effect.scoped, Effect.provide(layerT3Home)),
   );
+
+  it.effect(
+    "creates the native_child_node partial index on server startup without blocking CLI opens",
+    () =>
+      Effect.gen(function* () {
+        const plan = yield* Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          const rows = yield* sql<{ readonly detail: string }>`
+          EXPLAIN QUERY PLAN
+          SELECT node.payload_json
+          FROM orchestration_v2_projection_nodes node
+          WHERE node.thread_id = 'thread-1'
+            AND node.run_id IS NULL
+            AND node.kind = 'root_turn'
+            AND node.provider_thread_id = 'pt-1'
+          ORDER BY node.started_at DESC, node.node_id DESC
+          LIMIT 1
+        `;
+          return rows.map((row) => row.detail);
+        }).pipe(Effect.provide(SqlitePersistence.layerConfig));
+
+        assert.isTrue(
+          plan.some((detail) =>
+            detail.includes("orchestration_v2_projection_nodes_native_root_turn_idx"),
+          ),
+        );
+        assert.isFalse(plan.some((detail) => detail.includes("USE TEMP B-TREE FOR ORDER BY")));
+      }).pipe(Effect.scoped, Effect.provide(layerT3Home)),
+  );
 });
