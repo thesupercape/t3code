@@ -71,8 +71,16 @@ export const speechRouteLayer = HttpRouter.add(
     const input = yield* decodeSpeechRequest(text);
     const config = yield* ServerConfig;
     const engine = yield* VoiceThreadService;
+    if (input.action === "otis.available")
+      return HttpServerResponse.jsonUnsafe({ available: yield* engine.isOtisAvailable() });
     if (input.action === "otis.open")
-      return HttpServerResponse.jsonUnsafe({ threadId: yield* engine.openOtis() });
+      return yield* engine.openOtis().pipe(
+        Effect.map((threadId) => HttpServerResponse.jsonUnsafe({ threadId })),
+        Effect.catchTags({
+          VoiceProjectUnavailableError: () =>
+            Effect.succeed(HttpServerResponse.jsonUnsafe({ available: false })),
+        }),
+      );
     if (input.action === "orla.open")
       return HttpServerResponse.jsonUnsafe({ threadId: yield* engine.openOrla() });
     const providers = yield* ProviderRegistry;

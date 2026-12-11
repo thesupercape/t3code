@@ -85,26 +85,41 @@ const make = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const otisLock = yield* Semaphore.make(1);
+  const resolveOtisDestination = Effect.fn("VoiceThreadService.resolveOtisDestination")(
+    function* () {
+      const settingsPath = path.join(config.stateDir, "otis-thread.json");
+      const hasSettings = yield* fs.exists(settingsPath);
+      const threadId = ThreadId.make(
+        hasSettings
+          ? (yield* decodeOtisSettings(yield* fs.readFileString(settingsPath))).threadId
+          : OTIS_THREAD_ID,
+      );
+      const existing = yield* projections.findThread(threadId);
+      if (existing) {
+        if (existing.deletedAt) return yield* new VoiceProjectUnavailableError({ threadId });
+        return { kind: "thread" as const, threadId, settingsPath, hasSettings, existing };
+      }
+      const available = yield* projects.list();
+      const project =
+        available.find((project) => project.title === "Otis") ??
+        available.find((project) => project.workspaceRoot === config.cwd);
+      if (!project) return yield* new VoiceProjectUnavailableError({ threadId });
+      return { kind: "project" as const, threadId, settingsPath, hasSettings, project };
+    },
+  );
+  const isOtisAvailable = () =>
+    resolveOtisDestination().pipe(
+      Effect.as(true),
+      Effect.catchTags({ VoiceProjectUnavailableError: () => Effect.succeed(false) }),
+    );
   const openOtis = Effect.fn("VoiceThreadService.openOtis")(function* () {
     return yield* otisLock.withPermit(
       Effect.gen(function* () {
         // Stable command and thread IDs also recover a crash before settings are written.
-        const settingsPath = path.join(config.stateDir, "otis-thread.json");
-        const hasSettings = yield* fs.exists(settingsPath);
-        const threadId = ThreadId.make(
-          hasSettings
-            ? (yield* decodeOtisSettings(yield* fs.readFileString(settingsPath))).threadId
-            : OTIS_THREAD_ID,
-        );
-        const existing = yield* projections
-          .getThreadSnapshot(threadId)
-          .pipe(
-            Effect.catchTags({ ProjectionStoreThreadNotFoundError: () => Effect.succeed(null) }),
-          );
-        if (existing) {
-          if (existing.projection.thread.deletedAt)
-            return yield* new VoiceProjectUnavailableError({ threadId });
-          if (existing.projection.thread.archivedAt)
+        const destination = yield* resolveOtisDestination();
+        const { settingsPath, hasSettings, threadId } = destination;
+        if (destination.kind === "thread") {
+          if (destination.existing.archivedAt)
             yield* orchestrator.dispatch({
               type: "thread.unarchive",
               commandId: CommandId.make(yield* crypto.uuidV4().pipe(Effect.orDie)),
@@ -120,16 +135,11 @@ const make = Effect.gen(function* () {
             );
           return threadId;
         }
-        const available = yield* projects.list();
-        const project =
-          available.find((project) => project.title === "Otis") ??
-          available.find((project) => project.workspaceRoot === config.cwd);
-        if (!project) return yield* new VoiceProjectUnavailableError({ threadId });
         yield* orchestrator.dispatch({
           type: "thread.create",
           commandId: CommandId.make("otis-main:create"),
           threadId,
-          projectId: project.projectId,
+          projectId: destination.project.projectId,
           title: "Otis",
           createdBy: "user",
           creationSource: "server",
@@ -590,6 +600,7 @@ const make = Effect.gen(function* () {
         .map((session) => ({ threadId: session.threadId, status: session.status }));
       return { ...snapshot, activeSessions };
     }),
+    isOtisAvailable,
     openOtis,
     openOrla,
     dispatch,

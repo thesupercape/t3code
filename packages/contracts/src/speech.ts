@@ -73,6 +73,7 @@ export const CallRequest = Schema.Struct({
   streamAudio: Schema.optional(Schema.Boolean),
   generation: Schema.optional(CallId),
   action: Schema.Literals([
+    "otis.available",
     "otis.open",
     "orla.open",
     "call.open",
@@ -194,6 +195,7 @@ export const CallStatus = Schema.Struct({
 export type CallStatus = typeof CallStatus.Type;
 
 export const SpeechResponse = Schema.Struct({
+  available: Schema.optional(Schema.Boolean),
   threadId: Schema.optional(Schema.String),
   transcriptFinal: Schema.optional(Schema.Boolean),
   revision: Schema.optional(Schema.Int.check(Schema.isGreaterThan(0))),

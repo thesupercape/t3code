@@ -3,6 +3,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import {
   CommandId,
+  DEFAULT_MODEL,
   MessageId,
   RunId,
   TurnItemId,
@@ -724,6 +725,22 @@ it.effect("carries delivered audio evidence without claiming generated words wer
   }).pipe(Effect.provide(layer)),
 );
 
+it.effect("reports Otis availability from the desktop project without creating a chat", () =>
+  Effect.gen(function* () {
+    const service = yield* VoiceThreadService.VoiceThreadService;
+    expect(yield* service.isOtisAvailable()).toBe(false);
+    yield* seed;
+    expect(yield* service.isOtisAvailable()).toBe(true);
+
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    expect(yield* projections.findThread(ThreadId.make("otis-main"))).toBeNull();
+    const config = yield* ServerConfig.ServerConfig;
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    expect(yield* fs.exists(path.join(config.stateDir, "otis-thread.json"))).toBe(false);
+  }).pipe(Effect.provide(layer)),
+);
+
 it.effect("opens the saved ongoing Otis thread concurrently without creating another chat", () =>
   Effect.gen(function* () {
     const service = yield* seed;
@@ -780,7 +797,7 @@ it.effect(
       expect(opened).toEqual(["otis-main", "otis-main"]);
       const snapshot = yield* service.snapshot(opened[0]!);
       expect(snapshot.projection.thread.title).toBe("Otis");
-      expect(snapshot.projection.thread.modelSelection.model).toBe("gpt-6.1-sol");
+      expect(snapshot.projection.thread.modelSelection.model).toBe(DEFAULT_MODEL);
       const config = yield* ServerConfig.ServerConfig;
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;

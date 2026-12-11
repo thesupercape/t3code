@@ -11,9 +11,10 @@ vi.mock("../ui/sidebar", () => ({
   useSidebar: () => ({ setOpenMobile: vi.fn(), toggleSidebar: vi.fn(), isMobile: true }),
 }));
 vi.mock("../../voice/browserSpeech", () => ({
-  requestSpeech: async (_environmentId: unknown, request: { action: string }) => ({
-    threadId: request.action === "orla.open" ? "orla-main" : "otis-main",
-  }),
+  requestSpeech: async (environmentId: string, request: { action: string }) =>
+    request.action === "otis.available"
+      ? { available: environmentId === "fixture" }
+      : { threadId: request.action === "orla.open" ? "orla-main" : "otis-main" },
 }));
 
 it("opens her Orla chat from the ring button", async () => {
@@ -30,6 +31,28 @@ it("opens her Orla chat from the ring button", async () => {
   await vi.waitFor(() => expect(open).toHaveBeenCalledTimes(2));
   expect(open.mock.calls[1]?.[0]).toEqual({ environmentId: "fixture", threadId: "otis-main" });
   await page.screenshot({ path: "__screenshots__/otis-entry-390.png" });
+});
+
+it("hides the Otis item when the server has no destination", async () => {
+  const open = vi.fn();
+  await using screen = await render(
+    <OtisButton environmentId={EnvironmentId.make("fixture")} onOpen={open} />,
+  );
+  await expect.element(screen.getByRole("button", { name: "Open Otis voice" })).toBeVisible();
+  await screen.rerender(
+    <OtisButton environmentId={EnvironmentId.make("without-otis")} onOpen={open} />,
+  );
+  await expect
+    .element(screen.getByRole("button", { name: "Open Otis voice" }))
+    .not.toBeInTheDocument();
+  await expect.element(screen.getByRole("alert")).not.toBeInTheDocument();
+  await screen.getByRole("button", { name: "Orla" }).click();
+  await vi.waitFor(() =>
+    expect(open).toHaveBeenCalledWith({
+      environmentId: "without-otis",
+      threadId: "orla-main",
+    }),
+  );
 });
 
 function Fixture({
