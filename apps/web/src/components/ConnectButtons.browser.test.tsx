@@ -4,15 +4,23 @@ import { page } from "vite-plus/test/browser";
 import "../index.css";
 
 const opened = vi.hoisted(() => [] as string[]);
+const openState = vi.hoisted(() => ({
+  useLocalApi: true,
+  failOpenExternal: false,
+}));
 vi.mock(import("~/localApi"), async (importOriginal) => ({
   ...(await importOriginal()),
-  readLocalApi: (() => ({
-    shell: {
-      openExternal: async (url: string) => {
-        opened.push(url);
-      },
-    },
-  })) as never,
+  readLocalApi: (() =>
+    openState.useLocalApi
+      ? {
+          shell: {
+            openExternal: async (url: string) => {
+              if (openState.failOpenExternal) throw new Error("blocked");
+              opened.push(url);
+            },
+          },
+        }
+      : null) as never,
 }));
 vi.mock(import("../state/session"), async (importOriginal) => ({
   ...(await importOriginal()),
@@ -31,6 +39,7 @@ vi.mock(import("~/hooks/useThreadActionMenu"), () => ({
 import { render } from "../../test/render";
 import { CONNECT_LIST_PICKS_KEY } from "../connectLinks";
 import { ChatHeader } from "./chat/ChatHeader";
+import { toastManager } from "./ui/toast";
 
 const environmentId = EnvironmentId.make("connect-environment");
 
@@ -67,31 +76,47 @@ const params = (url: string) => Object.fromEntries(new URLSearchParams(url.split
 
 function reset() {
   opened.length = 0;
+  openState.useLocalApi = true;
+  openState.failOpenExternal = false;
   localStorage.removeItem(CONNECT_LIST_PICKS_KEY);
 }
 
 it("opens clients in mapped chats and lets other chats choose the client", async () => {
   reset();
+  const toastSpy = vi.spyOn(toastManager, "add");
   await page.viewport(1280, 800);
   await using screen = await render(header("Otis systems"));
   await expect
     .element(screen.getByRole("button", { name: "Open Otis systems section" }))
     .toBeVisible();
   expect(document.querySelector("[data-connect-see]")).toBeNull();
-  await screen.getByRole("button", { name: "Send to Connect", exact: true }).click();
-  expect(params(opened[0]!)).toMatchObject({ choose: "1", title: "Reconcile October" });
+  const unfiledButton = screen.getByRole("button", { name: "Add task in Connect", exact: true });
+  await expect.element(unfiledButton).toHaveTextContent("Add task in Connect");
+  await unfiledButton.click();
+  expect(params(opened[0]!)).toMatchObject({ choose: "1", add: "1", title: "Reconcile October" });
+  expect(toastSpy).toHaveBeenCalledWith(
+    expect.objectContaining({
+      type: "info",
+      title: "Opened Add task in RSQ Connect",
+      description: expect.stringContaining("Nothing is saved until you click Add task"),
+    }),
+  );
+
   await screen.rerender(header("HT FICT Fictional Roofing"));
   await expect
     .element(screen.getByRole("button", { name: "See HT FICT Fictional Roofing in Connect" }))
     .toBeVisible();
   await expect
     .element(
-      screen.getByRole("button", { name: "Send to HT FICT Fictional Roofing tasks in Connect" }),
+      screen.getByRole("button", {
+        name: "Add task in Connect for HT FICT Fictional Roofing",
+      }),
     )
     .toBeVisible();
   // A draft has no chat to link back to yet.
   await screen.rerender(header("HT FICT Fictional Roofing", false));
   expect(document.querySelector("[data-connect-send]")).toBeNull();
+  toastSpy.mockRestore();
 });
 
 it("opens the client's tasks in Connect, then the list she picks, and remembers it", async () => {
@@ -121,13 +146,24 @@ it("opens the client's tasks in Connect, then the list she picks, and remembers 
   expect(params(opened[2]!).list).toBe("accounts");
 });
 
-it("sends one task per click, with the chat title and a link back to the chat", async () => {
+it("opens the prefilled Add task form with a link back and shows a reassuring notice", async () => {
   reset();
+  const toastSpy = vi.spyOn(toastManager, "add");
   await page.viewport(1280, 800);
   await using screen = await render(header("HT FICT Fictional Roofing"));
-  await screen
-    .getByRole("button", { name: "Send to HT FICT Fictional Roofing tasks in Connect" })
-    .click();
+  const addButton = screen.getByRole("button", {
+    name: "Add task in Connect for HT FICT Fictional Roofing",
+  });
+  await addButton.hover();
+  await expect
+    .element(
+      page.getByText(
+        "Opens RSQ Connect's Add task form for HT FICT Fictional Roofing (One-off tasks), prefilled with this chat's title and a link back here. Nothing is saved until you click Add task, so you can review or cancel. Nothing is ever sent to the client, and this chat stays as it is.",
+      ),
+    )
+    .toBeVisible();
+
+  await addButton.click();
   expect(opened).toHaveLength(1);
   const sent = params(opened[0]!);
   expect(sent).toMatchObject({
@@ -138,17 +174,73 @@ it("sends one task per click, with the chat title and a link back to the chat", 
     chat: "https://elora-1.taila26515.ts.net:3774/connect-environment/connect-thread",
   });
   expect(sent.request).toMatch(/^t3-connect-thread-[a-z0-9]+$/);
+  expect(toastSpy).toHaveBeenCalledWith(
+    expect.objectContaining({
+      type: "info",
+      title: "Opened Add task in RSQ Connect",
+      description:
+        "Prefilled for HT FICT Fictional Roofing (One-off tasks). Nothing is saved until you click Add task, and nothing is sent to the client.",
+    }),
+  );
+  toastSpy.mockRestore();
 });
 
-it("uses the client's remembered close list when sending", async () => {
+it("uses the client's remembered close list when adding a task", async () => {
   reset();
   localStorage.setItem(CONNECT_LIST_PICKS_KEY, JSON.stringify({ "code:HT FICT": "close" }));
   await page.viewport(1280, 800);
   await using screen = await render(header("HT FICT Fictional Roofing"));
   await screen
     .getByRole("button", {
-      name: "Send to HT FICT Fictional Roofing Monthly close list in Connect",
+      name: "Add task in Connect for HT FICT Fictional Roofing (Monthly close)",
     })
     .click();
   expect(params(opened[0]!).list).toBe("close");
+});
+
+it("lets multi-client sections pick the client in Connect instead of matching one code", async () => {
+  reset();
+  await page.viewport(1280, 800);
+  await using screen = await render(header("HT CMR BYD CMR Outdoor and Backyard Dream"));
+  const addButton = screen.getByRole("button", {
+    name: "Add task in Connect for HT CMR BYD CMR Outdoor and Backyard Dream",
+  });
+  await addButton.hover();
+  await expect
+    .element(
+      page.getByText(
+        "Opens RSQ Connect so you can pick which client in HT CMR BYD CMR Outdoor and Backyard Dream, then opens the Add task form prefilled with this chat's title and a link back here. Nothing is saved until you click Add task, so you can review or cancel. Nothing is ever sent to the client, and this chat stays as it is.",
+      ),
+    )
+    .toBeVisible();
+  await addButton.click();
+  expect(opened).toHaveLength(1);
+  const sent = params(opened[0]!);
+  expect(sent.code).toBeUndefined();
+  expect(sent.name).toBe("CMR BYD CMR Outdoor and Backyard Dream");
+  expect(sent.add).toBe("1");
+});
+
+it("reassures her when Connect cannot open or a browser blocks the new tab", async () => {
+  reset();
+  openState.useLocalApi = false;
+  const openSpy = vi.spyOn(window, "open").mockReturnValue(null);
+  const toastSpy = vi.spyOn(toastManager, "add");
+  await page.viewport(1280, 800);
+  await using screen = await render(header("HT FICT Fictional Roofing"));
+  await screen
+    .getByRole("button", { name: "Add task in Connect for HT FICT Fictional Roofing" })
+    .click();
+  expect(toastSpy).toHaveBeenCalledWith(
+    expect.objectContaining({
+      type: "error",
+      title: "RSQ Connect did not open",
+      description: expect.stringContaining("Nothing was saved or sent"),
+    }),
+  );
+  expect(toastSpy).not.toHaveBeenCalledWith(
+    expect.objectContaining({ title: "Opened Add task in RSQ Connect" }),
+  );
+  openSpy.mockRestore();
+  toastSpy.mockRestore();
 });

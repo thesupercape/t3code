@@ -7,10 +7,22 @@ export interface ConnectClient {
   readonly code?: string;
   readonly name?: string;
   readonly clientName?: string;
+  /** True when the section names multiple distinct client codes without one saved company name. */
+  readonly multipleClients?: boolean;
 }
 
 const SECTION_NAME = /^(HTA|HT|HST|RSQ|BE)\s+(\S+)(?:\s+(.*))?$/;
 const CLIENT_CODE = /^[A-Z][A-Z0-9&]{1,7}$/;
+const SECOND_CLIENT_CODE = /^[A-Z][A-Z0-9&]{2,7}$/;
+
+function hasMultipleClientCodes(firstCode: string, rest: string | undefined): boolean {
+  const secondToken = rest?.trim().split(/\s+/)[0];
+  if (!secondToken || !SECOND_CLIENT_CODE.test(secondToken)) return false;
+  // Single-client names can start with an acronym from their own code (e.g. "HT ITA IT Ally",
+  // "HT CSTD CST Dev", "HT CBTS CB Tech"); distinct codes like "HT CMR BYD ..." or
+  // "RSQ NTRE VAL LWM" belong to multi-client sections.
+  return !firstCode.startsWith(secondToken) && !secondToken.startsWith(firstCode);
+}
 
 /** A section is a client section when it carries a firm code or a saved company name. */
 export function connectClientForSection(
@@ -31,20 +43,23 @@ export function connectClientForSection(
       parent = sections.find((entry) => entry.id === parent?.parentSectionId);
     }
   }
-  const match = SECTION_NAME.exec(section.name.trim());
+  const trimmedName = section.name.trim();
+  const match = SECTION_NAME.exec(trimmedName);
   const hasCode = match !== null && CLIENT_CODE.test(match[2]!);
-  const code = hasCode ? `${match[1]} ${match[2]}` : undefined;
+  const multipleClients = hasCode && !clientName && hasMultipleClientCodes(match[2]!, match[3]);
+  const code = hasCode && !multipleClients ? `${match[1]} ${match[2]}` : undefined;
   const name = match
-    ? hasCode
+    ? hasCode && !multipleClients
       ? match[3]
       : [match[2], match[3]].filter(Boolean).join(" ")
     : undefined;
-  if (!code && !clientName) return null;
+  if (!code && !clientName && !multipleClients) return null;
   return {
-    key: clientName ? `client:${clientName}` : `code:${code}`,
-    label: section.name.trim(),
+    key: clientName ? `client:${clientName}` : code ? `code:${code}` : `section:${trimmedName}`,
+    label: trimmedName,
     ...(code ? { code } : {}),
     ...(name ? { name } : {}),
     ...(clientName ? { clientName } : {}),
+    ...(multipleClients ? { multipleClients: true } : {}),
   };
 }

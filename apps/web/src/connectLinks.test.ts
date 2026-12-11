@@ -4,9 +4,11 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   CONNECT_ORIGIN,
   chatUrlForConnect,
+  connectClientDisplayName,
   connectClientForSection,
   connectListFor,
   connectRequestId,
+  connectTaskListFor,
   seeInConnectUrl,
   sendToConnectUrl,
 } from "./connectLinks";
@@ -62,6 +64,75 @@ describe("connectClientForSection", () => {
     });
   });
 
+  it("keeps single-client sections whose name starts with an acronym from their code", () => {
+    expect(connectClientForSection([section("a", "HT ITA IT Ally")], "a")).toEqual({
+      key: "code:HT ITA",
+      label: "HT ITA IT Ally",
+      code: "HT ITA",
+      name: "IT Ally",
+    });
+    expect(connectClientForSection([section("b", "HT CSTD CST Dev")], "b")).toEqual({
+      key: "code:HT CSTD",
+      label: "HT CSTD CST Dev",
+      code: "HT CSTD",
+      name: "CST Dev",
+    });
+    expect(connectClientForSection([section("c", "HT CBTS CB Tech")], "c")).toEqual({
+      key: "code:HT CBTS",
+      label: "HT CBTS CB Tech",
+      code: "HT CBTS",
+      name: "CB Tech",
+    });
+  });
+
+  it("avoids picking one code when a section names multiple distinct client codes", () => {
+    const combined = connectClientForSection(
+      [section("m", "HT CMR BYD CMR Outdoor and Backyard Dream")],
+      "m",
+    );
+    expect(combined).toEqual({
+      key: "section:HT CMR BYD CMR Outdoor and Backyard Dream",
+      label: "HT CMR BYD CMR Outdoor and Backyard Dream",
+      name: "CMR BYD CMR Outdoor and Backyard Dream",
+      multipleClients: true,
+    });
+    const sent = hashParams(
+      sendToConnectUrl(combined, {
+        title: "Review invoice",
+        chatUrl: "https://t3.test/e/t",
+        requestId: "req-1",
+      }),
+    ).params;
+    expect(sent.code).toBeUndefined();
+    expect(sent.name).toBe("CMR BYD CMR Outdoor and Backyard Dream");
+    expect(sent.add).toBe("1");
+
+    expect(connectClientForSection([section("n", "RSQ NTRE VAL LWM")], "n")).toEqual({
+      key: "section:RSQ NTRE VAL LWM",
+      label: "RSQ NTRE VAL LWM",
+      name: "NTRE VAL LWM",
+      multipleClients: true,
+    });
+
+    // When a company name is explicitly saved on a two-code section, honor that saved name.
+    expect(
+      connectClientForSection(
+        [
+          section("s", "HT SEG STEM Brent", {
+            scope: { clientName: "STEM Electrical Contractors, LLC" },
+          }),
+        ],
+        "s",
+      ),
+    ).toEqual({
+      key: "client:STEM Electrical Contractors, LLC",
+      label: "HT SEG STEM Brent",
+      code: "HT SEG",
+      name: "STEM Brent",
+      clientName: "STEM Electrical Contractors, LLC",
+    });
+  });
+
   it("leaves non-client sections without a Connect button", () => {
     for (const name of [
       "Otis work",
@@ -72,6 +143,23 @@ describe("connectClientForSection", () => {
     ])
       expect(connectClientForSection([section("x", name)], "x")).toBeNull();
     expect(connectClientForSection([section("x", "HT FALR")], "missing")).toBeNull();
+  });
+
+  it("formats display names using the saved company name on inherited child sections", () => {
+    const sections = [
+      section("p", "Client parent", { scope: { clientName: "Fictional Client LLC" } }),
+      section("k", "Payables", { parentSectionId: "p" }),
+    ];
+    const child = connectClientForSection(sections, "k");
+    expect(child).not.toBeNull();
+    expect(connectClientDisplayName(child!)).toBe("Fictional Client LLC");
+    expect(
+      connectClientDisplayName(
+        connectClientForSection([section("a", "HT FALR Faler Roofing")], "a")!,
+      ),
+    ).toBe("HT FALR Faler Roofing");
+    expect(connectTaskListFor("close")).toBe("close");
+    expect(connectTaskListFor("accounts")).toBe("tasks");
   });
 });
 
