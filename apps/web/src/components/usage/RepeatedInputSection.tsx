@@ -558,7 +558,7 @@ function SkillList({
           catalogItem !== null &&
           !catalogItem.observed &&
           isBuiltInSystemSkill(item.displayName),
-        value: catalogItem ? catalogItem.estimatedApiCostUsd : payloadValue(item),
+        value: "observed" in item ? item.estimatedApiCostUsd : payloadValue(item),
         tokens: totalTokens(item.directTokens),
         bytes: catalogItem?.byteLength ?? -1,
         search: [
@@ -1115,7 +1115,7 @@ export function RepeatedInputSection({
           ? "Estimated value (partial)"
           : "Estimated value",
       value: headlineMoney ?? "-",
-      detail: headlineMoney === null ? "Not priced" : undefined,
+      ...(headlineMoney === null ? { detail: "Not priced" } : {}),
     },
   ];
 
