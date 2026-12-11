@@ -73,6 +73,8 @@ export const speechRouteLayer = HttpRouter.add(
     const engine = yield* VoiceThreadService;
     if (input.action === "otis.open")
       return HttpServerResponse.jsonUnsafe({ threadId: yield* engine.openOtis() });
+    if (input.action === "orla.open")
+      return HttpServerResponse.jsonUnsafe({ threadId: yield* engine.openOrla() });
     const providers = yield* ProviderRegistry;
     const providerService = yield* AuxiliaryProviderSessions;
     const runPromise = Effect.runPromiseWith(yield* Effect.context<never>());

@@ -87,13 +87,7 @@ import {
 } from "@t3tools/contracts";
 import { resolveListedAncestorThreadRef } from "@t3tools/client-runtime/state/threads";
 
-import {
-  Clock3Icon,
-  ChevronDownIcon,
-  ServerIcon,
-  FolderIcon,
-  PlusIcon,
-} from "lucide-react";
+import { Clock3Icon, ChevronDownIcon, ServerIcon, FolderIcon, PlusIcon } from "lucide-react";
 import {
   Fragment,
   memo,
@@ -350,6 +344,7 @@ import {
 } from "./sidebar/SidebarListMarkers";
 import { useSpokenAvailable } from "../state/spoken";
 import { SidebarWaitingGroup } from "./sidebar/SidebarWaitingGroup";
+import { SidebarAnswerPopover } from "./sidebar/SidebarAnswerPopover";
 import { SidebarProjectSections, type SectionDraft } from "./sidebar/SidebarProjectSections";
 import { SectionPanel } from "./sections/SectionPanel";
 import { useSectionLinkStore } from "../sectionLinkStore";
@@ -4265,6 +4260,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   return (
     <SidebarFolderDrop>
       <SidebarChromeHeader isElectron={isElectron} />
+      <SidebarAnswerPopover containerRef={sidebarContentRef} />
       <SidebarContent
         ref={sidebarContentRef}
         className="min-h-full"
@@ -4574,13 +4570,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         ? "slim"
                         : outline
                           ? "outline"
-                        : folderRow
-                          ? folderRowsMultiline
-                            ? "folder-multiline"
-                            : "folder"
-                          : isCard
-                            ? "card"
-                            : "slim";
+                          : folderRow
+                            ? folderRowsMultiline
+                              ? "folder-multiline"
+                              : "folder"
+                            : isCard
+                              ? "card"
+                              : "slim";
                       const row = (
                         <MemoSortableThreadRow
                           key={threadKey}

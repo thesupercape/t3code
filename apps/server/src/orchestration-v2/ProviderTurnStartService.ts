@@ -40,6 +40,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as EffectAcpErrors from "effect-acp/errors";
 
 import * as ServerConfig from "../config.ts";
+import { isOrlaThread, readOrlaInstructions } from "../orla/OrlaInstructions.ts";
 import {
   CLAUDE_PROVIDER,
   CLAUDE_QUERY_ENDED_BEFORE_TURN_DETAIL,
@@ -434,6 +435,7 @@ export const layer: Layer.Layer<
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const projects = yield* ProjectService.ProjectService;
+    const serverConfig = yield* ServerConfig.ServerConfig;
     const setupScripts = yield* ProjectSetupScriptRunner.ProjectSetupScriptRunner;
     const providerAuth = yield* ProviderAuthService.ProviderAuthService;
     const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
@@ -755,6 +757,13 @@ export const layer: Layer.Layer<
           });
         }
         workroomStartup = startup.stdout;
+      }
+      if (isOrlaThread(projection.thread.id)) {
+        const orla = yield* readOrlaInstructions(serverConfig.baseDir).pipe(
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
+          Effect.provideService(Path.Path, path),
+        );
+        workroomStartup = [orla.trim(), workroomStartup].filter(Boolean).join("\n\n");
       }
       const rootNode = projection.nodes.find((candidate) => candidate.id === run.rootNodeId);
       const attempt = projection.attempts.find((candidate) => candidate.id === run.activeAttemptId);

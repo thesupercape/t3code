@@ -4,6 +4,7 @@ import {
   updateClientSettings,
   useClientSettings,
 } from "../../hooks/useSettings";
+import { useDeveloperDetails } from "../clientPanel/developerDetails";
 import { MenuCheckboxItem, MenuGroup, MenuGroupLabel, MenuItem, MenuSeparator } from "../ui/menu";
 import {
   isDefaultThreadDetailsOrder,
@@ -20,8 +21,15 @@ export function ThreadDetailsItemsMenuItems() {
   const visibility = useClientSettings(resolveThreadDetailsVisibility);
   const order = useClientSettings(resolveThreadDetailsOrder);
   const m = useMessages();
+  const [developer, setDeveloper] = useDeveloperDetails();
   return (
     <>
+      <MenuGroup>
+        <MenuCheckboxItem checked={developer} onCheckedChange={setDeveloper}>
+          Developer tools in the chat side card
+        </MenuCheckboxItem>
+      </MenuGroup>
+      <MenuSeparator />
       <MenuGroup>
         <MenuGroupLabel>
           <T>Show in thread details</T>

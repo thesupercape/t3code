@@ -201,6 +201,8 @@ function setup(input: {
   workingTree?: { insertions: number; deletions: number };
   draftId?: DraftId;
 }) {
+  // These tests cover the developer items, which are off until switched on in Settings.
+  localStorage.setItem("t3code:thread-details-developer-tools", "true");
   state.configLoaded = input.configLoaded ?? true;
   state.workspaceRoot = input.workspaceRoot;
   state.folder = input.folder;

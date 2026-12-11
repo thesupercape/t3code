@@ -90,5 +90,6 @@ export * from "./communityCheck.ts";
 export * from "./codexDesktop.ts";
 export * from "./speech.ts";
 export * from "./today.ts";
+export * from "./sectionNeeds.ts";
 export * from "./connectClientSection.ts";
 export * from "./readAloud.ts";

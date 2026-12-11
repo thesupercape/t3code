@@ -1,4 +1,4 @@
-import { DEFAULT_MODEL, OTIS_THREAD_ID } from "@t3tools/contracts";
+import { DEFAULT_MODEL, ORLA_THREAD_ID, OTIS_THREAD_ID } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import {
   ProviderInstanceId,
@@ -23,6 +23,8 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ServerConfig from "../config.ts";
+import * as ServerSettings from "../serverSettings.ts";
+import { resolveOrlaModelSelection } from "../orla/OrlaInstructions.ts";
 import { callOperator } from "./callOperator.ts";
 import { callStore } from "./callStore.ts";
 import { withoutCallControl, type OperatorLink } from "./operatorProtocol.ts";
@@ -55,6 +57,12 @@ const decodeOtisSettings = Schema.decodeUnknownEffect(OtisSettingsJson);
 const encodeOtisSettings = Schema.encodeEffect(OtisSettingsJson);
 
 const encodePlaybackEvidence = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+
+const OrlaSettingsJson = Schema.fromJsonString(
+  Schema.Struct({ threadId: Schema.Literal(ORLA_THREAD_ID) }),
+);
+const decodeOrlaSettings = Schema.decodeUnknownEffect(OrlaSettingsJson);
+const encodeOrlaSettings = Schema.encodeEffect(OrlaSettingsJson);
 
 const make = Effect.gen(function* () {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -128,6 +136,88 @@ const make = Effect.gen(function* () {
         yield* writeFileStringAtomically({
           filePath: settingsPath,
           contents: yield* encodeOtisSettings({ threadId: OTIS_THREAD_ID }),
+        }).pipe(
+          Effect.provideService(FileSystem.FileSystem, fs),
+          Effect.provideService(Path.Path, path),
+        );
+        return threadId;
+      }),
+    );
+  });
+  // Optional so voice-only layers and tests need no settings; Orla then uses the fallback model.
+  const serverSettings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
+  const orlaLock = yield* Semaphore.make(1);
+  /** Christine's main Orla chat: one normal thread in her Workroom, pinned, created once. */
+  const openOrla = Effect.fn("VoiceThreadService.openOrla")(function* () {
+    return yield* orlaLock.withPermit(
+      Effect.gen(function* () {
+        const settingsPath = path.join(config.stateDir, "orla-thread.json");
+        const hasSettings = yield* fs.exists(settingsPath);
+        const threadId = ThreadId.make(
+          hasSettings
+            ? (yield* decodeOrlaSettings(yield* fs.readFileString(settingsPath))).threadId
+            : ORLA_THREAD_ID,
+        );
+        const existing = yield* projections
+          .getThreadSnapshot(threadId)
+          .pipe(
+            Effect.catchTags({ ProjectionStoreThreadNotFoundError: () => Effect.succeed(null) }),
+          );
+        if (existing) {
+          if (existing.projection.thread.deletedAt)
+            return yield* new VoiceProjectUnavailableError({ threadId });
+          if (existing.projection.thread.archivedAt)
+            yield* orchestrator.dispatch({
+              type: "thread.unarchive",
+              commandId: CommandId.make(yield* crypto.uuidV4().pipe(Effect.orDie)),
+              threadId,
+            });
+          if (!existing.projection.thread.pinnedAt)
+            yield* orchestrator.dispatch({
+              type: "thread.pin",
+              commandId: CommandId.make(yield* crypto.uuidV4().pipe(Effect.orDie)),
+              threadId,
+            });
+          return threadId;
+        }
+        const available = yield* projects.list();
+        const project =
+          available.find((project) => /workroom/iu.test(project.title)) ??
+          available.find((project) => /codex_workroom$/iu.test(project.workspaceRoot)) ??
+          available.find((project) => project.title === "Otis") ??
+          available.find((project) => project.workspaceRoot === config.cwd);
+        if (!project) return yield* new VoiceProjectUnavailableError({ threadId });
+        const settings = Option.isSome(serverSettings)
+          ? yield* serverSettings.value.getSettings.pipe(Effect.option)
+          : Option.none();
+        const modelSelection = resolveOrlaModelSelection(Option.getOrNull(settings), {
+          instanceId: ProviderInstanceId.make("codex"),
+          model: DEFAULT_MODEL,
+          options: [{ id: "reasoningEffort", value: "medium" }],
+        });
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make("orla-main:create"),
+          threadId,
+          projectId: project.projectId,
+          title: "Orla",
+          createdBy: "user",
+          creationSource: "server",
+          modelSelection,
+          runtimeMode: "approval-required",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+        });
+        yield* orchestrator.dispatch({
+          type: "thread.pin",
+          commandId: CommandId.make("orla-main:pin"),
+          threadId,
+        });
+        yield* fs.makeDirectory(config.stateDir, { recursive: true });
+        yield* writeFileStringAtomically({
+          filePath: settingsPath,
+          contents: yield* encodeOrlaSettings({ threadId: ORLA_THREAD_ID }),
         }).pipe(
           Effect.provideService(FileSystem.FileSystem, fs),
           Effect.provideService(Path.Path, path),
@@ -496,6 +586,7 @@ const make = Effect.gen(function* () {
       return { ...snapshot, activeSessions };
     }),
     openOtis,
+    openOrla,
     dispatch,
     context,
     recordVoiceEvent,

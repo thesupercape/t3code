@@ -1,6 +1,7 @@
 import { formatModelSlugName } from "@t3tools/shared/model";
 import { trackLocalActivity } from "../../lib/usageActivityTracker";
 import type { WaitingOnYouEntry } from "./waitingOnYou.logic";
+import { canAnswerFromSidebar } from "./answerPopover.logic";
 import { useSharedThreadPullRequestBadge } from "~/state/pullRequests";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { asLaunchingThread } from "@t3tools/client-runtime/state/thread-inbox";
@@ -1803,6 +1804,17 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   const shows = (id: SidebarRowItemId) => !props.layout.hidden.some((token) => token.id === id);
 
   const followUpMarked = thread.followUpAt != null;
+  // Resting on these rows opens the answer box, which takes the hover card's place.
+  const answersFromSidebar = canAnswerFromSidebar(thread);
+  const questionMark = thread.hasPendingUserInput ? (
+    <span
+      data-asks-question
+      className="flex size-5 shrink-0 items-center justify-center rounded-full bg-info/15 text-xs font-bold text-info-foreground"
+    >
+      <span aria-hidden>?</span>
+      <span className="sr-only">{gt`Asks you a question`}</span>
+    </span>
+  ) : null;
   const followUpLabel = followUpMarked ? gt`Clear follow-up` : gt`Mark for follow-up`;
   const followUpControl =
     props.onFollowUp && !isRenaming && canOperateThread ? (
@@ -1905,7 +1917,10 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                   </span>
                 </div>
               </div>
-              {followUpControl}
+              <span className="flex shrink-0 items-center gap-1">
+                {questionMark}
+                {followUpControl}
+              </span>
             </div>
           </div>
         </li>
@@ -1963,7 +1978,13 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         ) : null}
         <ThreadHoverCardTrigger
           card={detailsTooltip}
-          disabled={isRenaming || snoozeMenuOpen || sortable?.isDragging || props.preview}
+          disabled={
+            isRenaming ||
+            snoozeMenuOpen ||
+            sortable?.isDragging ||
+            props.preview ||
+            answersFromSidebar
+          }
           render={
             <div
               ref={rowRef}
@@ -2031,6 +2052,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             ) : multiline ? (
               titleLineItems
             ) : null}
+            {questionMark}
             {followUpControl}
             {pinIndicator}
             {hostPressureIcon}
@@ -2256,7 +2278,13 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     >
       <ThreadHoverCardTrigger
         card={detailsTooltip}
-        disabled={isRenaming || snoozeMenuOpen || sortable?.isDragging || props.preview}
+        disabled={
+          isRenaming ||
+          snoozeMenuOpen ||
+          sortable?.isDragging ||
+          props.preview ||
+          answersFromSidebar
+        }
         render={
           <div
             ref={rowRef}
@@ -2307,6 +2335,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               {renderLine("top", topTokens.slice(0, leadingTopTokens))}
               {/* Left of the status slot, the pin would slide when hover swaps the
                   label for the wider row controls. */}
+              {questionMark}
               {followUpControl}
               {pinIndicator}
               {hostPressureIcon}

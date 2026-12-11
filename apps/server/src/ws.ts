@@ -1,4 +1,5 @@
 import { makeSpokenBridge, SpokenBridge } from "./spoken/SpokenBridge.ts";
+import { makeSectionNeeds, SectionNeeds } from "./sectionNeeds/SectionNeeds.ts";
 import { LegacyUsageRpcGroup } from "@t3tools/contracts";
 import * as UsageResetCheck from "./usage/UsageResetCheck.ts";
 import {
@@ -2150,6 +2151,7 @@ export const layerWsRpc = (
       const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
       const providerInstances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
       const spoken = yield* SpokenBridge;
+      const sectionNeeds = yield* SectionNeeds;
       const acpRegistryCatalog = yield* AcpRegistrySupport.AcpRegistryCatalog;
       const acpRegistryRuntimeCoordinator =
         yield* AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator;
@@ -3258,6 +3260,7 @@ export const layerWsRpc = (
         [WS_METHODS.todaySetPreferences]: (input) =>
           setTodayPreferences(config, currentSession, input),
         [WS_METHODS.todayOpenReview]: () => openTodayReview(config, currentSession),
+        [WS_METHODS.sectionNeedsView]: (input) => sectionNeeds.view(input),
         [WS_METHODS.spokenRoom]: (input) => spoken.view(input),
         [WS_METHODS.spokenCommand]: (input) => spoken.command(input),
         [WS_METHODS.serverProbe]: (_input) =>
@@ -4775,6 +4778,7 @@ export const WS_RPC_SERVER_OPTIONS = {
 export const layer = Layer.unwrap(
   Effect.gen(function* () {
     const spoken = yield* makeSpokenBridge();
+    const sectionNeeds = yield* makeSectionNeeds();
     const serverBrowser = yield* ServerBrowser.ServerBrowser;
     const serverSelfUpdate = yield* ServerSelfUpdate.ServerSelfUpdate;
     const providerMaintenanceRunner = yield* ProviderMaintenanceRunner.ProviderMaintenanceRunner;
@@ -4884,7 +4888,12 @@ export const layer = Layer.unwrap(
                 : undefined,
             ).pipe(
               Layer.provideMerge(RpcSerialization.layerJson),
-              Layer.provide(Layer.succeed(SpokenBridge, spoken)),
+              Layer.provide(
+                Layer.merge(
+                  Layer.succeed(SpokenBridge, spoken),
+                  Layer.succeed(SectionNeeds, sectionNeeds),
+                ),
+              ),
               // Handler-context reporters see only request defects, not server-wide defects.
               Layer.provide(DefectReporter.layer),
               Layer.provide(AcpRegistrySessions.layer),

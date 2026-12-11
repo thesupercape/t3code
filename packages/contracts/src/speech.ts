@@ -4,6 +4,8 @@ import * as Schema from "effect/Schema";
 import { ModelSelection } from "./modelSelection.ts";
 
 export const OTIS_THREAD_ID = "otis-main";
+/** Christine's main Orla chat: a normal thread, created once and pinned at the top. */
+export const ORLA_THREAD_ID = "orla-main";
 
 // Router startup allows 600 seconds. Leave time to return the granted lease.
 export const CALL_PREPARE_TIMEOUT_MS = 660_000;
@@ -72,6 +74,7 @@ export const CallRequest = Schema.Struct({
   generation: Schema.optional(CallId),
   action: Schema.Literals([
     "otis.open",
+    "orla.open",
     "call.open",
     "call.prepare",
     "call.renew",

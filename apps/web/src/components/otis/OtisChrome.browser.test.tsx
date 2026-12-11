@@ -11,18 +11,20 @@ vi.mock("../ui/sidebar", () => ({
   useSidebar: () => ({ setOpenMobile: vi.fn(), toggleSidebar: vi.fn(), isMobile: true }),
 }));
 vi.mock("../../voice/browserSpeech", () => ({
-  requestSpeech: async () => ({ threadId: "otis-main" }),
+  requestSpeech: async (_environmentId: unknown, request: { action: string }) => ({
+    threadId: request.action === "orla.open" ? "orla-main" : "otis-main",
+  }),
 }));
 
-it("opens the server-owned Otis conversation from the ring button", async () => {
+it("opens her Orla chat from the ring button", async () => {
   await page.viewport(390, 844);
   const open = vi.fn();
   await using screen = await render(
     <OtisButton environmentId={EnvironmentId.make("fixture")} onOpen={open} />,
   );
-  await screen.getByRole("button", { name: "Otis" }).click();
+  await screen.getByRole("button", { name: "Orla" }).click();
   await vi.waitFor(() => expect(open).toHaveBeenCalledOnce());
-  expect(open.mock.calls[0]?.[0]).toEqual({ environmentId: "fixture", threadId: "otis-main" });
+  expect(open.mock.calls[0]?.[0]).toEqual({ environmentId: "fixture", threadId: "orla-main" });
   await page.screenshot({ path: "__screenshots__/otis-entry-390.png" });
 });
 

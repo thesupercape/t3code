@@ -16,7 +16,14 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { render } from "../../../test/render";
 import { __setClientSettingsForTests, getClientSettings } from "../../hooks/useSettings";
-import { useProjects, useQuietThreadShells, useServerConfigs } from "../../state/entities";
+import {
+  readThreadShell,
+  useProjects,
+  useQuietThreadShells,
+  useServerConfigs,
+  useThreadProjection,
+  useThreadShell,
+} from "../../state/entities";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { useUiStateStore } from "../../uiStateStore";
 import { makeThreadFixture } from "../../test-fixtures";
@@ -32,6 +39,11 @@ vi.mock("../../state/session", async (original) => ({
   useEnvironmentScope: () => true,
   useEnvironmentsWithScope: (environments: readonly { environmentId: EnvironmentId }[]) =>
     new Set(environments.map((environment) => environment.environmentId)),
+}));
+// Dictation needs a connected environment; the answer box only has to offer it.
+vi.mock("../../speech/useTextFieldSpeech", () => ({
+  useTextFieldSpeech: () => ({}),
+  TextFieldSpeechControls: () => <button type="button">Dictate</button>,
 }));
 vi.mock("./SidebarChrome", () => ({
   SidebarChromeHeader: () => null,
@@ -239,6 +251,94 @@ describe("waiting on you", () => {
         "/environment-test/September statements",
       ),
     );
+  });
+
+  it("answers a structured question from the hover box and keeps the open chat", async () => {
+    const threads = chats(true);
+    const waiting = threads.find((thread) => thread.id === "AP batch 3")!;
+    const requestId = waiting.source.pendingRuntimeRequest!.id;
+    const byRef = (ref: { threadId: string } | null) =>
+      threads.find((thread) => thread.id === ref?.threadId) ?? null;
+    vi.mocked(readThreadShell).mockImplementation(byRef);
+    vi.mocked(useThreadShell).mockImplementation(byRef);
+    vi.mocked(useThreadProjection).mockReturnValue({
+      environmentId,
+      projection: {
+        messages: [],
+        runtimeRequests: [
+          {
+            id: requestId,
+            kind: "user_input",
+            status: "pending",
+            createdAt: DateTime.makeUnsafe("2026-11-22T10:00:00.000Z"),
+            responseCapability: { type: "live" },
+          },
+        ],
+        turnItems: [
+          {
+            type: "user_input_request",
+            requestId,
+            questions: [
+              {
+                id: "amount",
+                header: "Amount",
+                question: "Which amount should I pay on the two late vendor bills?",
+                options: [
+                  { label: "Full balance", description: "Pay both bills in full" },
+                  { label: "Minimum due", description: "Pay only what is due now" },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    } as never);
+    await using sidebar = await renderSidebar(threads, 288);
+    await page.viewport(760, 800);
+    const command = vi.fn(async () => AsyncResult.success(undefined));
+    vi.mocked(useOrchestrationCommand).mockReturnValue(command);
+    const { screen } = sidebar;
+    const path = screen.router!.state.location.pathname;
+    const row = screen.container.querySelector<HTMLElement>(
+      `[data-sidebar-row="${environmentId}:AP batch 3"]`,
+    )!;
+    expect(row.querySelector("[data-asks-question]")).not.toBeNull();
+    // An approval is not a question she can type an answer to.
+    expect(
+      screen.container
+        .querySelector(`[data-sidebar-row="${environmentId}:QuickBooks check"]`)!
+        .querySelector("[data-asks-question]"),
+    ).toBeNull();
+    await userEvent.hover(row);
+    await expect
+      .element(page.getByText("Which amount should I pay on the two late vendor bills?"))
+      .toBeVisible();
+    await expect
+      .element(page.getByRole("button", { name: "Read the question aloud" }))
+      .toBeVisible();
+    await expect.element(page.getByRole("button", { name: "Dictate" })).toBeVisible();
+    const box = page.getByRole("textbox", { name: "Your answer" });
+    await userEvent.type(
+      box,
+      "Pay the Staples bill in full{Shift>}{Enter}{/Shift}and hold the other",
+    );
+    expect(command).not.toHaveBeenCalled();
+    await userEvent.type(box, "{Enter}");
+    await vi.waitFor(() =>
+      expect(command).toHaveBeenCalledWith({
+        environmentId,
+        input: {
+          threadId: "AP batch 3",
+          requestId,
+          answers: { amount: "Pay the Staples bill in full\nand hold the other" },
+        },
+      }),
+    );
+    await expect.element(page.getByText("Sent")).toBeVisible();
+    await vi.waitFor(() =>
+      expect(document.querySelector("[data-sidebar-answer][data-open]")).toBeNull(),
+    );
+    expect(screen.router!.state.location.pathname).toBe(path);
   });
 
   it("wraps waiting titles and keeps counts within the narrow sidebar", async () => {

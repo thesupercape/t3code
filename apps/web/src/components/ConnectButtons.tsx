@@ -15,6 +15,7 @@ import {
 import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { readLocalApi } from "~/localApi";
 import { Button } from "./ui/button";
+import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 import { Menu, MenuPopup, MenuRadioGroup, MenuRadioItem, MenuTrigger } from "./ui/menu";
 import { toastManager } from "./ui/toast";
 
@@ -131,32 +132,40 @@ export function SendToConnectButton({
 }) {
   const [list] = useConnectList(client ?? { key: "unfiled", label: "Choose client" });
   return (
-    <Button
-      variant="outline"
-      size="xs"
-      className="shrink-0"
-      aria-label={client ? `Send to ${client.label} tasks in Connect` : "Send to Connect"}
-      title={
-        client
-          ? `${client.label} · ${connectListLabel(list === "close" ? "close" : "tasks")}`
-          : "Choose client in Connect"
+    <SharedTooltipTrigger
+      side="bottom"
+      label={
+        <span className="block max-w-72 py-1 text-sm leading-snug whitespace-normal">
+          {client
+            ? `Opens RSQ Connect and adds this chat to your ${connectListLabel(list === "close" ? "close" : "tasks")} list for ${client.label}, with a link back to it.`
+            : "Opens RSQ Connect so you can pick the client, then adds this chat to that client's task list with a link back to it."}{" "}
+          Nothing is sent to the client, and the chat stays as it is.
+        </span>
       }
-      data-connect-send={client?.key ?? "unfiled"}
-      onClick={() => {
-        const url = sendToConnectUrl(
-          client,
-          {
-            title,
-            chatUrl: chatUrlForConnect(environmentId, threadId, window.location.origin),
-            requestId: connectRequestId(threadId, Date.now()),
-          },
-          list,
-        );
-        void openConnect(url);
-      }}
+      render={
+        <Button
+          variant="outline"
+          size="xs"
+          className="shrink-0"
+          aria-label={client ? `Send to ${client.label} tasks in Connect` : "Send to Connect"}
+          data-connect-send={client?.key ?? "unfiled"}
+          onClick={() => {
+            const url = sendToConnectUrl(
+              client,
+              {
+                title,
+                chatUrl: chatUrlForConnect(environmentId, threadId, window.location.origin),
+                requestId: connectRequestId(threadId, Date.now()),
+              },
+              list,
+            );
+            void openConnect(url);
+          }}
+        />
+      }
     >
       <SendIcon aria-hidden />
       <span className="hidden sm:inline">Send to Connect</span>
-    </Button>
+    </SharedTooltipTrigger>
   );
 }

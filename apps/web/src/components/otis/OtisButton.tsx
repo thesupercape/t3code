@@ -31,22 +31,22 @@ export function OtisButton({
           try {
             const result = await requestSpeech(
               environmentId,
-              { action: "otis.open", callId: "otis" },
+              { action: "orla.open", callId: "orla" },
               controller.signal,
             );
             if (controller.signal.aborted) return;
-            if (!result.threadId) throw new Error("Otis chat could not be opened.");
+            if (!result.threadId) throw new Error("Orla could not be opened.");
             await onOpen(scopeThreadRef(environmentId, ThreadId.make(result.threadId)));
           } catch (error) {
             if (!controller.signal.aborted)
-              setError(error instanceof Error ? error.message : "Otis is unavailable.");
+              setError(error instanceof Error ? error.message : "Orla is unavailable.");
           } finally {
             if (!controller.signal.aborted) setBusy(false);
           }
         }}
       >
         <OtisRing small />
-        {busy ? "Opening Otis..." : "Otis"}
+        {busy ? "Opening Orla..." : "Orla"}
       </button>
       {error ? <p role="alert">{error}</p> : null}
     </>

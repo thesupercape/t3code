@@ -41,7 +41,9 @@ import {
 } from "./threadDetailsItems";
 import { ThreadDetailsBlocks } from "./ThreadDetailsBlocks";
 import { useClientSettings } from "../../hooks/useSettings";
-import { useProject, useServerConfigs } from "../../state/entities";
+import { useProject, useServerConfigs, useThreadShell } from "../../state/entities";
+import { SectionNeedsPanel } from "../clientPanel/SectionNeedsPanel";
+import { useDeveloperDetails } from "../clientPanel/developerDetails";
 import { filesystemEnvironment } from "../../state/filesystem";
 import { useEnvironmentQuery } from "../../state/query";
 import { ThreadDetailsThreadIssueRows } from "./ThreadDetailsIssueRows";
@@ -112,6 +114,11 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
   const activeThreadRef = { environmentId: props.environmentId, threadId: props.threadId };
   const project = useProject(scopeProjectRef(props.environmentId, props.projectId));
   const serverConfig = useServerConfigs().get(props.environmentId);
+  const [developer] = useDeveloperDetails();
+  // The client list follows the chat's section, so every chat in a section shows the same one.
+  const sectionId = useThreadShell(activeThreadRef)?.sectionId ?? null;
+  const section =
+    sectionId === null ? undefined : project?.sections?.find((entry) => entry.id === sectionId);
   const tracksFolders = (project?.trackedFolders?.length ?? 0) > 0;
   // A worktree thread reaches tracked repositories only through its own task folder.
   const taskFolderQuery = useEnvironmentQuery(
@@ -164,7 +171,9 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
       threadRef={{ environmentId: props.environmentId, threadId: props.threadId }}
       anchor={props.anchor}
       handle={props.handle}
-      contentKey={`${order.join()}:${THREAD_DETAILS_ITEMS.filter((item) => visible[item.id])
+      contentKey={`${developer}:${section?.id ?? ""}:${order.join()}:${THREAD_DETAILS_ITEMS.filter(
+        (item) => visible[item.id],
+      )
         .map((item) => item.id)
         .join()}`}
       onContextMenu={(event) => {
@@ -173,6 +182,7 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
         const target = event.target;
         const selection = window.getSelection();
         if (
+          !developer ||
           !(target instanceof Element) ||
           !event.currentTarget.contains(target) ||
           target.closest("input, textarea, [contenteditable], a[href]") ||
@@ -326,8 +336,25 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
             <ThreadDetailsMachineLoad environmentId={props.environmentId} />
           ) : null,
         };
+        const clientPanel = section ? (
+          <SectionNeedsPanel
+            environmentId={props.environmentId}
+            projectId={props.projectId}
+            sectionId={section.id}
+            sectionName={section.name}
+          />
+        ) : null;
+        if (!developer)
+          return (
+            clientPanel ?? (
+              <p className="px-4 py-3 text-sm text-muted-foreground">
+                Put this chat in a client section to see what&rsquo;s needed for that client.
+              </p>
+            )
+          );
         return (
           <>
+            {clientPanel}
             <div className="group/details-items">
               <ThreadDetailsBlocks order={order} blocks={blocks} density={density} />
 
