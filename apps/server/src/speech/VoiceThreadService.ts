@@ -24,7 +24,7 @@ import * as Option from "effect/Option";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import { resolveOrlaModelSelection } from "../orla/OrlaInstructions.ts";
+import { isOrlaWorkroom, resolveOrlaModelSelection } from "../orla/OrlaInstructions.ts";
 import { callOperator } from "./callOperator.ts";
 import { callStore } from "./callStore.ts";
 import { withoutCallControl, type OperatorLink } from "./operatorProtocol.ts";
@@ -43,6 +43,17 @@ class VoiceProjectUnavailableError extends Schema.TaggedError<VoiceProjectUnavai
 ) {
   override get message() {
     return "Call project is unavailable.";
+  }
+}
+
+class OrlaUnavailableError extends Schema.TaggedError<OrlaUnavailableError>()(
+  "OrlaUnavailableError",
+  { reason: Schema.Literals(["workroom", "model"]) },
+) {
+  override get message() {
+    return this.reason === "workroom"
+      ? "Orla needs the Codex Workroom project, and it was not found."
+      : "Orla runs on Gemini through Antigravity, and that is switched off or missing.";
   }
 }
 
@@ -181,20 +192,14 @@ const make = Effect.gen(function* () {
           return threadId;
         }
         const available = yield* projects.list();
-        const project =
-          available.find((project) => /workroom/iu.test(project.title)) ??
-          available.find((project) => /codex_workroom$/iu.test(project.workspaceRoot)) ??
-          available.find((project) => project.title === "Otis") ??
-          available.find((project) => project.workspaceRoot === config.cwd);
-        if (!project) return yield* new VoiceProjectUnavailableError({ threadId });
+        // Her chat is made once and keeps its place and model, so no stand-in is accepted for either.
+        const project = available.find((project) => isOrlaWorkroom(project.workspaceRoot));
+        if (!project) return yield* new OrlaUnavailableError({ reason: "workroom" });
         const settings = Option.isSome(serverSettings)
           ? yield* serverSettings.value.getSettings.pipe(Effect.option)
           : Option.none();
-        const modelSelection = resolveOrlaModelSelection(Option.getOrNull(settings), {
-          instanceId: ProviderInstanceId.make("codex"),
-          model: DEFAULT_MODEL,
-          options: [{ id: "reasoningEffort", value: "medium" }],
-        });
+        const modelSelection = resolveOrlaModelSelection(Option.getOrNull(settings));
+        if (!modelSelection) return yield* new OrlaUnavailableError({ reason: "model" });
         yield* orchestrator.dispatch({
           type: "thread.create",
           commandId: CommandId.make("orla-main:create"),

@@ -1,26 +1,16 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
-import { ProviderInstanceId, type ModelSelection } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
 import {
+  isOrlaWorkroom,
   ORLA_MODEL_SELECTION,
   readOrlaInstructions,
   resolveOrlaModelSelection,
 } from "./OrlaInstructions.ts";
 import { ORLA_DEFAULT_INSTRUCTIONS } from "./orlaDefaultInstructions.ts";
-
-const fallback: ModelSelection = {
-  instanceId: ProviderInstanceId.make("codex"),
-  model: "gpt-6.2-sol",
-  options: [],
-};
-const chosen: ModelSelection = {
-  ...fallback,
-  instanceId: ProviderInstanceId.make("codex-christine"),
-};
 
 describe("Orla instructions", () => {
   it.effect("seeds the file once and never overwrites her edits", () =>
@@ -36,21 +26,19 @@ describe("Orla instructions", () => {
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
-  it("uses Neon High unless Antigravity is missing or off", () => {
+  it("uses Neon High, and nothing else, for her chat", () => {
     const on = { antigravity: { driver: "antigravity" } } as never;
     const off = { antigravity: { driver: "antigravity", enabled: false } } as never;
-    expect(
-      resolveOrlaModelSelection({ providerInstances: on, defaultModelSelection: chosen }, fallback),
-    ).toEqual(ORLA_MODEL_SELECTION);
-    expect(
-      resolveOrlaModelSelection(
-        { providerInstances: off, defaultModelSelection: chosen },
-        fallback,
-      ),
-    ).toEqual(chosen);
-    expect(
-      resolveOrlaModelSelection({ providerInstances: {}, defaultModelSelection: null }, fallback),
-    ).toEqual(fallback);
-    expect(resolveOrlaModelSelection(null, fallback)).toEqual(fallback);
+    expect(resolveOrlaModelSelection({ providerInstances: on })).toEqual(ORLA_MODEL_SELECTION);
+    expect(resolveOrlaModelSelection({ providerInstances: off })).toBeNull();
+    expect(resolveOrlaModelSelection({ providerInstances: {} })).toBeNull();
+    expect(resolveOrlaModelSelection(null)).toBeNull();
+  });
+
+  it("opens only in the folder named Codex_Workroom", () => {
+    expect(isOrlaWorkroom("/Users/christinesmith/Codex_Workroom")).toBe(true);
+    expect(isOrlaWorkroom("/Users/christinesmith/Codex_Workroom/HT_SEG_STEM")).toBe(false);
+    expect(isOrlaWorkroom("/Users/christinesmith/Codex_Workroom_old")).toBe(false);
+    expect(isOrlaWorkroom("/Users/christinesmith/OtisPrivate/t3-infrastructure")).toBe(false);
   });
 });

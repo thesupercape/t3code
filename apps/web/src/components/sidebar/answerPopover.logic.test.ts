@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { askingPart, canAnswerFromSidebar } from "./answerPopover.logic";
+import { askingPart, canAnswerFromSidebar, resolveAnswerMode } from "./answerPopover.logic";
 
 const thread = {
   hasPendingUserInput: false,
@@ -29,5 +29,41 @@ describe("answering from the sidebar", () => {
     expect(askingPart("Which account?")).toEqual({ text: "Which account?", more: false });
     expect(askingPart("Done.\n\nAll reconciled.")).toEqual({ text: "All reconciled.", more: true });
     expect(askingPart("  ")).toEqual({ text: "", more: false });
+  });
+});
+
+describe("how the hover box may answer", () => {
+  const question = { kind: "user_input" };
+  const ready = { detailLoaded: true, describedQuestion: true, answerable: true };
+  it.each([
+    ["a chat with no open request takes a plain message", { request: null, ...ready }, "message"],
+    [
+      "a password or sign-in card is never answered here",
+      { request: { ...question, userOnly: true }, ...ready },
+      "private",
+    ],
+    ["a described question uses its own answer", { request: question, ...ready }, "question"],
+    [
+      "a question still loading waits",
+      { request: question, ...ready, detailLoaded: false },
+      "loading",
+    ],
+    [
+      "a question the box cannot describe is answered in the chat",
+      { request: question, ...ready, describedQuestion: false },
+      "open-chat",
+    ],
+    [
+      "a question that can no longer be resumed is answered in the chat",
+      { request: question, ...ready, answerable: false },
+      "open-chat",
+    ],
+    [
+      "an approval is answered in the chat",
+      { request: { kind: "command" }, ...ready },
+      "open-chat",
+    ],
+  ] as const)("%s", (_name, input, mode) => {
+    expect(resolveAnswerMode(input)).toBe(mode);
   });
 });

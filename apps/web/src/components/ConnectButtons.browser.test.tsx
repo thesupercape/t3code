@@ -146,7 +146,9 @@ it("uses the client's remembered close list when sending", async () => {
   await page.viewport(1280, 800);
   await using screen = await render(header("HT FICT Fictional Roofing"));
   await screen
-    .getByRole("button", { name: "Send to HT FICT Fictional Roofing tasks in Connect" })
+    .getByRole("button", {
+      name: "Send to HT FICT Fictional Roofing Monthly close list in Connect",
+    })
     .click();
   expect(params(opened[0]!).list).toBe("close");
 });

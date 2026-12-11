@@ -10,7 +10,12 @@ import type {
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 
-import type { ComposerThreadTarget, DraftId } from "../../composerDraftStore";
+import { ORLA_THREAD_ID } from "@t3tools/contracts";
+import {
+  useComposerDraftStore,
+  type ComposerThreadTarget,
+  type DraftId,
+} from "../../composerDraftStore";
 import { useT3ProjectFileState } from "../../hooks/useT3ProjectFileScripts";
 import { type EnvMode, type EnvironmentOption } from "../BranchToolbar.logic";
 import { BranchToolbar } from "../BranchToolbar";
@@ -116,7 +121,12 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
   const serverConfig = useServerConfigs().get(props.environmentId);
   const [developer] = useDeveloperDetails();
   // The client list follows the chat's section, so every chat in a section shows the same one.
-  const sectionId = useThreadShell(activeThreadRef)?.sectionId ?? null;
+  const draftId = props.draftId;
+  // A chat not sent yet already knows the section it was started in.
+  const draftSectionId = useComposerDraftStore((store) =>
+    draftId ? (store.getDraftSession(draftId)?.sectionId ?? null) : null,
+  );
+  const sectionId = useThreadShell(activeThreadRef)?.sectionId ?? draftSectionId;
   const section =
     sectionId === null ? undefined : project?.sections?.find((entry) => entry.id === sectionId);
   const tracksFolders = (project?.trackedFolders?.length ?? 0) > 0;
@@ -348,7 +358,16 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
           return (
             clientPanel ?? (
               <p className="px-4 py-3 text-sm text-muted-foreground">
-                Put this chat in a client section to see what&rsquo;s needed for that client.
+                {props.threadId === ORLA_THREAD_ID ? (
+                  <T>
+                    This is Orla. Ask her about any client, or open one of a client&rsquo;s chats to
+                    see what&rsquo;s needed there.
+                  </T>
+                ) : (
+                  <T>
+                    Put this chat in a client section to see what&rsquo;s needed for that client.
+                  </T>
+                )}
               </p>
             )
           );

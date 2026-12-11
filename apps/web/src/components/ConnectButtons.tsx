@@ -15,6 +15,7 @@ import {
 import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { readLocalApi } from "~/localApi";
 import { Button } from "./ui/button";
+import { useGT } from "gt-react";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 import { Menu, MenuPopup, MenuRadioGroup, MenuRadioItem, MenuTrigger } from "./ui/menu";
 import { toastManager } from "./ui/toast";
@@ -131,15 +132,17 @@ export function SendToConnectButton({
   title: string;
 }) {
   const [list] = useConnectList(client ?? { key: "unfiled", label: "Choose client" });
+  const gt = useGT();
+  const listName = connectListLabel(list === "close" ? "close" : "tasks");
+  const clientName = client?.label ?? "";
   return (
     <SharedTooltipTrigger
       side="bottom"
       label={
         <span className="block max-w-72 py-1 text-sm leading-snug whitespace-normal">
           {client
-            ? `Opens RSQ Connect and adds this chat to your ${connectListLabel(list === "close" ? "close" : "tasks")} list for ${client.label}, with a link back to it.`
-            : "Opens RSQ Connect so you can pick the client, then adds this chat to that client's task list with a link back to it."}{" "}
-          Nothing is sent to the client, and the chat stays as it is.
+            ? gt`Opens RSQ Connect and adds this chat to your ${{ listName }} list for ${{ clientName }}, with a link back to it. Nothing is sent to the client, and the chat stays as it is.`
+            : gt`Opens RSQ Connect so you can pick the client, then adds this chat to that client's task list with a link back to it. Nothing is sent to the client, and the chat stays as it is.`}
         </span>
       }
       render={
@@ -147,7 +150,13 @@ export function SendToConnectButton({
           variant="outline"
           size="xs"
           className="shrink-0"
-          aria-label={client ? `Send to ${client.label} tasks in Connect` : "Send to Connect"}
+          aria-label={
+            !client
+              ? gt`Send to Connect`
+              : list === "close"
+                ? gt`Send to ${{ clientName }} ${{ listName }} list in Connect`
+                : gt`Send to ${{ clientName }} tasks in Connect`
+          }
           data-connect-send={client?.key ?? "unfiled"}
           onClick={() => {
             const url = sendToConnectUrl(

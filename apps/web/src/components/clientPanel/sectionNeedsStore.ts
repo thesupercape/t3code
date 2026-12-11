@@ -5,9 +5,11 @@ export interface SectionNeedsEntry {
   readonly loading: boolean;
   /** The last request never reached the server; the view is whatever was shown before. */
   readonly unreachable: boolean;
+  /** When the last answer arrived, so an older list can show its date. */
+  readonly receivedAt: number;
 }
 
-const EMPTY: SectionNeedsEntry = { view: null, loading: false, unreachable: false };
+const EMPTY: SectionNeedsEntry = { view: null, loading: false, unreachable: false, receivedAt: 0 };
 const entries = new Map<string, SectionNeedsEntry>();
 const listeners = new Set<() => void>();
 const inFlight = new Set<string>();
@@ -45,7 +47,12 @@ export async function loadSectionNeeds(
   write(key, { ...before, loading: true });
   try {
     const view = await request(refresh);
-    write(key, { view: view ?? before.view, loading: false, unreachable: view === null });
+    write(key, {
+      view: view ?? before.view,
+      loading: false,
+      unreachable: view === null,
+      receivedAt: Date.now(),
+    });
   } finally {
     inFlight.delete(key);
   }

@@ -47,15 +47,41 @@ type ShellLike = Pick<
   | "latestRunId"
 >;
 
+type SectionLike = { readonly id: string; readonly parentSectionId?: string | null | undefined };
+
+/** A client section and the sections filed under it, so a client's sub-folders count as that client. */
+function sectionWithChildren(
+  sectionId: string,
+  sections: ReadonlyArray<SectionLike>,
+): ReadonlySet<string> {
+  const included = new Set([sectionId]);
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const section of sections)
+      if (
+        section.parentSectionId &&
+        included.has(section.parentSectionId) &&
+        !included.has(section.id)
+      ) {
+        included.add(section.id);
+        grew = true;
+      }
+  }
+  return included;
+}
+
 /** Chats in a section a person works in, newest first; subagents and delegated helpers stay out. */
 export function selectSectionThreads<T extends ShellLike>(
   threads: ReadonlyArray<T>,
   sectionId: string,
+  sections: ReadonlyArray<SectionLike> = [],
 ): ReadonlyArray<T> {
+  const included = sectionWithChildren(sectionId, sections);
   return threads
     .filter(
       (thread) =>
-        thread.sectionId === sectionId &&
+        thread.sectionId != null &&
+        included.has(thread.sectionId) &&
         thread.archivedAt === null &&
         thread.deletedAt == null &&
         thread.lineage.relationshipToParent !== "subagent" &&

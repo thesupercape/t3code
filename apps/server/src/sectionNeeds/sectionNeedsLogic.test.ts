@@ -49,11 +49,17 @@ describe("section needs", () => {
         lineage: { relationshipToParent: "subagent" },
       }),
       shell("delegated", "ita", "2026-12-11T00:00:00Z", { delegatedFrom: {} }),
+      shell("payroll", "ita-payroll", "2026-12-05T00:00:00Z"),
     ];
     expect(selectSectionThreads(threads as never, "ita").map((thread) => thread.id)).toEqual([
       "new",
       "old",
     ]);
+    // A section filed under the client counts as that client.
+    const sections = [{ id: "ita" }, { id: "ita-payroll", parentSectionId: "ita" }, { id: "bsl" }];
+    expect(
+      selectSectionThreads(threads as never, "ita", sections).map((thread) => thread.id),
+    ).toEqual(["new", "payroll", "old"]);
   });
 
   it("gives the model each chat's id, pending question and last messages", () => {

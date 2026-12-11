@@ -11,6 +11,7 @@ import type {
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/models";
 import { AsyncResult } from "effect/reactivity";
+import { MicIcon } from "lucide-react";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -43,7 +44,15 @@ vi.mock("../../state/session", async (original) => ({
 // Dictation needs a connected environment; the answer box only has to offer it.
 vi.mock("../../speech/useTextFieldSpeech", () => ({
   useTextFieldSpeech: () => ({}),
-  TextFieldSpeechControls: () => <button type="button">Dictate</button>,
+  TextFieldSpeechControls: () => (
+    <button
+      type="button"
+      aria-label="Dictate"
+      className="flex size-7 items-center justify-center rounded-md border border-input"
+    >
+      <MicIcon aria-hidden className="size-4" />
+    </button>
+  ),
 }));
 vi.mock("./SidebarChrome", () => ({
   SidebarChromeHeader: () => null,
@@ -317,6 +326,14 @@ describe("waiting on you", () => {
       .element(page.getByRole("button", { name: "Read the question aloud" }))
       .toBeVisible();
     await expect.element(page.getByRole("button", { name: "Dictate" })).toBeVisible();
+    // Picking a choice only marks it. Nothing goes until she presses Send or Enter.
+    const choice = page.getByRole("button", { name: "Full balance" });
+    await choice.click();
+    await expect.element(choice).toHaveAttribute("aria-pressed", "true");
+    await expect.element(page.getByRole("button", { name: "Send answer" })).toBeEnabled();
+    expect(command).not.toHaveBeenCalled();
+    await choice.click();
+    await expect.element(page.getByRole("button", { name: "Send answer" })).toBeDisabled();
     const box = page.getByRole("textbox", { name: "Your answer" });
     await userEvent.type(
       box,
@@ -339,6 +356,39 @@ describe("waiting on you", () => {
       expect(document.querySelector("[data-sidebar-answer][data-open]")).toBeNull(),
     );
     expect(screen.router!.state.location.pathname).toBe(path);
+  });
+
+  it("never takes a password or sign-in answer in the hover box", async () => {
+    const threads = chats(true).map((thread) =>
+      thread.id === "AP batch 3"
+        ? {
+            ...thread,
+            source: {
+              ...thread.source,
+              pendingRuntimeRequest: { ...thread.source.pendingRuntimeRequest!, userOnly: true },
+            },
+          }
+        : thread,
+    );
+    const byRef = (ref: { threadId: string } | null) =>
+      threads.find((thread) => thread.id === ref?.threadId) ?? null;
+    vi.mocked(readThreadShell).mockImplementation(byRef);
+    vi.mocked(useThreadShell).mockImplementation(byRef);
+    vi.mocked(useThreadProjection).mockReturnValue(null);
+    await using sidebar = await renderSidebar(threads, 288);
+    await page.viewport(760, 800);
+    const command = vi.fn(async () => AsyncResult.success(undefined));
+    vi.mocked(useOrchestrationCommand).mockReturnValue(command);
+    await userEvent.hover(
+      sidebar.screen.container.querySelector<HTMLElement>(
+        `[data-sidebar-row="${environmentId}:AP batch 3"]`,
+      )!,
+    );
+    await expect.element(page.getByText(/asking for something private/)).toBeVisible();
+    expect(document.querySelector("[data-sidebar-answer] textarea")).toBeNull();
+    expect(document.querySelector('[data-sidebar-answer] [aria-label="Send answer"]')).toBeNull();
+    await userEvent.keyboard("{Enter}");
+    expect(command).not.toHaveBeenCalled();
   });
 
   it("wraps waiting titles and keeps counts within the narrow sidebar", async () => {

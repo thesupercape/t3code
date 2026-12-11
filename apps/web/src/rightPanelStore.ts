@@ -25,6 +25,7 @@ import {
   type LinkedThreadSurface,
 } from "./linkedThreadSurface";
 import type { ThreadPanelPresentation } from "./rightPanelLayout";
+import { readThreadShell } from "./state/entities";
 import type { ChatFileAttachment } from "./types";
 
 const RIGHT_PANEL_KINDS = [
@@ -1758,7 +1759,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
         set((state) => ({
           threadPanelVisibilityByThreadKey: updateThreadPanelVisibilityMap(
             state.threadPanelVisibilityByThreadKey,
-            scopedThreadKey(ref),
+            threadPanelKey(ref),
             (visibility) => {
               const key = presentation === "inline" ? "inlineOpen" : "popoverOpen";
               return visibility[key] === open ? visibility : { ...visibility, [key]: open };
@@ -1769,7 +1770,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
         set((state) => ({
           threadPanelVisibilityByThreadKey: updateThreadPanelVisibilityMap(
             state.threadPanelVisibilityByThreadKey,
-            scopedThreadKey(ref),
+            threadPanelKey(ref),
             (visibility) =>
               presentation === "inline"
                 ? { ...visibility, inlineOpen: !visibility.inlineOpen }
@@ -1889,12 +1890,20 @@ export function isRightPanelOpen(ref: ScopedThreadRef | null): boolean {
   return selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, ref).isOpen;
 }
 
+/** Chats in one client section share the side card's open state, so it stays put between them. */
+function threadPanelKey(ref: ScopedThreadRef): string {
+  const shell = readThreadShell(ref);
+  return shell?.sectionId
+    ? `${ref.environmentId}:section:${shell.projectId}:${shell.sectionId}`
+    : scopedThreadKey(ref);
+}
+
 function selectThreadPanelVisibility(
   byThreadKey: Record<string, ThreadPanelVisibility>,
   ref: ScopedThreadRef | null | undefined,
 ): ThreadPanelVisibility {
   if (!ref) return DEFAULT_THREAD_PANEL_VISIBILITY;
-  return byThreadKey[scopedThreadKey(ref)] ?? DEFAULT_THREAD_PANEL_VISIBILITY;
+  return byThreadKey[threadPanelKey(ref)] ?? DEFAULT_THREAD_PANEL_VISIBILITY;
 }
 
 export function selectThreadPanelOpen(

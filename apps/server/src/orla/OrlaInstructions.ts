@@ -17,15 +17,17 @@ export const ORLA_MODEL_SELECTION: ModelSelection = {
   options: [{ id: "thought_level", value: "high" }],
 };
 
-/** Gemini 4 Neon High, unless her Antigravity provider is missing or switched off. */
+/** Gemini 4 Neon High, or null when her Antigravity provider is missing or switched off. */
 export function resolveOrlaModelSelection(
-  settings: Pick<ServerSettings, "providerInstances" | "defaultModelSelection"> | null,
-  fallback: ModelSelection,
-): ModelSelection {
+  settings: Pick<ServerSettings, "providerInstances"> | null,
+): ModelSelection | null {
   const instance = settings?.providerInstances[ORLA_INSTANCE];
-  if (instance !== undefined && instance.enabled !== false) return ORLA_MODEL_SELECTION;
-  return settings?.defaultModelSelection ?? fallback;
+  return instance !== undefined && instance.enabled !== false ? ORLA_MODEL_SELECTION : null;
 }
+
+/** Her Workroom is the project rooted at the folder named exactly `Codex_Workroom`. */
+export const isOrlaWorkroom = (workspaceRoot: string) =>
+  /(^|[\\/])Codex_Workroom[\\/]?$/u.test(workspaceRoot);
 
 export const isOrlaThread = (threadId: string) => threadId === ORLA_THREAD_ID;
 

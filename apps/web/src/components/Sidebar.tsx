@@ -1,7 +1,6 @@
 import { resolveThreadOpenRoute } from "../lib/sideChatPane";
 import { OTIS_THREAD_ID } from "@t3tools/contracts";
 import { OtisButton } from "./otis/OtisButton";
-import { otisEnabled } from "./otis/otisEnabled";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, plural, part } from "gt-react";
 import { m } from "../i18n/messages";
@@ -4277,9 +4276,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 <T>Today</T>
               </span>
             </SidebarMenuButton>
-            {otisEnabled ? (
-              <OtisButton environmentId={primaryEnvironmentId} onOpen={navigateToThread} />
-            ) : null}
+            <OtisButton environmentId={primaryEnvironmentId} onOpen={navigateToThread} />
             {sectionLayoutEnabled ? (
               <SidebarRecentToggle
                 active={recentVisible}

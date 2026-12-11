@@ -27,3 +27,24 @@ export function askingPart(text: string): { readonly text: string; readonly more
   if (part.length > ASKING_PART_MAX) part = `${part.slice(0, ASKING_PART_MAX).trimEnd()}…`;
   return { text: part, more: part !== full };
 }
+
+export type AnswerMode = "loading" | "private" | "question" | "open-chat" | "message";
+
+/**
+ * How the box may answer. Only a question the chat detail describes is answered through the
+ * question's own command, and only a chat with no open request takes a plain message. A secret or
+ * link card, or any request the box cannot describe, is answered in the chat itself.
+ */
+export function resolveAnswerMode(input: {
+  readonly request: { readonly kind: string; readonly userOnly?: boolean | undefined } | null;
+  readonly detailLoaded: boolean;
+  readonly describedQuestion: boolean;
+  readonly answerable: boolean;
+}): AnswerMode {
+  if (input.request === null) return "message";
+  if (input.request.userOnly === true) return "private";
+  if (!input.detailLoaded) return "loading";
+  return input.request.kind === "user_input" && input.describedQuestion && input.answerable
+    ? "question"
+    : "open-chat";
+}

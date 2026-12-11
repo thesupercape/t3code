@@ -3,8 +3,8 @@ import { AsyncResult } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
-import { render } from "../../../test/render";
-import { useThreadShells } from "../../state/entities";
+import { fakeTimers, render } from "../../../test/render";
+import { useQuietThreadShells } from "../../state/entities";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { makeThreadFixture } from "../../test-fixtures";
 import { SectionNeedsPanel } from "./SectionNeedsPanel";
@@ -52,8 +52,9 @@ const lists: Record<string, SectionNeedsView["items"]> = {
   ],
 };
 
-function setup(options: { fail?: () => boolean } = {}) {
+function setup(options: { fail?: () => boolean; neverChecked?: boolean } = {}) {
   resetSectionNeedsForTests();
+  vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-12-11T09:00:00.000Z"));
   const calls: Array<{ sectionId: string; refresh: string }> = [];
   const run = vi.fn(async (value: { input: { sectionId: string; refresh: string } }) => {
     calls.push({ sectionId: value.input.sectionId, refresh: value.input.refresh });
@@ -63,12 +64,12 @@ function setup(options: { fail?: () => boolean } = {}) {
       sectionId,
       sectionName: names[sectionId]!,
       items: lists[sectionId] ?? [],
-      updatedAt: "2026-12-11T08:41:00.000Z",
+      updatedAt: options.neverChecked ? null : "2026-12-11T08:41:00.000Z",
       error: options.fail?.() ? "Claude is unavailable." : null,
     } satisfies SectionNeedsView);
   });
   vi.mocked(useAtomCommand).mockReturnValue(run as never);
-  vi.mocked(useThreadShells).mockReturnValue([]);
+  vi.mocked(useQuietThreadShells).mockReturnValue([]);
   return calls;
 }
 
@@ -129,13 +130,19 @@ it("refreshes on request, after a finished turn, and keeps the last list when a 
       latestRun: { completedAt },
     },
   ];
-  vi.mocked(useThreadShells).mockReturnValue(shells("2026-12-11T08:00:00.000Z") as never);
+  vi.mocked(useQuietThreadShells).mockReturnValue(shells("2026-12-11T08:00:00.000Z") as never);
   await using screen = await render(panel("ita", "rec"));
   await expect.element(screen.getByText("Due Dec 15")).toBeVisible();
   expect(calls).toEqual([{ sectionId: "ita", refresh: "auto" }]);
 
-  vi.mocked(useThreadShells).mockReturnValue(shells("2026-12-11T08:50:00.000Z") as never);
-  await screen.rerender(panel("ita", "rec"));
+  vi.mocked(useQuietThreadShells).mockReturnValue(shells("2026-12-11T08:50:00.000Z") as never);
+  // The finished turn settles for two seconds before the list is asked to refresh.
+  {
+    using _timers = fakeTimers();
+    await screen.rerender(panel("ita", "rec"));
+    expect(calls).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(2_000);
+  }
   await vi.waitFor(() => expect(calls.at(-1)).toEqual({ sectionId: "ita", refresh: "turn" }));
 
   failing = true;
@@ -145,9 +152,15 @@ it("refreshes on request, after a finished turn, and keeps the last list when a 
   await expect.element(screen.getByText("Due Dec 15")).toBeVisible();
 });
 
-it("says so when a client has nothing open", async () => {
+it("says nothing is open only after a check that worked", async () => {
   setup();
   names.empty = "HT CRM Cormorant Dental";
   await using screen = await render(panel("empty", "any"));
   await expect.element(screen.getByText("Nothing open for HT CRM Cormorant Dental.")).toBeVisible();
+
+  setup({ fail: () => true, neverChecked: true });
+  await screen.rerender(panel("empty", "again"));
+  await userEvent.click(screen.getByRole("button", { name: "Refresh the list" }));
+  await expect.element(screen.getByText(/Couldn't check this client yet/)).toBeVisible();
+  expect(screen.container.textContent).not.toContain("Nothing open");
 });

@@ -16,6 +16,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
@@ -41,6 +42,10 @@ import {
 const SECTION_NEEDS_MODEL = "claude-haiku-5-5";
 const CLAUDE_INSTANCE = ProviderInstanceId.make("claudeAgent");
 const CLAUDE_TIMEOUT = "120 seconds";
+/** A failed read is not tried again this soon unless she presses refresh. */
+const FAILURE_RETRY_MS = 2 * 60_000;
+/** Sections read at once, so opening many clients cannot start a pile of Claude runs. */
+const CLAUDE_CONCURRENCY = 2;
 
 export class SectionNeeds extends Context.Service<
   SectionNeeds,
@@ -101,7 +106,9 @@ export const makeSectionNeeds = Effect.fn("SectionNeeds.make")(function* () {
   const cacheDir = path.join(config.stateDir, "section-needs");
   const workingDirectory = path.join(config.providerStatusCacheDir, "claude-section-needs");
   const memory = new Map<string, CachedView>();
-  const inFlight = new Map<string, Deferred.Deferred<CachedView>>();
+  const inFlight = new Map<string, Deferred.Deferred<SectionNeedsView>>();
+  const failures = new Map<string, { readonly at: number; readonly view: SectionNeedsView }>();
+  const claudeRuns = yield* Semaphore.make(CLAUDE_CONCURRENCY);
   const outputSchema = yield* encodeJson(toJsonSchemaObject(SectionNeedsOutput)).pipe(Effect.orDie);
 
   const cacheKey = (input: SectionNeedsRequest) => `${input.projectId}:${input.sectionId}`;
@@ -131,12 +138,11 @@ export const makeSectionNeeds = Effect.fn("SectionNeeds.make")(function* () {
     );
   });
 
-  const sectionName = Effect.fn("SectionNeeds.sectionName")(function* (input: SectionNeedsRequest) {
+  const projectSections = Effect.fn("SectionNeeds.projectSections")(function* (
+    input: SectionNeedsRequest,
+  ) {
     const shell = yield* projects.getShell(input.projectId).pipe(Effect.option);
-    const section = Option.isSome(shell)
-      ? Option.getOrUndefined(shell.value)?.sections?.find((entry) => entry.id === input.sectionId)
-      : undefined;
-    return section?.name ?? "this client";
+    return (Option.isSome(shell) ? Option.getOrUndefined(shell.value)?.sections : undefined) ?? [];
   });
 
   const runClaude = Effect.fn("SectionNeeds.runClaude")(function* (prompt: string) {
@@ -237,7 +243,8 @@ export const makeSectionNeeds = Effect.fn("SectionNeeds.make")(function* () {
     previous: CachedView | null,
   ) {
     const now = yield* DateTime.now;
-    const name = yield* sectionName(input);
+    const sections = yield* projectSections(input);
+    const name = sections.find((entry) => entry.id === input.sectionId)?.name ?? "this client";
     const base: SectionNeedsView = {
       projectId: input.projectId,
       sectionId: input.sectionId,
@@ -248,7 +255,7 @@ export const makeSectionNeeds = Effect.fn("SectionNeeds.make")(function* () {
     };
     const attempt = Effect.gen(function* () {
       const snapshot = yield* threads.getShellSnapshot({ projectId: input.projectId });
-      const chats = selectSectionThreads(snapshot.threads, input.sectionId);
+      const chats = selectSectionThreads(snapshot.threads, input.sectionId, sections);
       if (chats.length === 0) return { items: [] as const };
       const prompt = buildSectionNeedsPrompt({
         sectionName: name,
@@ -279,23 +286,23 @@ export const makeSectionNeeds = Effect.fn("SectionNeeds.make")(function* () {
     }).pipe(
       Effect.timeout(CLAUDE_TIMEOUT),
       Effect.scoped,
+      claudeRuns.withPermits(1),
       Effect.provideService(FileSystem.FileSystem, fs),
       Effect.provideService(Path.Path, path),
     );
     const outcome = yield* Effect.exit(attempt);
     if (outcome._tag === "Success")
       return {
-        view: { ...base, items: outcome.value.items, updatedAt: DateTime.formatIso(now) },
-        generatedAt: DateTime.toEpochMillis(now),
-      } satisfies CachedView;
+        ok: true as const,
+        cached: {
+          view: { ...base, items: outcome.value.items, updatedAt: DateTime.formatIso(now) },
+          generatedAt: DateTime.toEpochMillis(now),
+        } satisfies CachedView,
+      };
     yield* Effect.logWarning("section needs refresh failed").pipe(
       Effect.annotateLogs({ sectionId: input.sectionId, cause: Cause.pretty(outcome.cause) }),
     );
-    return {
-      view: { ...base, error: failureMessage(outcome.cause) },
-      // A failed attempt keeps the last good time, so the next auto request tries again.
-      generatedAt: previous?.generatedAt ?? null,
-    } satisfies CachedView;
+    return { ok: false as const, view: { ...base, error: failureMessage(outcome.cause) } };
   });
 
   const view = Effect.fn("SectionNeeds.view")(function* (input: SectionNeedsRequest) {
@@ -305,16 +312,40 @@ export const makeSectionNeeds = Effect.fn("SectionNeeds.make")(function* () {
     if (cached && !shouldRegenerate(input.refresh, cached.generatedAt, now)) {
       return cached.view;
     }
+    const failed = failures.get(key);
+    if (failed && input.refresh !== "manual" && now - failed.at < FAILURE_RETRY_MS)
+      return failed.view;
     const running = inFlight.get(key);
-    if (running) return (yield* Deferred.await(running)).view;
-    const pending = yield* Deferred.make<CachedView>();
+    if (running) return yield* Deferred.await(running);
+    const pending = yield* Deferred.make<SectionNeedsView>();
     inFlight.set(key, pending);
-    const next = yield* generate(input, cached).pipe(
-      Effect.ensuring(Effect.sync(() => inFlight.delete(key))),
+    const interrupted: SectionNeedsView = cached?.view ?? {
+      projectId: input.projectId,
+      sectionId: input.sectionId,
+      sectionName: "this client",
+      items: [],
+      updatedAt: null,
+      error: "The list could not be refreshed.",
+    };
+    return yield* Effect.gen(function* () {
+      const next = yield* generate(input, cached);
+      if (!next.ok) {
+        // Only a good read is kept as the cache; a failure is remembered just long enough to pace retries.
+        failures.set(key, { at: now, view: next.view });
+        return next.view;
+      }
+      failures.delete(key);
+      yield* writeCached(input, next.cached);
+      return next.cached.view;
+    }).pipe(
+      // Waiters are released however this ends, including when the asking client goes away.
+      Effect.onExit((exit) =>
+        Effect.andThen(
+          Effect.sync(() => inFlight.delete(key)),
+          Deferred.succeed(pending, exit._tag === "Success" ? exit.value : interrupted),
+        ),
+      ),
     );
-    yield* writeCached(input, next);
-    yield* Deferred.succeed(pending, next);
-    return next.view;
   });
 
   return SectionNeeds.of({ view });

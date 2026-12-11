@@ -25,6 +25,10 @@ it("opens her Orla chat from the ring button", async () => {
   await screen.getByRole("button", { name: "Orla" }).click();
   await vi.waitFor(() => expect(open).toHaveBeenCalledOnce());
   expect(open.mock.calls[0]?.[0]).toEqual({ environmentId: "fixture", threadId: "orla-main" });
+  // Otis and his voice stay one click away.
+  await screen.getByRole("button", { name: "Open Otis voice" }).click();
+  await vi.waitFor(() => expect(open).toHaveBeenCalledTimes(2));
+  expect(open.mock.calls[1]?.[0]).toEqual({ environmentId: "fixture", threadId: "otis-main" });
   await page.screenshot({ path: "__screenshots__/otis-entry-390.png" });
 });
 

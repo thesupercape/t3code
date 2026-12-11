@@ -26,7 +26,7 @@ export function ThreadDetailsItemsMenuItems() {
     <>
       <MenuGroup>
         <MenuCheckboxItem checked={developer} onCheckedChange={setDeveloper}>
-          Developer tools in the chat side card
+          <T>Developer tools in the chat side card</T>
         </MenuCheckboxItem>
       </MenuGroup>
       <MenuSeparator />
