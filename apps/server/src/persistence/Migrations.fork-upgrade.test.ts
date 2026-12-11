@@ -76,9 +76,9 @@ it.effect("upgrades 278/279 and preserves its ledger and fork records", () =>
     const before = yield* forkRows;
 
     const appended = yield* runMigrations();
-    assert.lengthOf(appended, 37);
+    assert.lengthOf(appended, 39);
     assert.deepEqual(appended[0], [102, "IssueTrackerBindings"]);
-    assert.deepEqual(appended.at(-1), [138, "StripStoredToolOutputImageBytes"]);
+    assert.deepEqual(appended.at(-1), [140, "ScheduledTaskGateScript"]);
     const after = yield* ledger;
     assert.deepEqual(after.slice(0, 101), old);
     assert.deepEqual(

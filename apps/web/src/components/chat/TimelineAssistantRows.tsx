@@ -108,7 +108,9 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
             {expanded ? gt`Show less` : gt`Show more`}
           </button>
         ) : null}
-        {!row.showAssistantMeta && row.projectedItem?.item.status === "interrupted" ? (
+        {!row.showAssistantMeta &&
+        !row.assistantMetaBelow &&
+        row.projectedItem?.item.status === "interrupted" ? (
           <div className="mt-1.5 flex">
             <AssistantStatusBadge status="interrupted" />
           </div>
