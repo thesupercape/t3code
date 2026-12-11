@@ -1,5 +1,5 @@
 import { Link } from "@tanstack/react-router";
-import { ArrowLeftIcon, RefreshCwIcon } from "lucide-react";
+import { BotIcon, ChartNoAxesColumnIcon, RefreshCwIcon } from "lucide-react";
 import { useState } from "react";
 import { formatDayShort, makeWindow } from "@t3tools/shared/usageFormat";
 import { mergeRepeatedInputSummaries } from "@t3tools/shared/usageRepeatedInput";
@@ -20,8 +20,9 @@ const PERIODS = [
   [120, "120 days"],
   [365, "1 year"],
 ] as const;
+
 const SELECT_CLASS =
-  "min-h-11 min-w-0 rounded-md border border-border bg-background px-3 text-sm text-foreground focus-visible:outline-2 focus-visible:outline-ring";
+  "min-h-10 min-w-0 rounded-lg border border-border bg-background px-3 text-sm text-foreground focus-visible:outline-2 focus-visible:outline-ring";
 
 export function RepeatedInputPage() {
   const [selection, setSelection] = useState(() => ({ days: 30, window: makeWindow(30) }));
@@ -59,33 +60,42 @@ export function RepeatedInputPage() {
     <SidebarInset className="isolate h-dvh min-h-0 overflow-hidden overscroll-y-none">
       <WorkspacePageHeader electron={isElectron}>
         <div className="flex w-full min-w-0 items-center justify-between gap-3">
+          <div className="flex min-w-0 items-center gap-2">
+            <BotIcon aria-hidden className="size-4 shrink-0 text-orla-ink dark:text-orla-glow" />
+            <span className="truncate text-sm font-medium">Skills</span>
+          </div>
           <Link
             to="/usage"
-            className="inline-flex min-h-11 shrink-0 items-center gap-2 rounded-md text-sm text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+            className="inline-flex min-h-10 shrink-0 items-center gap-1.5 rounded-md px-2 text-sm text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
           >
-            <ArrowLeftIcon aria-hidden className="size-4" />
+            <ChartNoAxesColumnIcon aria-hidden className="size-4" />
             Usage
           </Link>
-          <span className="truncate text-sm font-medium">Skills &amp; repeated input</span>
         </div>
       </WorkspacePageHeader>
       <ScrollArea className="min-h-0 flex-1">
-        <WorkspacePageContainer width="wide" className="gap-8">
+        <WorkspacePageContainer width="wide" className="gap-8 pb-12">
           <div className="space-y-5">
-            <div className="space-y-2">
-              <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">
-                Skills &amp; repeated input
-              </h1>
-              <p className="max-w-2xl text-sm leading-relaxed text-muted-foreground">
-                See which skills and reusable instructions enter your conversations, how often they
-                appear, and the input tokens attributed to them.
-              </p>
+            <div className="flex items-start gap-3.5">
+              <div
+                aria-hidden
+                className="mt-0.5 flex size-11 shrink-0 items-center justify-center rounded-xl border border-orla/20 bg-orla/10 text-orla-ink dark:border-orla/25 dark:bg-orla/15 dark:text-orla-glow"
+              >
+                <BotIcon className="size-6" />
+              </div>
+              <div className="min-w-0 space-y-1">
+                <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">Skills</h1>
+                <p className="max-w-2xl text-sm leading-relaxed text-muted-foreground">
+                  The playbooks and helper guides your assistants read during your chats, how often
+                  they&apos;re used, and when they were last active.
+                </p>
+              </div>
             </div>
             <div className="flex flex-wrap items-end gap-3">
               <label className="flex min-w-0 flex-1 flex-col gap-1.5 text-xs text-muted-foreground sm:flex-none">
-                Period
+                Time range
                 <select
-                  aria-label="Repeated input period"
+                  aria-label="Skills period"
                   className={SELECT_CLASS}
                   value={selection.days}
                   onChange={(event) => {
@@ -103,7 +113,7 @@ export function RepeatedInputPage() {
               <label className="flex min-w-0 flex-1 flex-col gap-1.5 text-xs text-muted-foreground sm:max-w-64">
                 Computer
                 <select
-                  aria-label="Repeated input computer"
+                  aria-label="Skills computer"
                   className={SELECT_CLASS}
                   value={environmentId}
                   onChange={(event) => setEnvironmentId(event.target.value)}
@@ -122,8 +132,8 @@ export function RepeatedInputPage() {
               </label>
               <Button
                 variant="outline"
-                className="min-h-11"
-                aria-label="Refresh repeated input"
+                className="min-h-10"
+                aria-label="Refresh skills"
                 aria-busy={pending}
                 disabled={pending}
                 onClick={refreshWindow}
@@ -131,7 +141,7 @@ export function RepeatedInputPage() {
                 <RefreshCwIcon aria-hidden className="size-4" />
                 <span className="hidden sm:inline">Refresh</span>
               </Button>
-              <p className="basis-full text-xs text-muted-foreground sm:ml-auto sm:basis-auto sm:pb-3">
+              <p className="basis-full text-xs text-muted-foreground sm:ml-auto sm:basis-auto sm:pb-2.5">
                 {formatDayShort(selection.window.sinceDay)} to{" "}
                 {formatDayShort(selection.window.untilDay)}
               </p>
@@ -141,11 +151,9 @@ export function RepeatedInputPage() {
           {data && incomplete.length > 0 ? (
             <div
               role="status"
-              className="rounded-md border border-border bg-muted/20 px-4 py-3 text-sm"
+              className="rounded-xl border border-border bg-muted/25 px-4 py-3 text-sm"
             >
-              <p>
-                Showing available attribution. Some computers have not returned a complete result.
-              </p>
+              <p>Showing what&apos;s available so far. Some computers are still catching up.</p>
               <ul className="mt-2 space-y-1 text-xs text-muted-foreground">
                 {incomplete.map((entry) => (
                   <li key={entry.environmentId}>
@@ -154,8 +162,8 @@ export function RepeatedInputPage() {
                       (entry.isPending
                         ? "Updating"
                         : entry.summary?.repeatedInput
-                          ? "Current skill catalog unavailable"
-                          : "Attribution unavailable")}
+                          ? "Skill list unavailable"
+                          : "Unavailable")}
                   </li>
                 ))}
               </ul>
@@ -165,22 +173,28 @@ export function RepeatedInputPage() {
           {data ? (
             <RepeatedInputSection data={data} />
           ) : (
-            <div role="status" className="rounded-lg border border-border px-5 py-10 sm:px-8">
-              <h2 className="text-lg font-medium">
-                {pending
-                  ? "Reading repeated input"
-                  : failed
-                    ? "Attribution unavailable"
-                    : "No attribution available"}
-              </h2>
+            <div
+              role="status"
+              className="rounded-xl border border-border bg-card/40 px-5 py-10 sm:px-8"
+            >
+              <div className="flex items-center gap-2.5">
+                <BotIcon aria-hidden className="size-5 text-orla-ink dark:text-orla-glow" />
+                <h2 className="text-lg font-medium">
+                  {pending
+                    ? "Checking your skills"
+                    : failed
+                      ? "Could not load skills right now"
+                      : "No skills to show yet"}
+                </h2>
+              </div>
               <p className="mt-2 max-w-xl text-sm leading-relaxed text-muted-foreground">
                 {pending
-                  ? "Your computers are reading saved transcript metadata for this period."
+                  ? "Reading recent chat history to see which playbooks and guides were used."
                   : failed
-                    ? "A selected computer could not report usage. Reconnect it and refresh to try again."
+                    ? "A selected computer could not be reached. Reconnect it and click Refresh to try again."
                     : selected.length === 0
-                      ? "Connect a computer with local Codex history to inspect skills and repeated input."
-                      : "The selected computers did not return repeated-input data. Check that their servers support attribution, or select another computer."}
+                      ? "Connect a computer to see your skills and helper guides."
+                      : "The selected computer did not return a skills summary yet. Try choosing another computer or refreshing."}
               </p>
             </div>
           )}

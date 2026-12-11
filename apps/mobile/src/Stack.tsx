@@ -218,7 +218,7 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   SettingsOpenSourceLicenses: msg("Open source licenses"),
   SettingsOpenSourceLicense: msg("License notice"),
   SettingsUsage: msg("Usage"),
-  SettingsRepeatedInput: msg("Skills & repeated input"),
+  SettingsRepeatedInput: msg("Skills"),
   ComponentCatalog: msg("UI components"),
   NewTaskProject: msg("Choose project"),
   NewTaskEnvironment: msg("Environment"),

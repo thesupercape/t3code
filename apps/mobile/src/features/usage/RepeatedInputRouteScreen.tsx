@@ -56,11 +56,11 @@ export function RepeatedInputRouteScreen() {
 
   return (
     <View collapsable={false} className="flex-1 bg-sheet">
-      <NativeStackScreenOptions options={{ title: "Skills & repeated input" }} />
+      <NativeStackScreenOptions options={{ title: "Skills" }} />
       {Platform.OS === "android" ? (
         <>
           <NativeStackScreenOptions options={{ headerShown: false }} />
-          <AppBar title="Skills & repeated input" onBack={() => navigation.goBack()} />
+          <AppBar title="Skills" onBack={() => navigation.goBack()} />
         </>
       ) : null}
       <ScrollView
@@ -72,8 +72,8 @@ export function RepeatedInputRouteScreen() {
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refreshWindow} />}
       >
         <Text className="text-sm leading-5 text-foreground-muted">
-          See which reusable inputs were available and which ones appeared in agent transcripts.
-          References, likely reads, and confirmed payloads stay separate.
+          The playbooks and helper guides your assistants read during your chats, how often
+          they&apos;re used, and when they were last active.
         </Text>
         <View className="flex-row overflow-hidden rounded-full border-continuous bg-card">
           {WINDOW_OPTIONS.map((option) => {
@@ -107,12 +107,11 @@ export function RepeatedInputRouteScreen() {
         {repeatedInput !== undefined && incomplete.length > 0 ? (
           <View className="gap-1 rounded-[16px] border-continuous bg-card px-4 py-3">
             <Text className="text-sm text-foreground-muted">
-              Showing available attribution. Some environments have not returned a complete result.
+              Showing what&apos;s available so far. Some computers are still catching up.
             </Text>
             {incomplete.map((entry) => (
               <Text key={entry.environmentId} className="text-xs text-foreground-muted">
-                {entry.label}:{" "}
-                {entry.error ?? (entry.isPending ? "Updating" : "Attribution unavailable")}
+                {entry.label}: {entry.error ?? (entry.isPending ? "Updating" : "Unavailable")}
               </Text>
             ))}
           </View>
@@ -123,7 +122,7 @@ export function RepeatedInputRouteScreen() {
               accessibilityLiveRegion="polite"
               className="text-center text-base text-foreground-muted"
             >
-              Scanning skills and repeated inputs…
+              Checking your skills…
             </Text>
             {failed.map((entry) => (
               <Text key={entry.environmentId} className="text-center text-sm text-foreground-muted">
@@ -133,14 +132,14 @@ export function RepeatedInputRouteScreen() {
           </View>
         ) : environments.length === 0 ? (
           <Text className="py-16 text-center text-base text-foreground-muted">
-            Connect an environment to see repeated input.
+            Connect a computer to see your skills.
           </Text>
         ) : repeatedInput === undefined ? (
           <View className="gap-2 py-16">
             <Text className="text-center text-base text-foreground-muted">
               {failed.length > 0
-                ? "Repeated-input attribution is unavailable."
-                : "No repeated-input data is available for this period."}
+                ? "Could not load skills right now."
+                : "No skills data is available for this period."}
             </Text>
             {failed.map((entry) => (
               <Text key={entry.environmentId} className="text-center text-sm text-foreground-muted">

@@ -46,7 +46,7 @@ describe("sidebar attribution navigation", () => {
     setup();
     await using screen = await render(<SidebarChromeFooter />);
     await expect.element(screen.getByRole("button", { name: "Usage", exact: true })).toBeVisible();
-    await userEvent.click(screen.getByRole("button", { name: "Skills & repeated input" }));
+    await userEvent.click(screen.getByRole("button", { name: "Skills", exact: true }));
     expect(state.navigate).toHaveBeenCalledWith({ to: "/repeated-input" });
     expect(state.setOpenMobile).toHaveBeenCalledWith(false);
     state.pathname = "/repeated-input";

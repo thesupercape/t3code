@@ -88,12 +88,6 @@ const CONFIDENCE_LABELS: Record<UsageRepeatedInputConfidence, string> = {
   likelyRead: "Likely read",
   confirmedPayload: "Confirmed payload",
 };
-const CONFIDENCE_OPTIONS: readonly (UsageRepeatedInputConfidence | "all")[] = [
-  "all",
-  "confirmedPayload",
-  "likelyRead",
-  "reference",
-];
 const SOURCE_OPTIONS: readonly (UsageRepeatedInputSourceKind | "all")[] = [
   "all",
   "skill",
@@ -400,15 +394,93 @@ export function paginateRepeatedInputRows<T>(
   };
 }
 
-function displayDate(value: string | null): string {
-  if (value === null) return "Never observed in this period";
-  const date = new Date(value);
-  return Number.isNaN(date.valueOf()) ? value : date.toLocaleString();
+const SPECIAL_MOBILE_SKILL_NAMES: Record<string, string> = {
+  codexdeck: "CodexDeck",
+  "agents.md": "Workroom Rules (AGENTS.md)",
+  "claude.md": "Assistant Rules (CLAUDE.md)",
+  "mouse-free-computer-use": "Mouse-Free Computer Use",
+  "collect-with-christine": "Collect with Christine",
+};
+
+const MOBILE_ACRONYMS = new Set([
+  "ai",
+  "ap",
+  "api",
+  "ar",
+  "be",
+  "cli",
+  "css",
+  "csv",
+  "dd",
+  "eom",
+  "fci",
+  "gl",
+  "ht",
+  "hta",
+  "html",
+  "ita",
+  "mcp",
+  "mfa",
+  "pdf",
+  "pr",
+  "qbo",
+  "rsq",
+  "ssh",
+  "ui",
+  "url",
+]);
+
+const MOBILE_MINOR_WORDS = new Set([
+  "a",
+  "an",
+  "and",
+  "by",
+  "for",
+  "in",
+  "of",
+  "on",
+  "or",
+  "the",
+  "to",
+  "with",
+]);
+
+function formatMobileSkillTitle(name: string): string {
+  const cleaned = name.trim().replace(/^\.system\//i, "");
+  const special = SPECIAL_MOBILE_SKILL_NAMES[cleaned.toLowerCase()];
+  if (special !== undefined) return special;
+  if (cleaned.includes(" ") && /[A-Z]/.test(cleaned) && !cleaned.includes("_")) return cleaned;
+  return cleaned
+    .split(/[-_\s]+/)
+    .filter((part) => part.length > 0)
+    .map((part, index) => {
+      const lower = part.toLowerCase();
+      if (MOBILE_ACRONYMS.has(lower)) return lower.toUpperCase();
+      if (index > 0 && MOBILE_MINOR_WORDS.has(lower)) return lower;
+      return part.charAt(0).toUpperCase() + part.slice(1);
+    })
+    .join(" ");
 }
 
-function shortHash(value: string | null): string {
-  if (value === null) return "Unknown";
-  return value.length > 16 ? `${value.slice(0, 8)}…${value.slice(-5)}` : value;
+function formatMobileBytes(bytes: number | null): string | null {
+  if (bytes === null || !Number.isFinite(bytes) || bytes < 0) return null;
+  if (bytes < 1024) return `${Math.round(bytes)} B`;
+  const kb = bytes / 1024;
+  return kb < 1024
+    ? `${kb.toFixed(kb >= 100 ? 0 : 1).replace(/\.0$/, "")} KB`
+    : `${(kb / 1024).toFixed(1).replace(/\.0$/, "")} MB`;
+}
+
+function displayDate(value: string | null): string {
+  if (value === null) return "Not used in this period";
+  const date = new Date(value);
+  return Number.isNaN(date.valueOf())
+    ? value
+    : new Intl.DateTimeFormat("en-US", {
+        month: "short",
+        day: "numeric",
+        year: "numeric",
+      }).format(date);
 }
 
 function TokenRow({ tokens }: { readonly tokens: Tokens }) {
@@ -465,10 +537,23 @@ function FilterChip(props: {
 
 function RowCard({ row }: { readonly row: RepeatedInputRow }) {
   const [expanded, setExpanded] = useState(false);
+  const [showTechnical, setShowTechnical] = useState(false);
+  const title = formatMobileSkillTitle(row.name);
+  const guideSize = formatMobileBytes(row.byteLength);
+  const meta = [
+    row.observed ? `Last used ${displayDate(row.last)}` : "Not used in this period",
+    row.sessions > 0
+      ? `${formatCount(row.sessions)} ${row.sessions === 1 ? "chat" : "chats"}`
+      : null,
+    guideSize,
+  ]
+    .filter((part): part is string => part !== null)
+    .join(" · ");
+
   return (
     <View className="border-t border-border-subtle px-4 py-3">
       <Pressable
-        accessibilityLabel={`Details for ${row.name}`}
+        accessibilityLabel={`Details for ${title}`}
         accessibilityRole="button"
         accessibilityState={{ expanded }}
         onPress={() => setExpanded((current) => !current)}
@@ -476,16 +561,15 @@ function RowCard({ row }: { readonly row: RepeatedInputRow }) {
         <View className="flex-row items-start gap-3">
           <View className="min-w-0 flex-1 gap-0.5">
             <Text className="text-base text-foreground" numberOfLines={1}>
-              {row.name}
+              {title}
             </Text>
             <Text className="text-xs text-foreground-muted" numberOfLines={1}>
-              {row.kind} · {row.observed ? "Observed" : "Never observed"} ·{" "}
-              {shortHash(row.contentHash)}
+              {meta}
             </Text>
           </View>
           <View className="items-end gap-0.5">
-            <Text className="text-xs tabular-nums text-foreground-muted">
-              {formatCount(row.occurrences)}×
+            <Text className="text-xs tabular-nums text-foreground">
+              {row.observed ? `${formatCount(row.occurrences)}×` : "-"}
             </Text>
             <Text className="text-xs text-foreground-tertiary">
               {expanded ? "Hide" : "Details"}
@@ -495,134 +579,81 @@ function RowCard({ row }: { readonly row: RepeatedInputRow }) {
       </Pressable>
       {expanded ? (
         <View className="mt-3 gap-3 rounded-2xl bg-subtle p-3">
-          <View className="gap-1">
-            <Text className="text-xs text-foreground-muted">Observation status</Text>
-            <Text className="text-sm text-foreground">
-              {row.observed ? "Observed in this period" : "Never observed in this period"}
-            </Text>
-            <Text className="text-xs text-foreground-muted">Stable content hash</Text>
-            <Text className="font-mono text-xs text-foreground" selectable>
-              {row.contentHash}
-            </Text>
-            <Text className="text-xs text-foreground-muted">File revision/hash</Text>
-            <Text className="font-mono text-xs text-foreground" selectable>
-              {row.revisionHash ?? "Unknown"}
-            </Text>
-          </View>
           <View className="flex-row flex-wrap gap-y-2">
             <View className="w-1/2">
-              <Text className="text-xs text-foreground-muted">File size</Text>
+              <Text className="text-xs text-foreground-muted">Times used</Text>
               <Text className="text-sm tabular-nums text-foreground">
-                {row.byteLength === null ? "Unknown" : `${formatCount(row.byteLength)} bytes`}
+                {formatCount(row.occurrences)}
               </Text>
             </View>
             <View className="w-1/2">
-              <Text className="text-xs text-foreground-muted">Content token count</Text>
+              <Text className="text-xs text-foreground-muted">Chats</Text>
               <Text className="text-sm tabular-nums text-foreground">
-                {row.tokenCount === null ? "Unknown" : formatTokens(row.tokenCount)}
+                {formatCount(row.sessions)}
               </Text>
             </View>
             <View className="w-1/2">
-              <Text className="text-xs text-foreground-muted">First observed</Text>
-              <Text className="text-sm text-foreground">{displayDate(row.first)}</Text>
-            </View>
-            <View className="w-1/2">
-              <Text className="text-xs text-foreground-muted">Last observed</Text>
+              <Text className="text-xs text-foreground-muted">Last used</Text>
               <Text className="text-sm text-foreground">{displayDate(row.last)}</Text>
             </View>
             <View className="w-1/2">
-              <Text className="text-xs text-foreground-muted">Sessions / turns</Text>
-              <Text className="text-sm tabular-nums text-foreground">
-                {formatCount(row.sessions)} / {formatCount(row.turns)}
-              </Text>
-            </View>
-            <View className="w-1/2">
-              <Text className="text-xs text-foreground-muted">Price state</Text>
-              <Text className="text-sm text-foreground">
-                {row.priceStatus === "unpriced"
-                  ? "Unpriced (price unavailable)"
-                  : row.priceStatus === "providerReported"
-                    ? "Provider reported"
-                    : "Estimated"}
-              </Text>
+              <Text className="text-xs text-foreground-muted">Guide size</Text>
+              <Text className="text-sm tabular-nums text-foreground">{guideSize ?? "-"}</Text>
             </View>
           </View>
-          <View className="gap-1">
-            <Text className="text-xs font-t3-medium text-foreground">Direct payload input</Text>
-            {!row.observed ? (
-              <Text className="text-xs text-foreground-muted">
-                No direct input was observed. File token size does not establish input usage.
-              </Text>
-            ) : null}
-            <TokenRow tokens={row.direct} />
-          </View>
-          <View className="gap-1">
-            <Text className="text-xs font-t3-medium text-foreground">Observation confidence</Text>
-            {row.confidenceLevel === null ? (
-              <Text className="text-xs text-foreground-muted">
-                No observation evidence in this period.
-              </Text>
-            ) : (
-              row.confidence.map((entry) => (
-                <Text key={entry.label} className="text-xs text-foreground-muted">
-                  {entry.label}: {formatCount(entry.count)}
-                </Text>
-              ))
-            )}
-          </View>
-          <View className="gap-1">
-            <Text className="text-xs font-t3-medium text-foreground">
-              Estimated API-equivalent value by model
-            </Text>
-            {row.models.length === 0 ? (
-              <Text className="text-xs text-foreground-muted">
-                Unpriced. No observed model input is available.
-              </Text>
-            ) : (
-              row.models.map((model) => (
-                <View key={model.model} className="flex-row items-start justify-between gap-2">
-                  <View className="min-w-0 flex-1">
-                    <Text className="text-xs text-foreground-muted" numberOfLines={1}>
-                      {model.model}
-                    </Text>
-                    <Text className="text-[11px] text-foreground-tertiary">
-                      {formatTokens(totalTokens(model.directTokens))} direct tokens
-                    </Text>
-                  </View>
-                  <Text className="text-xs tabular-nums text-foreground">
-                    {priceText(model.valueUsd, model.priceStatus)}
-                  </Text>
-                </View>
-              ))
-            )}
-            <Text className="text-[11px] text-foreground-tertiary">
-              Estimate only. It is not a charge, subscription balance, or reset consumption.
-            </Text>
-          </View>
-          <View className="gap-1">
-            <Text className="text-xs font-t3-medium text-foreground">Project/environment</Text>
-            {row.projectLabels.length === 0 ? (
-              <Text className="text-xs text-foreground-muted">Unknown</Text>
-            ) : (
-              row.projectLabels.map((label) => (
+          {row.projectLabels.length > 0 ? (
+            <View className="gap-1">
+              <Text className="text-xs font-t3-medium text-foreground">Used in</Text>
+              {row.projectLabels.map((label) => (
                 <Text key={label} className="text-xs text-foreground-muted" numberOfLines={2}>
                   {label}
                 </Text>
-              ))
-            )}
-          </View>
-          {row.observed ? (
-            <View className="gap-1 border-t border-border-subtle pt-3">
-              <Text className="text-xs font-t3-medium text-foreground">
-                Full affected session input
-              </Text>
-              <Text className="text-sm tabular-nums text-foreground">
-                {formatTokens(totalTokens(row.fullSessionTokens))}
-              </Text>
-              <Text className="text-xs text-foreground-muted">
-                Session context overlaps across payloads. It does not represent this payload&apos;s
-                cost.
-              </Text>
+              ))}
+            </View>
+          ) : null}
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => setShowTechnical((current) => !current)}
+            className="min-h-10 justify-center self-start"
+          >
+            <Text className="text-xs text-foreground-muted">
+              {showTechnical ? "Hide technical details" : "Show technical details"}
+            </Text>
+          </Pressable>
+          {showTechnical ? (
+            <View className="gap-3 border-t border-border-subtle pt-3">
+              <View className="gap-1">
+                <Text className="text-xs text-foreground-muted">Content hash</Text>
+                <Text className="font-mono text-xs text-foreground" selectable>
+                  {row.contentHash}
+                </Text>
+                <Text className="text-xs text-foreground-muted">File revision</Text>
+                <Text className="font-mono text-xs text-foreground" selectable>
+                  {row.revisionHash ?? "Unavailable"}
+                </Text>
+              </View>
+              <View className="gap-1">
+                <Text className="text-xs font-t3-medium text-foreground">Direct input tokens</Text>
+                <TokenRow tokens={row.direct} />
+              </View>
+              {row.models.length > 0 ? (
+                <View className="gap-1">
+                  <Text className="text-xs font-t3-medium text-foreground">By model</Text>
+                  {row.models.map((model) => (
+                    <View key={model.model} className="flex-row items-start justify-between gap-2">
+                      <Text
+                        className="min-w-0 flex-1 text-xs text-foreground-muted"
+                        numberOfLines={1}
+                      >
+                        {model.model}
+                      </Text>
+                      <Text className="text-xs tabular-nums text-foreground">
+                        {priceText(model.valueUsd, model.priceStatus)}
+                      </Text>
+                    </View>
+                  ))}
+                </View>
+              ) : null}
             </View>
           ) : null}
         </View>
@@ -682,7 +713,7 @@ function RepeatedInputList({
   const [sourceKind, setSourceKind] = useState<UsageRepeatedInputSourceKind | "all">("all");
   const [status, setStatus] = useState<RowStatus>("all");
   const [confidence, setConfidence] = useState<UsageRepeatedInputConfidence | "all">("all");
-  const [sort, setSort] = useState<RowSort>(catalog ? "name" : "recent");
+  const [sort, setSort] = useState<RowSort>("occurrences");
   const [page, setPage] = useState(0);
   const filtered = useMemo(
     () =>
@@ -704,13 +735,13 @@ function RepeatedInputList({
     sourceKind !== "all" ||
     status !== "all" ||
     confidence !== "all" ||
-    sort !== (catalog ? "name" : "recent");
+    sort !== "occurrences";
   const clearFilters = () => {
     setQuery("");
     setSourceKind("all");
     setStatus("all");
     setConfidence("all");
-    setSort(catalog ? "name" : "recent");
+    setSort("occurrences");
     setPage(0);
   };
   return (
@@ -720,34 +751,28 @@ function RepeatedInputList({
           <Text className="text-base font-t3-medium text-foreground">
             {title} ({formatCount(rows.length)})
           </Text>
-          <Text className="text-xs text-foreground-muted">
-            {catalog ? "Current revisions" : "Observed history"}
-          </Text>
+          <Text className="text-xs text-foreground-muted">{catalog ? "Installed" : "History"}</Text>
         </View>
         <Text className="text-xs leading-5 text-foreground-muted">{description}</Text>
       </View>
       <TextInput
-        accessibilityLabel={catalog ? "Search skill catalog" : "Search repeated input history"}
+        accessibilityLabel={catalog ? "Search your skills" : "Search other guides"}
         autoCapitalize="none"
         autoCorrect={false}
         onChangeText={(value) => {
           setQuery(value);
           setPage(0);
         }}
-        placeholder={
-          catalog ? "Find a skill, revision, model, or hash" : "Find a payload, model, or hash"
-        }
+        placeholder={catalog ? "Find a skill..." : "Find a guide..."}
         value={query}
       />
       <View className="gap-2">
-        <Text className="text-xs text-foreground-muted">{catalog ? "Observation" : "Source"}</Text>
+        <Text className="text-xs text-foreground-muted">{catalog ? "Status" : "Category"}</Text>
         <View className="flex-row flex-wrap gap-2">
           {sourceOptions.map((option) => (
             <FilterChip
               key={option}
-              label={
-                option === "all" ? (catalog ? "All skills" : "All sources") : sourceLabel(option)
-              }
+              label={option === "all" ? (catalog ? "All" : "All categories") : sourceLabel(option)}
               selected={catalog ? status === "all" && option === "all" : sourceKind === option}
               onPress={() => {
                 if (catalog) {
@@ -763,8 +788,8 @@ function RepeatedInputList({
           {catalog
             ? (
                 [
-                  ["observed", "Observed"],
-                  ["never", "Never observed"],
+                  ["observed", "Used"],
+                  ["never", "Not used"],
                 ] as const
               ).map(([value, label]) => (
                 <FilterChip
@@ -781,36 +806,20 @@ function RepeatedInputList({
         </View>
       </View>
       <View className="gap-2">
-        <Text className="text-xs text-foreground-muted">Evidence</Text>
-        <View className="flex-row flex-wrap gap-2">
-          {CONFIDENCE_OPTIONS.map((option) => (
-            <FilterChip
-              key={option}
-              label={option === "all" ? "All evidence" : CONFIDENCE_LABELS[option]}
-              selected={confidence === option}
-              onPress={() => {
-                setConfidence(option);
-                setPage(0);
-              }}
-            />
-          ))}
-        </View>
-      </View>
-      <View className="gap-2">
         <Text className="text-xs text-foreground-muted">Sort</Text>
         <View className="flex-row flex-wrap gap-2">
           {(catalog
             ? ([
+                ["occurrences", "Most used"],
+                ["recent", "Recently used"],
                 ["name", "Name"],
-                ["size", "Largest file"],
-                ["tokens", "Most direct tokens"],
-                ["recent", "Most recent"],
+                ["size", "Guide size"],
               ] as const)
             : ([
-                ["recent", "Most recent"],
-                ["tokens", "Most direct tokens"],
-                ["occurrences", "Most occurrences"],
-                ["value", "Highest estimate"],
+                ["occurrences", "Most used"],
+                ["recent", "Recently used"],
+                ["name", "Name"],
+                ["value", "Estimated value"],
               ] as const)
           ).map(([value, label]) => (
             <FilterChip
@@ -890,117 +899,143 @@ export function RepeatedInputSection({
 }: {
   readonly data?: RepeatedInputSectionData | null;
 }) {
+  const [showDiagnostics, setShowDiagnostics] = useState(false);
   const view = useMemo(() => normalizeRepeatedInput(data), [data]);
   if (!view) return null;
   const directTotal = totalTokens(view.direct);
+  const catalogIds = new Set(view.catalog.map((row) => row.id));
+  const extraItems = view.catalogAvailable
+    ? view.items.filter((row) => !catalogIds.has(row.id))
+    : view.items;
+  const activeSkills = view.catalogAvailable
+    ? view.catalog.filter((row) => row.observed).length
+    : view.itemCount;
+
   return (
     <View className="gap-5">
-      <SettingsSection title="Attribution overview">
+      <SettingsSection title="Overview">
         <View className="gap-4 p-4">
-          <Text className="text-sm leading-5 text-foreground-muted">
-            Current skills stay separate from historical observed revisions. Only metadata and token
-            attribution leave the computer that scanned the transcripts.
-          </Text>
-          {view.coverage.gaps.length > 0 ? (
-            <View className="gap-1 rounded-2xl bg-subtle p-3">
-              <Text className="text-xs font-t3-medium text-foreground">
-                Coverage and unknown-attribution gaps
-              </Text>
-              {view.coverage.unknown !== null ? (
-                <Text className="text-xs text-foreground-muted">
-                  {formatCount(view.coverage.unknown)} unresolved attribution units could not be
-                  assigned to one repeated payload.
-                </Text>
-              ) : null}
-              {view.coverage.gaps.map((gap) => (
-                <Text key={gap} className="text-xs text-foreground-muted">
-                  {gap}
-                </Text>
-              ))}
-            </View>
-          ) : null}
           <View className="flex-row flex-wrap gap-y-3">
             <View className="w-1/2">
-              <Text className="text-xs text-foreground-muted">Current skill revisions</Text>
+              <Text className="text-xs text-foreground-muted">
+                {view.catalogAvailable ? "Active skills" : "Active guides"}
+              </Text>
               <Text className="text-xl tabular-nums text-foreground">
-                {formatCount(view.catalogCount)}
+                {view.catalogAvailable
+                  ? `${formatCount(activeSkills)} of ${formatCount(view.catalogCount)}`
+                  : formatCount(activeSkills)}
               </Text>
             </View>
             <View className="w-1/2">
-              <Text className="text-xs text-foreground-muted">Historical items</Text>
-              <Text className="text-xl tabular-nums text-foreground">
-                {formatCount(view.itemCount)}
-              </Text>
-            </View>
-            <View className="w-1/2">
-              <Text className="text-xs text-foreground-muted">Occurrences</Text>
+              <Text className="text-xs text-foreground-muted">Times used</Text>
               <Text className="text-xl tabular-nums text-foreground">
                 {formatCount(view.occurrences)}
               </Text>
             </View>
+            {directTotal > 0 ? (
+              <View className="w-1/2">
+                <Text className="text-xs text-foreground-muted">Guide input read</Text>
+                <Text className="text-xl tabular-nums text-foreground">
+                  {formatTokens(directTotal)}
+                </Text>
+              </View>
+            ) : null}
             <View className="w-1/2">
-              <Text className="text-xs text-foreground-muted">Direct payload input</Text>
+              <Text className="text-xs text-foreground-muted">Estimated value</Text>
               <Text className="text-xl tabular-nums text-foreground">
-                {formatTokens(directTotal)}
+                {view.valueUsd === null ? "-" : formatUsd(view.valueUsd)}
               </Text>
             </View>
           </View>
-          <View className="gap-1">
-            <Text className="text-sm font-t3-medium text-foreground">
-              {view.valueUsd === null || !view.valuePriced
-                ? "API-equivalent value"
-                : "Estimated API-equivalent value"}
-            </Text>
-            <Text className="text-2xl tabular-nums text-foreground">
-              {priceText(view.valueUsd, data?.priceStatus ?? "unpriced")}
-            </Text>
+          {view.valueUsd !== null ? (
             <Text className="text-xs text-foreground-tertiary">
-              Unknown models and missing prices stay unpriced. This is an estimate, not a charge,
-              subscription balance, or reset consumption.
-              {!view.valuePriced && view.valueUsd !== null
-                ? " Pricing is incomplete; the subtotal includes only priced input."
+              Estimated value is for comparison only, not a separate charge on your plan.
+              {!view.valuePriced
+                ? " Some models aren't priced yet, so this is a partial total."
                 : ""}
             </Text>
-          </View>
-          <View className="gap-1">
-            <Text className="text-sm font-t3-medium text-foreground">Direct token attribution</Text>
-            <TokenRow tokens={view.direct} />
-          </View>
-        </View>
-        <View className="gap-4 px-4 pb-4">
-          <GroupList title="By source kind" groups={view.sourceKinds} />
-          <GroupList title="By model" groups={view.models} />
-          <GroupList title="By project/environment" groups={view.projects} />
-          <GroupList title="By date" groups={view.dates} />
+          ) : null}
         </View>
       </SettingsSection>
-      <SettingsSection title="Current skill catalog">
-        <View className="px-4">
-          {view.catalogAvailable ? (
+
+      {view.catalogAvailable ? (
+        <SettingsSection title="Your skills">
+          <View className="px-4">
             <RepeatedInputList
               catalog
-              description="Every currently discoverable skill revision is listed, including skills with no observation in this period. File size and content token count describe the installed revision, not transcript usage."
+              description="Tap any skill to see when and where your assistants used it."
               rows={view.catalog}
               title="Installed skills"
             />
-          ) : (
-            <Text className="py-4 text-sm leading-5 text-foreground-muted">
-              This computer did not return a current skill catalog. Historical observed revisions
-              remain available below.
-            </Text>
-          )}
-        </View>
-      </SettingsSection>
-      <SettingsSection title="Historical observed revisions">
-        <View className="px-4">
-          <RepeatedInputList
-            catalog={false}
-            description="Observed payload history, including older skill revisions and other repeated-input sources. Current skills can appear here too when they were observed in the selected period."
-            rows={view.items}
-            title="Observed payloads"
-          />
-        </View>
-      </SettingsSection>
+          </View>
+        </SettingsSection>
+      ) : null}
+
+      {view.sourceKinds.length > 0 ||
+      view.projects.length > 0 ||
+      view.models.length > 0 ||
+      view.dates.length > 0 ? (
+        <SettingsSection title="Usage breakdown">
+          <View className="gap-4 px-4 pb-4 pt-2">
+            <GroupList title="By category" groups={view.sourceKinds} />
+            <GroupList title="By workspace" groups={view.projects} />
+            <GroupList title="By model" groups={view.models} />
+            <GroupList title="By date" groups={view.dates} />
+          </View>
+        </SettingsSection>
+      ) : null}
+
+      {extraItems.length > 0 ? (
+        <SettingsSection
+          title={view.catalogAvailable ? "Other guides & earlier versions" : "Skills & guides"}
+        >
+          <View className="px-4">
+            <RepeatedInputList
+              catalog={false}
+              description="Workroom rules, repeated instructions, and earlier versions used in this period."
+              rows={extraItems}
+              title={view.catalogAvailable ? "Other guides" : "Observed guides"}
+            />
+          </View>
+        </SettingsSection>
+      ) : null}
+
+      <View className="px-1">
+        <Pressable
+          accessibilityRole="button"
+          onPress={() => setShowDiagnostics((current) => !current)}
+          className="min-h-10 justify-center self-start"
+        >
+          <Text className="text-xs text-foreground-muted">
+            {showDiagnostics ? "Hide technical details" : "Show technical details"}
+          </Text>
+        </Pressable>
+        {showDiagnostics ? (
+          <View className="mt-2 gap-3 rounded-2xl bg-card p-4">
+            <View className="gap-1">
+              <Text className="text-xs font-t3-medium text-foreground">
+                Direct token attribution
+              </Text>
+              <TokenRow tokens={view.direct} />
+            </View>
+            {view.coverage.gaps.length > 0 ? (
+              <View className="gap-1 border-t border-border-subtle pt-3">
+                <Text className="text-xs font-t3-medium text-foreground">Coverage notes</Text>
+                {view.coverage.unknown !== null ? (
+                  <Text className="text-xs text-foreground-muted">
+                    {formatCount(view.coverage.unknown)} unresolved attribution units.
+                  </Text>
+                ) : null}
+                {view.coverage.gaps.map((gap) => (
+                  <Text key={gap} className="text-xs text-foreground-muted">
+                    {gap}
+                  </Text>
+                ))}
+              </View>
+            ) : null}
+          </View>
+        ) : null}
+      </View>
     </View>
   );
 }

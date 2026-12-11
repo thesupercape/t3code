@@ -2,8 +2,8 @@ import { trackLocalActivity } from "../../lib/usageActivityTracker";
 import {
   ArrowLeftIcon,
   ArrowRightIcon,
+  BotIcon,
   ChartNoAxesColumnIcon,
-  LayersIcon,
   SettingsIcon,
 } from "lucide-react";
 import type { ReactNode } from "react";
@@ -298,8 +298,8 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
             />
           ) : null}
           <SidebarUtilityItem
-            icon={<LayersIcon />}
-            label={gt`Skills & repeated input`}
+            icon={<BotIcon />}
+            label={gt`Skills`}
             onClick={handleRepeatedInputClick}
           />
         </>
