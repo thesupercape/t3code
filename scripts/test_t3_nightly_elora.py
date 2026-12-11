@@ -69,6 +69,49 @@ class EloraNightlyTests(unittest.TestCase):
         with self.assertRaisesRegex(host.QuietHold, "Zoom meeting"):
             host.working_processes("20 20 S /Applications/zoom.us.app/Contents/Frameworks/CptHost.app/Contents/MacOS/CptHost", 10, lambda pid: "")
 
+    def test_agent_hold_counts_only_t3_touching_agents_and_fails_closed_on_unknown_cwd(self):
+        rows = "\n".join([
+            "11 11 S /bin/codex",
+            "12 12 S /bin/codex",
+            "13 13 S /bin/claude",
+            "14 14 S /bin/claude",
+            "15 15 S /bin/codex",
+            "16 16 S /bin/claude",
+        ])
+        cmds = {
+            11: "/bin/codex exec -C /Users/christinesmith/Codex_Workroom -- bookkeeping",
+            12: "/bin/codex exec -C /Users/christinesmith/Developer/t3code-build -- build",
+            13: "/bin/claude -p summarize inbox",
+            14: "/bin/claude -p inspect /Users/christinesmith/Developer/t3code-orla-1211",
+            15: "/bin/codex exec -- unknown-cwd-fail-closed",
+            16: "/bin/claude -p child-of-t3",
+        }
+        cwds = {
+            11: "/Users/christinesmith/Codex_Workroom",
+            12: "/Users/christinesmith/Developer/t3code-build",
+            13: "/Users/christinesmith/Codex_Workroom",
+            14: "/Users/christinesmith/Codex_Workroom",
+            15: None,
+            16: "/Users/christinesmith/Codex_Workroom",
+        }
+        t3_tree = "40777 1 /Applications/T3 Code (Alpha).app/Contents/MacOS/T3 Code (Beta)\n16 40777 /bin/claude"
+        t3_pids = host.t3_descendant_pids(t3_tree)
+        self.assertIn(16, t3_pids)
+        # 11 and 13 are non-T3 Workroom agents (ignored); 12 (T3 cwd), 14 (T3 arg), 15 (None cwd), 16 (T3 child) count = 4.
+        agents, audio = host.working_processes(
+            rows, 10, lambda pid: cmds[pid], cwd_for_pid=lambda pid: cwds[pid],
+            t3_pids=t3_pids, home="/Users/christinesmith", base_dir="/Users/christinesmith/.t3",
+        )
+        self.assertEqual(agents, 4)
+        self.assertFalse(audio)
+        # Only non-T3 agents running -> zero T3 agents counted.
+        only_workroom = "11 11 S /bin/codex\n13 13 S /bin/claude"
+        agents, _ = host.working_processes(
+            only_workroom, 10, lambda pid: cmds[pid], cwd_for_pid=lambda pid: cwds[pid],
+            t3_pids=set(), home="/Users/christinesmith", base_dir="/Users/christinesmith/.t3",
+        )
+        self.assertEqual(agents, 0)
+
     def test_concurrent_guarded_installer_holds_without_counting_its_own_group(self):
         rows = "10 10 S /bin/bash\n20 20 S /bin/bash"
         installer = "/bin/bash /Users/test/source/scripts/launch-t3-code-macos.sh --skip-build --expected-branch HEAD"

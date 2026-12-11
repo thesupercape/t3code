@@ -100,3 +100,68 @@ NodeTest.test(
     );
   },
 );
+
+NodeTest.test("scoped mode checks only changed files against the same approval list", (t) => {
+  const directory = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "nightly-lint-scoped-"));
+  t.after(() => NodeFS.rmSync(directory, { recursive: true, force: true }));
+  const approval = NodePath.join(directory, "approval.json");
+  NodeFS.writeFileSync(approval, JSON.stringify(approved));
+  const calls = [];
+  const code = checkNightlyLint("vp", {
+    approval,
+    files: ["apps/web/src/Existing.tsx", "README.md"],
+    spawn(exe, args) {
+      calls.push([exe, args]);
+      if (args[0] === "fmt") return { status: 0 };
+      return {
+        status: 1,
+        stdout: JSON.stringify({ diagnostics: [oldError], number_of_files: 1 }),
+      };
+    },
+  });
+  NodeAssert.equal(code, 0);
+  NodeAssert.deepEqual(calls, [
+    [
+      "vp",
+      [
+        "fmt",
+        "--check",
+        "--no-error-on-unmatched-pattern",
+        "README.md",
+        "apps/web/src/Existing.tsx",
+      ],
+    ],
+    [
+      "vp",
+      ["lint", "--format", "json", "--no-error-on-unmatched-pattern", "apps/web/src/Existing.tsx"],
+    ],
+  ]);
+  // A new error in a scoped file still fails.
+  const failed = checkNightlyLint("vp", {
+    approval,
+    files: ["apps/web/src/New.tsx"],
+    spawn(exe, args) {
+      if (args[0] === "fmt") return { status: 0 };
+      return {
+        status: 1,
+        stdout: JSON.stringify({
+          diagnostics: [{ ...oldError, filename: "apps/web/src/New.tsx" }],
+          number_of_files: 1,
+        }),
+      };
+    },
+  });
+  NodeAssert.equal(failed, 1);
+  // Zero changed files succeeds immediately without invoking vp.
+  const emptyCalls = [];
+  const empty = checkNightlyLint("vp", {
+    approval,
+    files: [],
+    spawn(exe, args) {
+      emptyCalls.push([exe, args]);
+      return { status: 0 };
+    },
+  });
+  NodeAssert.equal(empty, 0);
+  NodeAssert.deepEqual(emptyCalls, []);
+});

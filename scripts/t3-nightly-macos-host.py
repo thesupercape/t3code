@@ -53,7 +53,78 @@ def power_and_hid(power, hid):
     return {"idleSeconds": seconds, "power": "AC" if on_ac else f"battery {battery[1]}%"}
 
 
-def working_processes(rows, own_group, arguments):
+T3_ARG_PATTERN = re.compile(
+    r"(?:Developer/t3code(?:-[^\s/]+)?|(?:/|^)\.t3(?:/|\s|$)|/Applications/T3\s+Code|"
+    r"t3-nightly|launch-t3-code-macos|t3-release-elora|t3-lanes|t3-orla)"
+)
+
+
+def _path_touches_t3(path_text, home="", base_dir="", extra_roots=()):
+    if not path_text:
+        return False
+    normalized = os.path.normpath(path_text)
+    if normalized == "/Applications/T3 Code" or normalized.startswith("/Applications/T3 Code"):
+        return True
+    roots = [os.path.normpath(r) for r in extra_roots if r]
+    if base_dir:
+        roots.append(os.path.normpath(base_dir))
+    if home:
+        home_norm = os.path.normpath(home)
+        roots.extend([
+            os.path.join(home_norm, "Developer/t3code"),
+            os.path.join(home_norm, ".t3"),
+            os.path.join(home_norm, ".local/share/t3-nightly"),
+            os.path.join(home_norm, "Library/Logs/claude-burn/t3-lanes"),
+            os.path.join(home_norm, "Library/Logs/claude-burn/t3-orla"),
+        ])
+        dev_prefix = os.path.join(home_norm, "Developer/t3code-")
+        if normalized.startswith(dev_prefix):
+            return True
+    for root in roots:
+        if normalized == root or normalized.startswith(root + os.sep):
+            return True
+    return bool(re.search(r"(?:^|/)Developer/t3code(?:-[^/]+)?(?:/|$)", normalized))
+
+
+def is_t3_touching_agent(pid, args, cwd, *, t3_pids=(), home="", base_dir="", extra_roots=()):
+    resolved_t3_pids = t3_pids() if callable(t3_pids) else t3_pids
+    if pid in resolved_t3_pids:
+        return True
+    if cwd is None:
+        return True  # Fail-closed when process CWD cannot be verified.
+    if _path_touches_t3(cwd, home=home, base_dir=base_dir, extra_roots=extra_roots):
+        return True
+    if T3_ARG_PATTERN.search(args):
+        return True
+    return False
+
+
+def t3_descendant_pids(ps_rows, app_path="/Applications/T3 Code (Alpha).app"):
+    """Return PIDs of T3 Code and all its descendants from `ps -o pid=,ppid=,comm=` rows."""
+    children = {}
+    roots = set()
+    app_prefix = os.path.normpath(app_path)
+    for row in ps_rows.splitlines():
+        parts = row.split(None, 2)
+        if len(parts) < 3:
+            continue
+        pid, ppid, comm = int(parts[0]), int(parts[1]), parts[2]
+        children.setdefault(ppid, []).append(pid)
+        if comm.startswith(app_prefix) or comm.startswith("/Applications/T3 Code"):
+            roots.add(pid)
+    descendants = set()
+    stack = list(roots)
+    while stack:
+        current = stack.pop()
+        if current in descendants:
+            continue
+        descendants.add(current)
+        stack.extend(children.get(current, ()))
+    return descendants
+
+
+def working_processes(rows, own_group, arguments, cwd_for_pid=None, *,
+                      t3_pids=(), home="", base_dir="", extra_roots=()):
     agents = 0
     audio = False
     for row in rows.splitlines():
@@ -67,19 +138,23 @@ def working_processes(rows, own_group, arguments):
             audio = True
         if name not in {"codex", "claude", "bash"}:
             continue
-        argv = arguments(int(pid))
+        pid_int = int(pid)
+        argv = arguments(pid_int)
         if not argv.startswith(comm + " "):
             continue
         args = argv[len(comm) + 1:]
         if name == "bash" and re.match(r"/[^\n]*?/scripts/launch-t3-code-macos\.sh(?:\s|$)", args) and (
                 "--skip-build" in args.split() and "--dry-run" not in args.split()):
             raise QuietHold("another guarded desktop installer is running")
-        if name == "codex" and re.match(r"exec(?:\s|$)", args):
-            agents += 1
+        is_codex_exec = name == "codex" and re.match(r"exec(?:\s|$)", args) is not None
         # A stream-json input listener may be idle between requests.
-        if name == "claude" and "--input-format stream-json" not in args and re.match(
-                r"(?:-[\w-]+\s+[^ ]+\s+)*(?:--print|-p)(?:\s|$)", args):
-            agents += 1
+        is_claude_print = (name == "claude" and "--input-format stream-json" not in args and
+                           re.match(r"(?:-[\w-]+\s+[^ ]+\s+)*(?:--print|-p)(?:\s|$)", args) is not None)
+        if is_codex_exec or is_claude_print:
+            cwd = cwd_for_pid(pid_int) if cwd_for_pid is not None else None
+            if is_t3_touching_agent(pid_int, args, cwd, t3_pids=t3_pids,
+                                    home=home, base_dir=base_dir, extra_roots=extra_roots):
+                agents += 1
     return agents, audio
 
 
@@ -163,9 +238,44 @@ def quiet(host):
                 return ""  # The observed process exited before the argument read.
             raise
 
-    agents, audio = working_processes(rows, os.getpgrp(), arguments)
+    def cwd_for_pid(pid):
+        try:
+            output = command(["/usr/sbin/lsof", "-a", "-p", str(pid), "-d", "cwd", "-Fn"])
+        except subprocess.CalledProcessError:
+            return None
+        for line in output.splitlines():
+            if line.startswith("n") and len(line) > 1:
+                return line[1:]
+        return None
+
+    t3_pids_cache = None
+
+    def resolve_t3_pids():
+        nonlocal t3_pids_cache
+        if t3_pids_cache is None:
+            try:
+                tree_rows = command(["/bin/ps", "-U", Path.home().name, "-o", "pid=,ppid=,comm="])
+                t3_pids_cache = t3_descendant_pids(tree_rows, host.get("appPath", "/Applications/T3 Code (Alpha).app"))
+            except subprocess.CalledProcessError:
+                t3_pids_cache = set()
+        return t3_pids_cache
+
+    extra_roots = [
+        host.get("sourceRoot", ""),
+        globals().get("CONFIGURATION", {}).get("candidateRepository", ""),
+    ]
+    agents, audio = working_processes(
+        rows,
+        os.getpgrp(),
+        arguments,
+        cwd_for_pid=cwd_for_pid,
+        t3_pids=resolve_t3_pids,
+        home=host["home"],
+        base_dir=host["baseDir"],
+        extra_roots=extra_roots,
+    )
     if agents:
-        raise QuietHold("one background coding agent is running" if agents == 1 else f"{agents} background coding agents are running")
+        raise QuietHold("one T3 background coding agent is running" if agents == 1 else f"{agents} T3 background coding agents are running")
     if audio:
         raise QuietHold("speech playback is in progress")
     deck_listener_quiet(Path(host["home"]))

@@ -10,7 +10,8 @@ APP_SUPPORT_PATH="${T3CODE_APP_SUPPORT:-$HOME/Library/Application Support/t3code
 BACKUP_ROOT=""; ARTIFACT_DIR=""; EXPECTED_BRANCH="${T3CODE_EXPECTED_BRANCH:-feat/t3-workers-prototype}"
 EXPECTED_COMMIT="${T3CODE_EXPECTED_COMMIT:-}"; SERVER_PORT="${T3CODE_PORT:-3773}"
 ARCH="${T3CODE_DESKTOP_ARCH:-}"; WAIT_SECONDS=90
-DRY_RUN=0; PREPARE_ONLY=0; BUILD_ONLY=0; SKIP_BUILD=0
+DRY_RUN=0; PREPARE_ONLY=0; BUILD_ONLY=0; SKIP_BUILD=0; SKIP_CHECKS=0
+PACKAGE_TARGET="dmg"
 HEADLESS_ROLLBACK=0
 RUN_ID=""; RUN_DIR=""; LOG_PATH=/dev/null; STATE_PATH=""; STAGED_APP=""; PREVIOUS_APP=""
 EXPECTED_ENVIRONMENT_ID=""
@@ -63,6 +64,8 @@ Usage: launch-t3-code-macos.sh --expected-commit <full-sha> --backup-root <dir> 
   --dry-run                 Validate/print only; no writes, builds, or process stops.
   --prepare-only            Locked install, checks, and build; no app install.
   --build-only              Prepare and package macOS artifact; no app install/launch.
+  --skip-checks             With --build-only, skip redundant install/typecheck/lint checks.
+  --target <dmg|dir>        Package target (default: dmg; dir skips DMG/ZIP/unzip).
   --nightly-checker <path>   Use the pinned repository checker for a nightly build-only run.
   --source-root <dir>       Source checkout (default: this repository).
   --expected-branch <name>  Exact branch (default: feat/t3-workers-prototype).
@@ -90,6 +93,8 @@ while [[ "$#" -gt 0 ]]; do
   case "$1" in
     --dry-run) DRY_RUN=1; shift;; --prepare-only) PREPARE_ONLY=1; shift;;
     --build-only) BUILD_ONLY=1; shift;; --skip-build) SKIP_BUILD=1; shift;;
+    --skip-checks) SKIP_CHECKS=1; shift;;
+    --target) PACKAGE_TARGET="$(need "$1" "${2:-}")"; shift 2;;
     --nightly-checker) NIGHTLY_CHECKER="$(need "$1" "${2:-}")"; shift 2;;
     --headless-rollback) HEADLESS_ROLLBACK=1; shift;;
     --source-root) SOURCE_ROOT="$(need "$1" "${2:-}")"; shift 2;;
@@ -113,6 +118,8 @@ done
 [[ "$WAIT_SECONDS" =~ ^[0-9]+$ ]] && (( WAIT_SECONDS >= 15 && WAIT_SECONDS <= 600 )) || fail "invalid --wait-seconds"
 if [[ -z "$ARCH" ]]; then case "$(uname -m)" in arm64|aarch64) ARCH=arm64;; x86_64|amd64) ARCH=x64;; *) fail "pass --arch";; esac; fi
 [[ "$ARCH" == arm64 || "$ARCH" == x64 ]] || fail "--arch must be arm64 or x64"
+[[ "$PACKAGE_TARGET" == dmg || "$PACKAGE_TARGET" == dir ]] || fail "--target must be dmg or dir"
+[[ "$SKIP_CHECKS" -eq 0 || "$BUILD_ONLY" -eq 1 ]] || fail "--skip-checks requires --build-only"
 
 abs() { [[ "$1" == /* ]] && printf '%s' "$1" || printf '%s/%s' "$PWD" "$1"; }
 SOURCE_ROOT="$(abs "$SOURCE_ROOT")"; APP_PATH="$(abs "$APP_PATH")"; T3_HOME="$(abs "$T3_HOME")"; APP_SUPPORT_PATH="$(abs "$APP_SUPPORT_PATH")"
@@ -168,15 +175,19 @@ vp_run() {
 prepare() {
   export VITE_OTIS_ENABLED=false VITE_OTIS_CALL_ENABLED=false
   [[ "$SKIP_BUILD" -eq 1 ]] && { plan "Skipping locked install/check/build (--skip-build)."; return; }
-  vp_run "frozen dependency install" install --frozen-lockfile
-  vp_run "workspace typecheck" run typecheck
-  if [[ -n "$NIGHTLY_CHECKER" ]]; then
-    plan "RUN nightly repository checks: (cd $SOURCE_ROOT && node $NIGHTLY_CHECKER $VP_PATH)"
-    if [[ "$DRY_RUN" -eq 0 ]]; then
-      (cd "$SOURCE_ROOT" && node "$NIGHTLY_CHECKER" "$VP_PATH") >>"$LOG_PATH" 2>&1 || fail "nightly repository checks failed; see $LOG_PATH"
-    fi
+  if [[ "$SKIP_CHECKS" -eq 1 ]]; then
+    plan "Skipping redundant install/typecheck/lint checks (--skip-checks)."
   else
-    vp_run "repository checks" check
+    vp_run "frozen dependency install" install --frozen-lockfile
+    vp_run "workspace typecheck" run typecheck
+    if [[ -n "$NIGHTLY_CHECKER" ]]; then
+      plan "RUN nightly repository checks: (cd $SOURCE_ROOT && node $NIGHTLY_CHECKER $VP_PATH)"
+      if [[ "$DRY_RUN" -eq 0 ]]; then
+        (cd "$SOURCE_ROOT" && node "$NIGHTLY_CHECKER" "$VP_PATH") >>"$LOG_PATH" 2>&1 || fail "nightly repository checks failed; see $LOG_PATH"
+      fi
+    else
+      vp_run "repository checks" check
+    fi
   fi
   vp_run "desktop/server build" run build:desktop
 }
@@ -487,12 +498,24 @@ recover() {
   rm -f "$STATE_PATH"; plan "Recovered interrupted swap; previous app restored and healthy."
 }
 extract_app() {
-  local z="" p n=0 app="" apps=0; while read -r p; do [[ -z "$p" ]] || { z="$p"; n=$((n+1)); }; done < <(find "$ARTIFACT_DIR" -maxdepth 1 -type f -name '*.zip' -print)
-  [[ "$n" -eq 1 ]] || fail "expected one artifact ZIP; found $n"; local x="$ARTIFACT_DIR/extracted" size
-  size="$(/usr/bin/python3 -c 'import sys,zipfile; print(sum(x.file_size for x in zipfile.ZipFile(sys.argv[1]).infolist()))' "$z")"
-  space_gate "$ARTIFACT_DIR" "$size"; mkdir -p "$x"; ditto -x -k "$z" "$x" >>"$LOG_PATH" 2>&1 || fail "artifact extraction failed"
-  while read -r p; do [[ -z "$p" ]] || { app="$p"; apps=$((apps+1)); }; done < <(find "$x" -type d -name '*.app' -prune -print)
-  [[ "$apps" -eq 1 ]] || fail "expected one app in ZIP; found $apps"; STAGED_APP="$app"
+  local x="$ARTIFACT_DIR/extracted" app="" apps=0 p=""
+  if [[ "$PACKAGE_TARGET" == dir ]]; then
+    local packed_dir="$ARTIFACT_DIR/mac-$ARCH"
+    [[ -d "$packed_dir" ]] || packed_dir="$ARTIFACT_DIR"
+    while read -r p; do [[ -z "$p" ]] || { app="$p"; apps=$((apps+1)); }; done < <(find "$packed_dir" -maxdepth 2 -type d -name '*.app' -prune -print)
+    [[ "$apps" -eq 1 ]] || fail "expected one packaged app in $packed_dir; found $apps"
+    mkdir -p "$x"
+    mv "$app" "$x/$(basename "$app")" || fail "staging packaged app failed"
+    STAGED_APP="$x/$(basename "$app")"
+  else
+    local z="" n=0 size
+    while read -r p; do [[ -z "$p" ]] || { z="$p"; n=$((n+1)); }; done < <(find "$ARTIFACT_DIR" -maxdepth 1 -type f -name '*.zip' -print)
+    [[ "$n" -eq 1 ]] || fail "expected one artifact ZIP; found $n"
+    size="$(/usr/bin/python3 -c 'import sys,zipfile; print(sum(x.file_size for x in zipfile.ZipFile(sys.argv[1]).infolist()))' "$z")"
+    space_gate "$ARTIFACT_DIR" "$size"; mkdir -p "$x"; ditto -x -k "$z" "$x" >>"$LOG_PATH" 2>&1 || fail "artifact extraction failed"
+    while read -r p; do [[ -z "$p" ]] || { app="$p"; apps=$((apps+1)); }; done < <(find "$x" -type d -name '*.app' -prune -print)
+    [[ "$apps" -eq 1 ]] || fail "expected one app in ZIP; found $apps"; STAGED_APP="$app"
+  fi
   if [[ -x "$HOME/.local/share/t3-nightly/signing/sign-app.sh" ]]; then
     "$HOME/.local/share/t3-nightly/signing/sign-app.sh" "$STAGED_APP" >>"$LOG_PATH" 2>&1 || plan "Local code-signing helper skipped; retaining built app signature."
   fi
@@ -500,8 +523,10 @@ extract_app() {
 }
 package_app() {
   if [[ -n "${T3CODE_PREPARED_APP:-}" ]]; then STAGED_APP="$T3CODE_PREPARED_APP"; validate_app "$STAGED_APP" 1 >/dev/null; return; fi
-  if [[ "$DRY_RUN" -eq 1 ]]; then plan "Would create artifact directory $ARTIFACT_DIR"; vp_run "macOS DMG/ZIP packaging" run dist:desktop:artifact --platform mac --target dmg --arch "$ARCH" --output-dir "$ARTIFACT_DIR" --skip-build; return; fi
-  mkdir -p "$ARTIFACT_DIR"; vp_run "macOS DMG/ZIP packaging" run dist:desktop:artifact --platform mac --target dmg --arch "$ARCH" --output-dir "$ARTIFACT_DIR" --skip-build; extract_app
+  local label="macOS DMG/ZIP packaging"
+  [[ "$PACKAGE_TARGET" == dir ]] && label="macOS dir app packaging"
+  if [[ "$DRY_RUN" -eq 1 ]]; then plan "Would create artifact directory $ARTIFACT_DIR"; vp_run "$label" run dist:desktop:artifact --platform mac --target "$PACKAGE_TARGET" --arch "$ARCH" --output-dir "$ARTIFACT_DIR" --skip-build; return; fi
+  mkdir -p "$ARTIFACT_DIR"; vp_run "$label" run dist:desktop:artifact --platform mac --target "$PACKAGE_TARGET" --arch "$ARCH" --output-dir "$ARTIFACT_DIR" --skip-build; extract_app
 }
 environment_id_from_json() {
   local body="$1" identity

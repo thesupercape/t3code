@@ -53,7 +53,11 @@ def snapshot(home, destination):
             reserve_lost = shutil.disk_usage(destination.parent).free < RESERVE_BYTES + COPY_HEADROOM
             return int(reserve_lost)
 
-        live.set_progress_handler(check_reserve, 1)
+        pages = live.execute('PRAGMA page_count').fetchone()[0]
+        free_pages = live.execute('PRAGMA freelist_count').fetchone()[0]
+        used_pages = max(1, pages - free_pages)
+        progress_steps = 1 if used_pages <= 500 else min(10_000, max(100, used_pages // 100))
+        live.set_progress_handler(check_reserve, progress_steps)
         try:
             live.execute('VACUUM INTO ?', (str(target),))
         except sqlite3.OperationalError:

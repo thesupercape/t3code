@@ -784,7 +784,14 @@ NodeTest.test(
     NodeAssert.ok(index(checker) < index("check:changed"));
     NodeAssert.ok(index("check:changed") < index("--build-only"));
     NodeAssert.ok(
-      commands.some(([, args]) => args.includes("--build-only") && args.includes(checker)),
+      commands.some(
+        ([, args]) =>
+          args.includes("--build-only") &&
+          args.includes("--skip-checks") &&
+          args.includes("--target") &&
+          args.includes("dir") &&
+          args.includes(checker),
+      ),
     );
     NodeAssert.ok(index("--build-only") < index("update-ref"));
     NodeAssert.ok(index("update-ref") < index("deploy"));

@@ -423,6 +423,25 @@ describe("launch-t3-code-macos", () => {
     );
   });
 
+  it("supports --skip-checks and --target dir with --build-only", () => {
+    assert.include(source, '[[ "$SKIP_CHECKS" -eq 0 || "$BUILD_ONLY" -eq 1 ]]');
+    assert.include(source, '[[ "$PACKAGE_TARGET" == dmg || "$PACKAGE_TARGET" == dir ]]');
+    const prepareFn = source.match(/prepare\(\) \{[\s\S]*?\n\}/)?.[0];
+    assert.isString(prepareFn);
+    const out = NodeChildProcess.execFileSync(
+      bash,
+      [
+        "-c",
+        `set -euo pipefail; DRY_RUN=1; SKIP_BUILD=0; SKIP_CHECKS=1; NIGHTLY_CHECKER=""; SOURCE_ROOT=/repo; VP_PATH=vp; LOG_PATH=/dev/null; plan() { printf '%s\\n' "$*"; }; vp_run() { printf 'VP:%s\\n' "$1"; }; ${prepareFn}\nprepare`,
+      ],
+      { encoding: "utf8" },
+    );
+    assert.include(out, "Skipping redundant install/typecheck/lint checks (--skip-checks).");
+    assert.include(out, "VP:desktop/server build");
+    assert.notInclude(out, "VP:frozen dependency install");
+    assert.notInclude(out, "VP:workspace typecheck");
+  });
+
   it("launches through LaunchServices so saved connections stay readable", () => {
     assert.include(source, 'open -g -n -a "$APP_PATH" --env "T3CODE_HOME=$T3_HOME"');
     assert.notInclude(source, 'T3CODE_PORT="$SERVER_PORT" "$exe"');

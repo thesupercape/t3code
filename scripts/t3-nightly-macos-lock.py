@@ -368,8 +368,11 @@ def nightly(config_path, root, repository, branch, base, options=()):
                       ["/usr/bin/git", "-C", repository, "archive", base, "scripts"], stdout=archive)
         run_owned(folder, owner, "extract pinned nightly scripts",
                   ["/usr/bin/tar", "-xf", folder / "control.tar", "-C", controls])
+        vite_cache = root.parent / "vite-cache"
+        vite_cache.mkdir(mode=0o700, parents=True, exist_ok=True)
         env = dict(os.environ, T3_NIGHTLY_LOCKED="1", T3_NIGHTLY_RUN_ID=run_id,
-                   T3_NIGHTLY_WORKTREE=str(tree), T3_NIGHTLY_BASE=base, PYTHONDONTWRITEBYTECODE="1")
+                   T3_NIGHTLY_WORKTREE=str(tree), T3_NIGHTLY_BASE=base, PYTHONDONTWRITEBYTECODE="1",
+                   VITE_CACHE_PATH=os.environ.get("VITE_CACHE_PATH") or str(vite_cache))
         code = run_owned(folder, owner, "nightly controller", [config["node"], controls / "scripts/t3-nightly-sync.mjs",
                          config_path, *options], cwd=tree, env=env, check=False)
         journal = folder / "journal.json"

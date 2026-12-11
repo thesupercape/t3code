@@ -211,6 +211,9 @@ export async function runMacNightly(input, io = {}) {
   const saveLedger = () =>
     savePrivateJson(NodePath.join(directory, workspace ? "journal.json" : "result.json"), ledger);
   saveLedger();
+  const sharedViteCache =
+    process.env.VITE_CACHE_PATH || NodePath.join(NodePath.dirname(root), "vite-cache");
+  if (!io.run) NodeFS.mkdirSync(sharedViteCache, { recursive: true, mode: 0o700 });
   const env = {
     ...process.env,
     PATH: `${NodePath.dirname(config.node)}:${NodePath.dirname(config.vp)}:${process.env.PATH}`,
@@ -219,6 +222,8 @@ export async function runMacNightly(input, io = {}) {
     GCM_INTERACTIVE: "never",
     VITE_OTIS_ENABLED: "false",
     VITE_OTIS_CALL_ENABLED: "false",
+    VITE_CACHE_PATH: sharedViteCache,
+    ...(eloraOnly ? { T3CODE_WEB_SOURCEMAP: "0" } : {}),
   };
   const setStep = (step) => {
     if (workspace && !io.run)
@@ -778,7 +783,9 @@ export async function runMacNightly(input, io = {}) {
       NodePath.join(root, "build-logs"),
       "--artifact-dir",
       NodePath.join(directory, "artifact"),
-      ...(eloraOnly ? ["--nightly-checker", nightlyChecker] : []),
+      ...(eloraOnly
+        ? ["--skip-checks", "--target", "dir", "--nightly-checker", nightlyChecker]
+        : []),
     ]);
     if (io.stage) await io.stage(directory, committed);
     else {
