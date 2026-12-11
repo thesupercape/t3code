@@ -145,6 +145,7 @@ const MODEL_IDS: Record<number, string> = {
   1320: "gemini-3.8-flash-low",
   1322: "gemini-3.8-flash-tiered",
   1402: "claude-opus-5-5",
+  1405: "claude-sonnet-5-5",
   1417: "gemini-4-argon",
   1418: "gemini-4-argon",
   1419: "gemini-4-argon",
@@ -155,6 +156,7 @@ const MODEL_IDS: Record<number, string> = {
   1527: "gemini-4-hydrogen",
   1532: "gemini-4-neon",
   1533: "gemini-4-neon",
+  1534: "gemini-4-neon",
   1537: "gemini-pro-orchestrator-neon",
   1667: "gemini-pro-orchestrator",
   1669: "gemini-4-hydrogen-orchestrator",
@@ -195,7 +197,7 @@ function modelName(name: string): string {
       .replace(/\s+/g, "-");
     if (normalized.startsWith("claude-")) {
       return normalized
-        .replace(/^claude-(\d+(?:\.\d+)?)-(sonnet|opus|haiku)/, "claude-$2-$1")
+        .replace(/^claude-(\d+(?:\.\d+)?)-(sonnet|opus|haiku|fable)/, "claude-$2-$1")
         .replaceAll(".", "-");
     }
     return normalized;
@@ -205,7 +207,7 @@ function modelName(name: string): string {
 
 function isConcreteModel(model: string): boolean {
   return (
-    /^(?:gemini-\d|claude-(?:sonnet|opus|haiku)-\d|gpt-)/.test(model) &&
+    /^(?:gemini-\d|claude-(?:sonnet|opus|haiku|fable)-\d|gpt-)/.test(model) &&
     !/^gemini-3-flash-(?:agent(?:-[ab])?|[ab])$/.test(model)
   );
 }

@@ -468,6 +468,20 @@ export const UsageAccessRequest = Schema.Struct({
 });
 export type UsageAccessRequest = typeof UsageAccessRequest.Type;
 
+/** One client/section usage rollup, attributed from exact provider-native sessions. */
+export const UsageSectionSummary = Schema.Struct({
+  sectionId: Schema.NullOr(TrimmedNonEmptyString),
+  sectionName: TrimmedNonEmptyString,
+  projectTitle: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
+  provider: UsageProviderKind,
+  totals: UsageTokenTotals,
+  costUsd: Schema.Number,
+  records: NonNegativeInt,
+  unpricedRecords: NonNegativeInt,
+  sessions: NonNegativeInt,
+});
+export type UsageSectionSummary = typeof UsageSectionSummary.Type;
+
 export const UsageSummary = Schema.Struct({
   contractVersion: Schema.Number,
   readAt: Schema.String,
@@ -478,6 +492,8 @@ export const UsageSummary = Schema.Struct({
   sources: ForwardCompatibleArray(UsageSource),
   pricing: UsagePricing,
   scanDurationMs: NonNegativeInt,
+  /** Optional client/section attribution rollups derived from exact T3 thread mappings. */
+  sections: Schema.optional(ForwardCompatibleArray(UsageSectionSummary)),
   quotaHistory: Schema.optional(UsageQuotaHistory),
   providerQuotaHistories: Schema.optional(Schema.Array(UsageProviderQuotaHistory)),
   quotaCosts: Schema.optional(Schema.Array(UsageQuotaCost)),
@@ -661,6 +677,9 @@ export const UsageReportRunRow = Schema.Struct({
   /** Null when the projected T3 session index has no exact, unique match. */
   threadId: Schema.NullOr(TrimmedNonEmptyString.check(Schema.isMaxLength(512))),
   threadMapping: UsageReportThreadMapping,
+  /** Client/section attribution when the matched T3 thread belongs to a project section. */
+  sectionId: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
+  sectionName: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
   models: Schema.Array(TrimmedNonEmptyString.check(Schema.isMaxLength(128))).check(
     Schema.isMaxLength(16),
   ),

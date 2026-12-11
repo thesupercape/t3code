@@ -884,4 +884,93 @@ describe("mergeUsage", () => {
       }
     });
   });
+
+  it("merges section totals across owned providers and orders by cost descending", () => {
+    const totals = (uncachedInputTokens: number, outputTokens: number) => ({
+      uncachedInputTokens,
+      cachedInputTokens: 0,
+      cacheCreationTokens: 0,
+      outputTokens,
+      reasoningTokens: 0,
+    });
+    const merged = mergeUsage(
+      [
+        environment("env-a", {
+          ...summary(
+            [bucket({ provider: "codex", costUsd: 12 })],
+            [{ provider: "codex", hostId: "mac", homePath: "/a/.codex" }],
+          ),
+          sections: [
+            {
+              sectionId: "sec-acme",
+              sectionName: "Acme Co",
+              projectTitle: "Workroom",
+              provider: "codex",
+              totals: totals(700, 300),
+              costUsd: 8,
+              records: 4,
+              unpricedRecords: 0,
+              sessions: 2,
+            },
+            {
+              sectionId: "sec-beta",
+              sectionName: "Beta LLC",
+              projectTitle: "Workroom",
+              provider: "codex",
+              totals: totals(300, 200),
+              costUsd: 4,
+              records: 2,
+              unpricedRecords: 0,
+              sessions: 1,
+            },
+          ],
+        }),
+        environment("env-b", {
+          ...summary(
+            [bucket({ provider: "claude", costUsd: 7 })],
+            [{ provider: "claude", hostId: "mac", homePath: "/a/.claude" }],
+          ),
+          sections: [
+            {
+              sectionId: "sec-acme",
+              sectionName: "Acme Co",
+              projectTitle: "Workroom",
+              provider: "claude",
+              totals: totals(600, 300),
+              costUsd: 7,
+              records: 3,
+              unpricedRecords: 1,
+              sessions: 1,
+            },
+          ],
+        }),
+      ],
+      USAGE_CONTRACT_VERSION,
+    );
+
+    expect(merged.sections).toMatchObject([
+      {
+        sectionId: "sec-acme",
+        sectionName: "Acme Co",
+        projectTitle: "Workroom",
+        costUsd: 15,
+        totalTokens: 1900,
+        records: 7,
+        unpricedRecords: 1,
+        sessions: 3,
+      },
+      {
+        sectionId: "sec-beta",
+        sectionName: "Beta LLC",
+        projectTitle: "Workroom",
+        costUsd: 4,
+        totalTokens: 500,
+        records: 2,
+        unpricedRecords: 0,
+        sessions: 1,
+      },
+    ]);
+    expect(merged.sections[0]?.costShare).toBeCloseTo(15 / 19);
+    expect(merged.sections[1]?.costShare).toBeCloseTo(4 / 19);
+  });
 });

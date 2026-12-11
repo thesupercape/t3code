@@ -417,4 +417,58 @@ describe("readAntigravityUsage", () => {
         assert.isFalse(reloadedCache.databases.has(path.join(dir, "cached-session.db")));
       }).pipe(Effect.provide(NodeServices.layer)),
   );
+
+  it.effect("maps Antigravity numeric model IDs 1405, 1534 and Claude Fable display names", () =>
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const dir = yield* tempDir;
+      const stamp = protoNumber(1, 1780500000);
+      const neonUsage = [
+        ...protoNumber(1, 1534),
+        ...protoNumber(2, 200),
+        ...protoNumber(3, 80),
+        ...protoText(11, "resp-neon"),
+      ];
+      const sonnetUsage = [
+        ...protoNumber(1, 1405),
+        ...protoNumber(2, 150),
+        ...protoNumber(3, 50),
+        ...protoText(11, "resp-sonnet-5-5"),
+      ];
+      const fableUsage = [
+        ...protoNumber(2, 90),
+        ...protoNumber(3, 30),
+        ...protoText(11, "resp-fable-5-2"),
+      ];
+      const genNeon = protoBytes(1, [
+        ...protoBytes(4, neonUsage),
+        ...protoBytes(9, protoBytes(4, stamp)),
+      ]);
+      const genSonnet = protoBytes(1, [
+        ...protoBytes(4, sonnetUsage),
+        ...protoBytes(9, protoBytes(4, stamp)),
+      ]);
+      const genFable = protoBytes(1, [
+        ...protoBytes(4, fableUsage),
+        ...protoText(19, "Claude Fable 5.2 (High)"),
+        ...protoBytes(9, protoBytes(4, stamp)),
+      ]);
+      yield* seedDatabase(path.join(dir, "new-models.db"), (db) =>
+        Effect.gen(function* () {
+          yield* createTables(db);
+          yield* db.run("INSERT INTO gen_metadata VALUES (?, ?)", [0, new Uint8Array(genNeon)]);
+          yield* db.run("INSERT INTO gen_metadata VALUES (?, ?)", [1, new Uint8Array(genSonnet)]);
+          yield* db.run("INSERT INTO gen_metadata VALUES (?, ?)", [2, new Uint8Array(genFable)]);
+        }),
+      );
+      const result = yield* readAntigravityUsage(dir, 0);
+      assert.deepStrictEqual(result.errors, []);
+      assert.deepStrictEqual(
+        records(result)
+          .map((record) => record.model)
+          .toSorted(),
+        ["claude-fable-5-2-high", "claude-sonnet-5-5", "gemini-4-neon"],
+      );
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
 });

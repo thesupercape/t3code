@@ -89,14 +89,62 @@ const makeLayerSetup = <E, R>(migrate: Effect.Effect<unknown, E, R>, ensureRunti
       yield* sql.unsafe(`PRAGMA journal_size_limit = ${WAL_SIZE_LIMIT_BYTES};`);
       yield* migrate;
       if (ensureRuntimeIndexes) {
-        const nodesTable =
-          yield* sql`SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'orchestration_v2_projection_nodes'`;
-        if (nodesTable.length > 0) {
+        const runtimeTables = new Set(
+          (yield* sql<{ readonly name: string }>`
+              SELECT name FROM sqlite_schema
+              WHERE type = 'table' AND name IN (
+                'orchestration_v2_projection_nodes',
+                'orchestration_v2_projection_provider_threads',
+                'orchestration_v2_projection_messages',
+                'orchestration_events'
+              )
+            `).map((row) => row.name),
+        );
+        if (runtimeTables.has("orchestration_v2_projection_nodes")) {
           // Covers selectShellThreadRows's native_child_node lookup without colliding with upstream migration ids.
           yield* sql`
             CREATE INDEX IF NOT EXISTS orchestration_v2_projection_nodes_native_root_turn_idx
             ON orchestration_v2_projection_nodes(thread_id, provider_thread_id, started_at DESC, node_id DESC)
             WHERE run_id IS NULL AND kind = 'root_turn'
+          `;
+        }
+        if (runtimeTables.has("orchestration_v2_projection_provider_threads")) {
+          // Covers UsageProjection native session -> thread/section mapping without scanning every provider thread.
+          yield* sql`
+            CREATE INDEX IF NOT EXISTS orchestration_v2_provider_threads_strong_native_id_idx
+            ON orchestration_v2_projection_provider_threads (
+              json_extract(payload_json, '$.nativeThreadRef.nativeId'),
+              driver,
+              thread_id
+            )
+            WHERE thread_id IS NOT NULL
+              AND json_extract(payload_json, '$.nativeThreadRef.strength') = 'strong'
+          `;
+        }
+        if (runtimeTables.has("orchestration_events")) {
+          // Covers CodexUsageHistory.resolve correlated lookup without scanning non-running thread events.
+          yield* sql`
+            CREATE INDEX IF NOT EXISTS idx_orchestration_events_v2_run_updated_running
+            ON orchestration_events (
+              stream_id,
+              json_extract(payload_json, '$.id'),
+              json_extract(payload_json, '$.activeAttemptId'),
+              sequence
+            )
+            WHERE aggregate_kind = 'thread'
+              AND application_event_version = 2
+              AND event_type = 'run.updated'
+              AND json_extract(payload_json, '$.status') = 'running'
+          `;
+        }
+        if (runtimeTables.has("orchestration_v2_projection_messages")) {
+          // Covers usage_prompt_messages_v2 date-range counts and paging without full user-message scans.
+          yield* sql`
+            CREATE INDEX IF NOT EXISTS orchestration_v2_projection_messages_user_prompts_created_idx
+            ON orchestration_v2_projection_messages (created_at, message_id)
+            WHERE role = 'user'
+              AND json_extract(payload_json, '$.notification') IS NULL
+              AND COALESCE(json_extract(payload_json, '$.createdBy'), 'user') = 'user'
           `;
         }
       }

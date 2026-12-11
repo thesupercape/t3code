@@ -241,12 +241,32 @@ export function canonicalModelFilter(
   };
 }
 
+export interface UsageSessionRollup {
+  readonly provider: UsageRecord["provider"];
+  readonly sessionId: string;
+  readonly totals: UsageTokenTotals;
+  readonly costUsd: number;
+  readonly records: number;
+  readonly unpricedRecords: number;
+}
+
 export interface AggregateResult {
   readonly buckets: readonly UsageBucket[];
+  /** Per-(provider, native/internal session) totals for client/section attribution. */
+  readonly sessionRollups: readonly UsageSessionRollup[];
   /** Records dropped because an earlier record carried the same dedupe key. */
   readonly duplicatesDropped: number;
   /** Records whose day fell outside the requested window. */
   readonly outOfWindow: number;
+}
+
+interface MutableSessionRollup {
+  readonly provider: UsageRecord["provider"];
+  readonly sessionId: string;
+  totals: UsageTokenTotals;
+  costUsd: number;
+  records: number;
+  unpricedRecords: number;
 }
 
 /**
@@ -258,6 +278,7 @@ export interface AggregateResult {
  */
 export class UsageAggregator {
   readonly #buckets = new Map<string, MutableBucket>();
+  readonly #sessionRollups = new Map<string, MutableSessionRollup>();
   readonly #seen = new Set<string>();
   readonly #toDay: (timestampMs: number) => string;
   readonly #hourlyWindow: { readonly sinceTimeMs: number; readonly untilTimeMs: number } | null;
@@ -363,7 +384,7 @@ export class UsageAggregator {
       this.#seen.add(record.dedupeKey);
     }
 
-    this.#accumulate(this.#bucketFor(record, day, this.#hourStart(record.timestampMs)), {
+    const range: GroupRange = {
       totals: record.totals,
       costUsd: priced.costUsd,
       cacheSavingsUsd: priced.cacheSavingsUsd,
@@ -376,7 +397,9 @@ export class UsageAggregator {
       providerReportedRecords: priced.costSource === "providerReported" ? 1 : 0,
       firstMs: record.timestampMs,
       lastMs: record.timestampMs,
-    });
+    };
+    this.#accumulate(this.#bucketFor(record, day, this.#hourStart(record.timestampMs)), range);
+    this.#accumulateSession(record, range);
     return true;
   }
 
@@ -413,10 +436,9 @@ export class UsageAggregator {
         bucketEndMs = located.endMs;
       }
       const next = Math.min(end, lowerBound(group.timestamps, bucketEndMs));
-      this.#accumulate(
-        this.#bucketFor(group, day, hourStart),
-        readGroupRange(group, position, next),
-      );
+      const range = readGroupRange(group, position, next);
+      this.#accumulate(this.#bucketFor(group, day, hourStart), range);
+      this.#accumulateSession(group, range);
       position = next;
     }
     return end > start;
@@ -483,6 +505,33 @@ export class UsageAggregator {
     const distinctSessionId = this.#options.groupBy === "run" ? safeRunId : safeSessionId;
     if (distinctSessionId !== "") bucket.sessions.add(distinctSessionId);
     return bucket;
+  }
+
+  #accumulateSession(record: BucketDimensions, range: GroupRange): void {
+    const safeRunId = safeRunIdOf(record);
+    const safeSessionId =
+      safeRunId !== ""
+        ? safeRunId
+        : record.sessionId.length > 0 && record.sessionId.length <= 512
+          ? record.sessionId
+          : "";
+    const key = `${record.provider}\u0000${safeSessionId}`;
+    let rollup = this.#sessionRollups.get(key);
+    if (rollup === undefined) {
+      rollup = {
+        provider: record.provider,
+        sessionId: safeSessionId,
+        totals: EMPTY_TOTALS,
+        costUsd: 0,
+        records: 0,
+        unpricedRecords: 0,
+      };
+      this.#sessionRollups.set(key, rollup);
+    }
+    rollup.totals = addTotals(rollup.totals, range.totals);
+    rollup.costUsd += range.costUsd;
+    rollup.records += range.records;
+    rollup.unpricedRecords += range.unpricedRecords;
   }
 
   #accumulate(bucket: MutableBucket, range: GroupRange): void {
@@ -561,6 +610,7 @@ export class UsageAggregator {
 
     return {
       buckets,
+      sessionRollups: [...this.#sessionRollups.values()],
       duplicatesDropped: this.#duplicatesDropped,
       outOfWindow: this.#outOfWindow,
     };

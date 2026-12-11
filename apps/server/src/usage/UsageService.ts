@@ -29,6 +29,7 @@ import {
   type UsagePricing,
   type UsageReport,
   type UsageReportInput,
+  type UsageSectionSummary,
   type UsageSource,
   type UsageSourceFingerprint,
   type UsageSummary,
@@ -136,7 +137,12 @@ import {
   decodeClaudeQuotaHistory,
   emptyClaudeQuotaHistory,
 } from "./claudeQuotaHistory.ts";
-import type { UsageRecord } from "./usageTranscripts.ts";
+import {
+  addTotals,
+  EMPTY_TOTALS,
+  initialCodexScanState,
+  type UsageRecord,
+} from "./usageTranscripts.ts";
 import {
   applyCodexServiceTier,
   CODEX_FAST_WINDOWS,
@@ -654,6 +660,33 @@ export const make = Effect.gen(function* () {
   // Parsed transcript records live in SQLite; only a small per-file index is
   // resident. See usageScanStore for why the whole-document cache was retired.
   const scanStore = UsageScanStore.open(path.join(config.stateDir, "usage-scan-cache.sqlite"));
+  // Upgraded installs that already hold persisted usage history should keep reading
+  // their enabled providers unless explicitly denied; fresh installs still ask first.
+  const hadPriorUsageHistory = scanStore.persistent && scanStore.index().size > 0;
+  const withLegacyUsageAccess = (settings: ServerSettingsValue): ServerSettingsValue => {
+    if (!hadPriorUsageHistory) return settings;
+    let changed = false;
+    type InstanceConfig =
+      ServerSettingsValue["providerInstances"][keyof ServerSettingsValue["providerInstances"]];
+    const entries: Array<[string, InstanceConfig]> = [];
+    for (const [id, instance] of Object.entries(settings.providerInstances)) {
+      if (instance.usageAccess === undefined && resolveProviderInstanceEnabled(instance)) {
+        changed = true;
+        entries.push([id, { ...instance, usageAccess: "allowed" }]);
+      } else {
+        entries.push([id, instance]);
+      }
+    }
+    return changed
+      ? {
+          ...settings,
+          providerInstances: Object.fromEntries(
+            entries,
+          ) as ServerSettingsValue["providerInstances"],
+        }
+      : settings;
+  };
+  const readEffectiveSettings = readSettings.pipe(Effect.map(withLegacyUsageAccess));
   const usageImportsPath = path.join(config.stateDir, "usage-imports.json");
   const quotaCostLedgerPath = path.join(config.stateDir, "usage-quota-cost-ledger.json");
   let quotaCostLedger: readonly QuotaCostLedgerRow[] =
@@ -941,7 +974,7 @@ export const make = Effect.gen(function* () {
   };
 
   const resolveReadContext = Effect.fn("UsageService.resolveReadContext")(function* () {
-    const settings = yield* readSettings;
+    const settings = yield* readEffectiveSettings;
     const dirs = yield* resolveTranscriptDirs(settings).pipe(
       Effect.provideService(Path.Path, path),
     );
@@ -1889,20 +1922,57 @@ export const make = Effect.gen(function* () {
 
       for (const file of selection.files) {
         if (file.unavailable) {
+          const cachedMeta = scanStore.meta(file.path);
+          // A file reset only by parser migration (`scanCursor === 0`) whose source was since
+          // compressed/removed retains its complete prior records; settle it so it stops
+          // blocking scan completion and cache reuse on every subsequent load.
+          const settleMigratedArchive =
+            cachedMeta !== undefined &&
+            cachedMeta.recordCount > 0 &&
+            (cachedMeta.scanCursor === undefined || cachedMeta.scanCursor === 0) &&
+            cachedMeta.scanSkippedLines === undefined &&
+            cachedMeta.scanDiscardingLine !== true;
+          if (settleMigratedArchive && !repeatedInputEnabled && mode === "indexed") {
+            const held = transcriptIndexes.get(file.path);
+            if (
+              held !== undefined &&
+              held.size === file.size &&
+              held.mtimeMs === file.mtimeMs &&
+              held.provider === provider &&
+              !staleTranscriptIndexes.has(file.path)
+            ) {
+              indexed.push({ file, index: held.index });
+              continue;
+            }
+          }
           const cached = scanStore.load(file.path);
           if (cached !== undefined) {
-            unavailableFiles += 1;
+            if (settleMigratedArchive) {
+              const { scanCursor: _cursor, ...retained } = cached;
+              scanStore.set(file.path, {
+                ...retained,
+                ...(provider === "codex" && retained.codexState?.providerState === undefined
+                  ? { codexState: retained.codexState ?? initialCodexScanState() }
+                  : {}),
+              });
+            } else {
+              unavailableFiles += 1;
+            }
             if (!repeatedInputEnabled && mode === "indexed") {
-              readRecords.set(file.path, { records: cached.records, complete: false });
+              readRecords.set(file.path, {
+                records: cached.records,
+                complete: settleMigratedArchive,
+              });
               indexed.push({
                 file,
+                // Only cache settled migrated archives; mid-file partial records must resume if the source returns.
                 index: indexRecords(
                   file.path,
                   file.size,
                   file.mtimeMs,
                   provider,
                   cached.records,
-                  false,
+                  settleMigratedArchive,
                 ),
               });
             } else {
@@ -1936,7 +2006,7 @@ export const make = Effect.gen(function* () {
           continue;
         }
         if (!repeatedInputEnabled && mode === "indexed") {
-          const held = transcriptIndexes.get(file.path);
+          const held = file.startByte === file.size ? transcriptIndexes.get(file.path) : undefined;
           if (
             held !== undefined &&
             held.size === file.size &&
@@ -2277,6 +2347,96 @@ export const make = Effect.gen(function* () {
     const aggregated = aggregator.finish();
     const readAt = yield* DateTime.now;
     const finishedAtMs = yield* Clock.currentTimeMillis;
+
+    let sections: UsageSectionSummary[] | undefined;
+    const projectionOpt = yield* Effect.serviceOption(UsageProjection.UsageProjection);
+    if (
+      Option.isSome(projectionOpt) &&
+      projectionOpt.value.findThreadMappingsByProviderSessionIds !== undefined &&
+      aggregated.sessionRollups.length > 0 &&
+      input.quotaIntervals === undefined
+    ) {
+      const uniqueSessionIds = [
+        ...new Set(
+          aggregated.sessionRollups.map((rollup) => rollup.sessionId).filter((id) => id.length > 0),
+        ),
+      ];
+      const mappingByKey = new Map<
+        string,
+        {
+          readonly sectionId: string | null;
+          readonly sectionName: string | null;
+          readonly projectTitle: string | null;
+          readonly matchedThread: boolean;
+        }
+      >();
+      const queryMappings = projectionOpt.value.findThreadMappingsByProviderSessionIds;
+      for (let offset = 0; offset < uniqueSessionIds.length; offset += 500) {
+        const chunk = uniqueSessionIds.slice(offset, offset + 500);
+        const rows = yield* queryMappings(chunk).pipe(Effect.catchCause(() => Effect.succeed([])));
+        for (const row of rows) {
+          if (row.threadCount !== 1) continue;
+          const provider = row.providerName === "claudeAgent" ? "claude" : row.providerName;
+          if (!provider) continue;
+          mappingByKey.set(`${provider}\u0000${row.providerSessionId}`, {
+            sectionId: row.sectionId ?? null,
+            sectionName: row.sectionName ?? null,
+            projectTitle: row.projectTitle ?? null,
+            matchedThread: true,
+          });
+        }
+      }
+      if (mappingByKey.size > 0) {
+        const sectionRollups = new Map<
+          string,
+          {
+            readonly sectionId: string | null;
+            readonly sectionName: string;
+            readonly projectTitle: string | null;
+            readonly provider: UsageProviderKind;
+            totals: UsageSectionSummary["totals"];
+            costUsd: number;
+            records: number;
+            unpricedRecords: number;
+            sessions: number;
+          }
+        >();
+        for (const rollup of aggregated.sessionRollups) {
+          const matched =
+            rollup.sessionId.length > 0
+              ? mappingByKey.get(`${rollup.provider}\u0000${rollup.sessionId}`)
+              : undefined;
+          const sectionId = matched?.sectionId ?? null;
+          const sectionName =
+            matched?.sectionName ?? (matched?.matchedThread ? "Unsorted" : "Outside T3");
+          const projectTitle = matched?.projectTitle ?? null;
+          const key = `${rollup.provider}\u0000${sectionId ?? ""}\u0000${sectionName}`;
+          let acc = sectionRollups.get(key);
+          if (acc === undefined) {
+            acc = {
+              sectionId,
+              sectionName,
+              projectTitle,
+              provider: rollup.provider,
+              totals: EMPTY_TOTALS,
+              costUsd: 0,
+              records: 0,
+              unpricedRecords: 0,
+              sessions: 0,
+            };
+            sectionRollups.set(key, acc);
+          }
+          acc.totals = addTotals(acc.totals, rollup.totals);
+          acc.costUsd += rollup.costUsd;
+          acc.records += rollup.records;
+          acc.unpricedRecords += rollup.unpricedRecords;
+          if (rollup.sessionId.length > 0) acc.sessions += 1;
+        }
+        sections = [...sectionRollups.values()].sort(
+          (a, b) => b.costUsd - a.costUsd || b.records - a.records,
+        );
+      }
+    }
     const repeatedDayAt = makeDayFormatter(input.timeZone);
     const repeatedInput = repeatedInputEnabled
       ? mapRepeatedInputSummary(
@@ -2333,6 +2493,9 @@ export const make = Effect.gen(function* () {
       sources: sources.filter((source) => supportsProvider(source.fingerprint.provider)),
       pricing: scanPricing,
       scanDurationMs: Math.max(0, finishedAtMs - startedAtMs),
+      ...(sections === undefined
+        ? {}
+        : { sections: sections.filter((section) => supportsProvider(section.provider)) }),
       ...(repeatedInput === undefined ? {} : { repeatedInput }),
       ...(quotaHistory === undefined ? {} : { quotaHistory }),
       ...(providerQuotaHistories === undefined ? {} : { providerQuotaHistories }),
@@ -2955,6 +3118,10 @@ export const make = Effect.gen(function* () {
       [...report.runs, ...report.dailyRuns].map((run) => `${run.provider}\u0000${run.runId}`),
     );
     const threadsByRun = new Map<string, Set<string>>();
+    const sectionByRun = new Map<
+      string,
+      { readonly sectionId: string | null; readonly sectionName: string | null }
+    >();
     const ambiguousKeys = new Set<string>();
     for (const mapping of mappings.rows) {
       const provider = mapping.providerName === "claudeAgent" ? "claude" : mapping.providerName;
@@ -2964,15 +3131,26 @@ export const make = Effect.gen(function* () {
       threadIds.add(mapping.threadId);
       threadsByRun.set(key, threadIds);
       if (mapping.threadCount > 1) ambiguousKeys.add(key);
+      else if (mapping.sectionId !== undefined || mapping.sectionName !== undefined) {
+        sectionByRun.set(key, {
+          sectionId: mapping.sectionId ?? null,
+          sectionName: mapping.sectionName ?? null,
+        });
+      }
     }
-    const mapRun = <T extends { readonly provider: string; readonly runId: string }>(run: T) => {
+    const mapRun = <T extends { readonly provider: string; readonly runId: string }>(
+      run: T,
+      includeSection = false,
+    ) => {
       const key = `${run.provider}\u0000${run.runId}`;
       const threadIds = threadsByRun.get(key);
       const unavailable = mappings.failed || !lookupSet.has(run.runId);
       const ambiguous = ambiguousKeys.has(key) || (threadIds?.size ?? 0) > 1;
+      const matched = !unavailable && !ambiguous && threadIds?.size === 1;
+      const section = matched && includeSection ? sectionByRun.get(key) : undefined;
       return {
         ...run,
-        threadId: !unavailable && !ambiguous && threadIds?.size === 1 ? [...threadIds][0]! : null,
+        threadId: matched ? [...threadIds][0]! : null,
         threadMapping: unavailable
           ? ("unavailable" as const)
           : threadIds === undefined
@@ -2980,12 +3158,15 @@ export const make = Effect.gen(function* () {
             : ambiguous
               ? ("ambiguous" as const)
               : ("matched" as const),
+        ...(section === undefined
+          ? {}
+          : { sectionId: section.sectionId, sectionName: section.sectionName }),
       };
     };
     return {
       ...report,
-      runs: report.runs.map(mapRun),
-      dailyRuns: report.dailyRuns.map(mapRun),
+      runs: report.runs.map((run) => mapRun(run, true)),
+      dailyRuns: report.dailyRuns.map((run) => mapRun(run, false)),
       threadMappingStatus:
         mappings.failed || runIds.length > lookupIds.length ? "partial" : "complete",
     };

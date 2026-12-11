@@ -96,6 +96,19 @@ export interface UsageContractMismatch {
   readonly contractVersion: number;
 }
 
+export interface SectionTotals {
+  readonly sectionId: string | null;
+  readonly sectionName: string;
+  readonly projectTitle: string | null;
+  readonly costUsd: number;
+  readonly totalTokens: number;
+  readonly records: number;
+  readonly unpricedRecords: number;
+  readonly sessions: number;
+  readonly costShare: number;
+  readonly tokenShare: number;
+}
+
 export interface MergedUsage {
   readonly codexServiceTiers?: {
     readonly fastCostUsd: number;
@@ -114,6 +127,7 @@ export interface MergedUsage {
   readonly sessions: number;
   readonly providers: readonly ProviderTotals[];
   readonly models: readonly ModelTotals[];
+  readonly sections: readonly SectionTotals[];
   readonly daily: readonly DailyTotals[];
   readonly hourly: readonly HourlyTotals[];
   readonly costQuality: CostQuality;
@@ -336,6 +350,7 @@ const EMPTY_MERGED: MergedUsage = {
   sessions: 0,
   providers: [],
   models: [],
+  sections: [],
   daily: [],
   hourly: [],
   costQuality: {
@@ -452,6 +467,19 @@ export function mergeUsage(
       >;
     }
   >();
+  const sectionAccumulator = new Map<
+    string,
+    {
+      sectionId: string | null;
+      sectionName: string;
+      projectTitle: string | null;
+      costUsd: number;
+      totalTokens: number;
+      records: number;
+      unpricedRecords: number;
+      sessions: number;
+    }
+  >();
   const contributingEnvironments: EnvironmentId[] = [];
 
   for (const environment of current) {
@@ -463,6 +491,33 @@ export function mergeUsage(
       sourceKey,
     );
     if (buckets.length > 0) contributingEnvironments.push(environment.environmentId);
+
+    const ownedProvidersForSections = new Set(buckets.map((bucket) => bucket.provider));
+    for (const section of environment.summary.sections ?? []) {
+      if (!ownedProvidersForSections.has(section.provider)) continue;
+      const sectionTokens =
+        section.totals.uncachedInputTokens +
+        section.totals.cachedInputTokens +
+        section.totals.cacheCreationTokens +
+        section.totals.outputTokens;
+      const sectionKey = `${section.sectionId ?? ""}\u0000${section.sectionName}`;
+      const acc = sectionAccumulator.get(sectionKey) ?? {
+        sectionId: section.sectionId,
+        sectionName: section.sectionName,
+        projectTitle: section.projectTitle ?? null,
+        costUsd: 0,
+        totalTokens: 0,
+        records: 0,
+        unpricedRecords: 0,
+        sessions: 0,
+      };
+      acc.costUsd += section.costUsd;
+      acc.totalTokens += sectionTokens;
+      acc.records += section.records;
+      acc.unpricedRecords += section.unpricedRecords;
+      acc.sessions += section.sessions;
+      sectionAccumulator.set(sectionKey, acc);
+    }
 
     for (const [providerKind, providerSessions] of sessionsByProvider) {
       sessions += providerSessions;
@@ -633,6 +688,14 @@ export function mergeUsage(
     }))
     .sort((a, b) => b.costUsd - a.costUsd || b.totalTokens - a.totalTokens);
 
+  const sections: SectionTotals[] = [...sectionAccumulator.values()]
+    .map((totals) => ({
+      ...totals,
+      costShare: costUsd === 0 ? 0 : totals.costUsd / costUsd,
+      tokenShare: totalTokens === 0 ? 0 : totals.totalTokens / totalTokens,
+    }))
+    .sort((a, b) => b.costUsd - a.costUsd || b.totalTokens - a.totalTokens);
+
   const daily: DailyTotals[] = [...dailyAccumulator.entries()]
     .map(([day, totals]) => ({
       day,
@@ -659,6 +722,7 @@ export function mergeUsage(
     sessions,
     providers,
     models,
+    sections,
     daily,
     hourly,
     costQuality: {

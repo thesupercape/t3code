@@ -6,20 +6,27 @@ export const setupUsagePromptIndex = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   return yield* sql.withTransaction(
     Effect.gen(function* () {
-      const installed =
-        yield* sql`SELECT name FROM sqlite_master WHERE type = 'trigger' AND name = 'usage_prompt_words_v2_inserted'`;
+      const installed = yield* sql<{ readonly name: string; readonly sql: string | null }>`
+        SELECT name, sql FROM sqlite_master WHERE type = 'trigger' AND name = 'usage_prompt_words_v2_inserted'
+      `;
+      const needsTriggerUpgrade =
+        installed.length > 0 && !(installed[0]?.sql ?? "").includes("createdBy");
       yield* sql`CREATE TABLE IF NOT EXISTS usage_prompt_words_v1 (
     message_id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, created_at TEXT NOT NULL,
     words INTEGER, characters INTEGER NOT NULL
   )`;
       yield* sql`CREATE INDEX IF NOT EXISTS idx_usage_prompt_words_v1_time
     ON usage_prompt_words_v1(created_at, message_id)`;
+      yield* sql`CREATE INDEX IF NOT EXISTS idx_usage_prompt_words_v1_time_summary
+    ON usage_prompt_words_v1(created_at, message_id, thread_id, words, characters)`;
       yield* sql`CREATE TABLE IF NOT EXISTS usage_prompt_terms_v1 (
     message_id TEXT NOT NULL REFERENCES usage_prompt_words_v1(message_id) ON DELETE CASCADE,
     word TEXT NOT NULL, occurrences INTEGER NOT NULL, frequent INTEGER NOT NULL,
     PRIMARY KEY(word, message_id)
   )`;
       yield* sql`CREATE INDEX IF NOT EXISTS idx_usage_prompt_terms_v1_message ON usage_prompt_terms_v1(message_id)`;
+      yield* sql`CREATE INDEX IF NOT EXISTS idx_usage_prompt_terms_v1_frequent_message
+    ON usage_prompt_terms_v1(message_id, word, occurrences) WHERE frequent = 1`;
       yield* sql`CREATE TABLE IF NOT EXISTS usage_prompt_pending_v1 (
     message_id TEXT PRIMARY KEY, generation INTEGER NOT NULL DEFAULT 1
   )`;
@@ -28,11 +35,39 @@ export const setupUsagePromptIndex = Effect.gen(function* () {
         yield* sql`DELETE FROM usage_prompt_terms_v1`;
         yield* sql`DELETE FROM usage_prompt_words_v1`;
         yield* sql`DELETE FROM usage_prompt_pending_v1`;
+      } else if (needsTriggerUpgrade) {
+        // Drop old triggers that did not exclude agent-authored prompts, and purge non-user rows.
+        yield* sql`DROP TRIGGER IF EXISTS usage_prompt_words_v2_inserted`;
+        yield* sql`DROP TRIGGER IF EXISTS usage_prompt_words_v2_changed`;
+        yield* sql`DELETE FROM usage_prompt_terms_v1
+          WHERE message_id NOT IN (
+            SELECT message_id FROM orchestration_v2_projection_messages
+            WHERE role = 'user'
+              AND json_extract(payload_json, '$.notification') IS NULL
+              AND COALESCE(json_extract(payload_json, '$.createdBy'), 'user') = 'user'
+          )`;
+        yield* sql`DELETE FROM usage_prompt_words_v1
+          WHERE message_id NOT IN (
+            SELECT message_id FROM orchestration_v2_projection_messages
+            WHERE role = 'user'
+              AND json_extract(payload_json, '$.notification') IS NULL
+              AND COALESCE(json_extract(payload_json, '$.createdBy'), 'user') = 'user'
+          )`;
+        yield* sql`DELETE FROM usage_prompt_pending_v1
+          WHERE message_id NOT IN (
+            SELECT message_id FROM orchestration_v2_projection_messages
+            WHERE role = 'user'
+              AND json_extract(payload_json, '$.notification') IS NULL
+              AND COALESCE(json_extract(payload_json, '$.createdBy'), 'user') = 'user'
+          )`;
       }
       yield* sql`INSERT OR IGNORE INTO usage_prompt_pending_v1(message_id)
     SELECT message_id FROM usage_prompt_messages_v2 WHERE role = 'user' AND message_id NOT IN (SELECT message_id FROM usage_prompt_words_v1)`;
       yield* sql`CREATE TRIGGER IF NOT EXISTS usage_prompt_words_v2_inserted
-    AFTER INSERT ON orchestration_v2_projection_messages WHEN NEW.role = 'user' AND json_extract(NEW.payload_json, '$.notification') IS NULL
+    AFTER INSERT ON orchestration_v2_projection_messages
+    WHEN NEW.role = 'user'
+      AND json_extract(NEW.payload_json, '$.notification') IS NULL
+      AND COALESCE(json_extract(NEW.payload_json, '$.createdBy'), 'user') = 'user'
     BEGIN
       INSERT INTO usage_prompt_pending_v1(message_id) VALUES (NEW.message_id);
     END`;
@@ -41,11 +76,19 @@ export const setupUsagePromptIndex = Effect.gen(function* () {
     WHEN OLD.role IS NOT NEW.role OR OLD.thread_id IS NOT NEW.thread_id OR OLD.created_at IS NOT NEW.created_at
       OR json_extract(OLD.payload_json, '$.text') IS NOT json_extract(NEW.payload_json, '$.text')
       OR json_extract(OLD.payload_json, '$.notification') IS NOT json_extract(NEW.payload_json, '$.notification')
+      OR COALESCE(json_extract(OLD.payload_json, '$.createdBy'), 'user') IS NOT COALESCE(json_extract(NEW.payload_json, '$.createdBy'), 'user')
     BEGIN
       DELETE FROM usage_prompt_terms_v1 WHERE message_id = OLD.message_id;
       DELETE FROM usage_prompt_words_v1 WHERE message_id = OLD.message_id;
-      DELETE FROM usage_prompt_pending_v1 WHERE message_id = OLD.message_id AND (NEW.role != 'user' OR json_extract(NEW.payload_json, '$.notification') IS NOT NULL);
-      INSERT INTO usage_prompt_pending_v1(message_id) SELECT NEW.message_id WHERE NEW.role = 'user' AND json_extract(NEW.payload_json, '$.notification') IS NULL
+      DELETE FROM usage_prompt_pending_v1 WHERE message_id = OLD.message_id
+        AND (NEW.role != 'user'
+          OR json_extract(NEW.payload_json, '$.notification') IS NOT NULL
+          OR COALESCE(json_extract(NEW.payload_json, '$.createdBy'), 'user') != 'user');
+      INSERT INTO usage_prompt_pending_v1(message_id)
+        SELECT NEW.message_id
+        WHERE NEW.role = 'user'
+          AND json_extract(NEW.payload_json, '$.notification') IS NULL
+          AND COALESCE(json_extract(NEW.payload_json, '$.createdBy'), 'user') = 'user'
         ON CONFLICT(message_id) DO UPDATE SET generation = generation + 1;
     END`;
       yield* sql`CREATE TRIGGER IF NOT EXISTS usage_prompt_words_v2_deleted

@@ -161,4 +161,78 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("layerCliConfig",
         assert.isFalse(plan.some((detail) => detail.includes("USE TEMP B-TREE FOR ORDER BY")));
       }).pipe(Effect.scoped, Effect.provide(layerT3Home)),
   );
+
+  it.effect(
+    "creates usage query partial indexes for native thread lookups, Codex tier events, and human prompts",
+    () =>
+      Effect.gen(function* () {
+        const plans = yield* Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          const nativeThreadPlan = yield* sql<{ readonly detail: string }>`
+            EXPLAIN QUERY PLAN
+            SELECT thread_id, driver, json_extract(payload_json, '$.nativeThreadRef.nativeId')
+            FROM orchestration_v2_projection_provider_threads
+            WHERE thread_id IS NOT NULL
+              AND json_extract(payload_json, '$.nativeThreadRef.strength') = 'strong'
+              AND json_extract(payload_json, '$.nativeThreadRef.nativeId') IN ('sess-1', 'sess-2')
+          `;
+          const codexEventPlan = yield* sql<{ readonly detail: string }>`
+            EXPLAIN QUERY PLAN
+            SELECT json_extract(attempt.payload_json, '$.nativeThreadId') AS native_thread_id,
+              json_extract(turn.payload_json, '$.nativeTurnRef.nativeId') AS native_turn_id,
+              (
+                SELECT json_extract(event.payload_json, '$.modelSelection')
+                FROM orchestration_events AS event
+                WHERE event.aggregate_kind = 'thread'
+                  AND event.application_event_version = 2
+                  AND event.stream_id = attempt.thread_id
+                  AND event.event_type = 'run.updated'
+                  AND json_extract(event.payload_json, '$.id') = +attempt.run_id
+                  AND json_extract(event.payload_json, '$.activeAttemptId') = +attempt.attempt_id
+                  AND json_extract(event.payload_json, '$.status') = 'running'
+                ORDER BY event.sequence
+                LIMIT 1
+              ) AS selection_json
+            FROM orchestration_v2_projection_provider_turns AS turn
+            LEFT JOIN orchestration_v2_projection_run_attempts AS attempt
+              ON attempt.attempt_id = turn.run_attempt_id
+              AND attempt.thread_id = turn.thread_id
+              AND attempt.provider_thread_id = turn.provider_thread_id
+            WHERE json_extract(turn.payload_json, '$.nativeTurnRef.driver') = 'codex'
+              AND json_extract(turn.payload_json, '$.nativeTurnRef.nativeId') IN ('turn-1')
+          `;
+          const userPromptPlan = yield* sql<{ readonly detail: string }>`
+            EXPLAIN QUERY PLAN
+            SELECT count(*)
+            FROM orchestration_v2_projection_messages
+            WHERE role = 'user'
+              AND json_extract(payload_json, '$.notification') IS NULL
+              AND COALESCE(json_extract(payload_json, '$.createdBy'), 'user') = 'user'
+              AND created_at >= '2026-11-11T06:00:00.000Z'
+              AND created_at < '2026-12-12T06:00:00.000Z'
+          `;
+          return {
+            nativeThread: nativeThreadPlan.map((row) => row.detail),
+            codexEvent: codexEventPlan.map((row) => row.detail),
+            userPrompt: userPromptPlan.map((row) => row.detail),
+          };
+        }).pipe(Effect.provide(SqlitePersistence.layerConfig));
+
+        assert.isTrue(
+          plans.nativeThread.some((detail) =>
+            detail.includes("orchestration_v2_provider_threads_strong_native_id_idx"),
+          ),
+        );
+        assert.isTrue(
+          plans.codexEvent.some((detail) =>
+            detail.includes("idx_orchestration_events_v2_run_updated_running"),
+          ),
+        );
+        assert.isTrue(
+          plans.userPrompt.some((detail) =>
+            detail.includes("orchestration_v2_projection_messages_user_prompts_created_idx"),
+          ),
+        );
+      }).pipe(Effect.scoped, Effect.provide(layerT3Home)),
+  );
 });

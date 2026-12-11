@@ -67,8 +67,9 @@ const make = Effect.gen(function* () {
             AND event.application_event_version = 2
             AND event.stream_id = attempt.thread_id
             AND event.event_type = 'run.updated'
-            AND json_extract(event.payload_json, '$.id') = attempt.run_id
-            AND json_extract(event.payload_json, '$.activeAttemptId') = attempt.attempt_id
+            -- Unary + strips TEXT column affinity so SQLite matches the expression index on json_extract().
+            AND json_extract(event.payload_json, '$.id') = +attempt.run_id
+            AND json_extract(event.payload_json, '$.activeAttemptId') = +attempt.attempt_id
             AND json_extract(event.payload_json, '$.status') = 'running'
           ORDER BY event.sequence
           LIMIT 1

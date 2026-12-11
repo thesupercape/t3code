@@ -618,6 +618,13 @@ function withoutProviders(
             sources: environment.summary.sources.filter(
               (source) => !hiddenProviders.has(source.fingerprint.provider),
             ),
+            ...(environment.summary.sections === undefined
+              ? {}
+              : {
+                  sections: environment.summary.sections.filter(
+                    (section) => !hiddenProviders.has(section.provider),
+                  ),
+                }),
           },
         },
   );

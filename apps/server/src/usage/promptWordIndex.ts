@@ -152,7 +152,12 @@ export const readPromptWordIndex = (
       coalesce(sum(words IS NULL), 0) AS truncated FROM usage_prompt_words_v1
       WHERE created_at >= ${sinceTime} AND created_at < ${untilTime}`)[0]!;
         const daily = new Map<string, { prompts: number; words: number }>();
-        // At most 366 indexed range sums, without hydrating message timestamps.
+        // Compute local day boundaries once and fold rows in a single covering range scan.
+        const dayBounds: {
+          readonly day: UsageDay;
+          readonly since: string;
+          readonly until: string;
+        }[] = [];
         for (
           let dayTime = Date.parse(input.sinceDay);
           dayTime <= Date.parse(input.untilDay);
@@ -160,23 +165,53 @@ export const readPromptWordIndex = (
         ) {
           const day = UsageDay.make(DateTime.formatIso(DateTime.makeUnsafe(dayTime)).slice(0, 10));
           const bounds = promptUsageTimeBounds({ ...input, sinceDay: day, untilDay: day });
-          if (bounds.sinceTime >= bounds.untilTime) continue;
-          const row = (yield* sql<{ prompts: number; words: number }>`SELECT count(*) AS prompts,
-        coalesce(sum(words), 0) AS words FROM usage_prompt_words_v1
-        WHERE created_at >= ${bounds.sinceTime} AND created_at < ${bounds.untilTime}`)[0]!;
-          if (row.prompts) daily.set(day, row);
+          if (bounds.sinceTime < bounds.untilTime) {
+            dayBounds.push({ day, since: bounds.sinceTime, until: bounds.untilTime });
+          }
         }
-        const vocabulary = (yield* sql<{ words: number }>`SELECT count(DISTINCT t.word) AS words
-      FROM usage_prompt_terms_v1 t JOIN usage_prompt_words_v1 w ON w.message_id = t.message_id
-      WHERE w.created_at >= ${sinceTime} AND w.created_at < ${untilTime} AND t.frequent = 1`)[0]!
-          .words;
-        const ranked = yield* sql<{
-          word: string;
-          count: number;
-        }>`SELECT t.word, sum(t.occurrences) AS count
-      FROM usage_prompt_terms_v1 t JOIN usage_prompt_words_v1 w ON w.message_id = t.message_id
-      WHERE w.created_at >= ${sinceTime} AND w.created_at < ${untilTime} AND t.frequent = 1
-      GROUP BY t.word ORDER BY count DESC, t.word LIMIT ${input.limit ?? 20}`;
+        if (totals.prompts > 0 && dayBounds.length > 0) {
+          const promptRows = yield* sql<{
+            readonly createdAt: string;
+            readonly words: number | null;
+          }>`
+            SELECT created_at AS createdAt, words
+            FROM usage_prompt_words_v1
+            WHERE created_at >= ${sinceTime} AND created_at < ${untilTime}
+            ORDER BY created_at
+          `;
+          let dayIndex = 0;
+          for (const row of promptRows) {
+            while (dayIndex < dayBounds.length && row.createdAt >= dayBounds[dayIndex]!.until) {
+              dayIndex += 1;
+            }
+            const bucket = dayBounds[dayIndex];
+            if (bucket === undefined || row.createdAt < bucket.since) continue;
+            const prev = daily.get(bucket.day);
+            const wordCount = row.words ?? 0;
+            if (prev === undefined) daily.set(bucket.day, { prompts: 1, words: wordCount });
+            else {
+              prev.prompts += 1;
+              prev.words += wordCount;
+            }
+          }
+        }
+        const rankedWithVocab = yield* sql<{
+          readonly word: string;
+          readonly count: number;
+          readonly vocabulary: number;
+        }>`WITH counts AS (
+          SELECT t.word, sum(t.occurrences) AS count
+          FROM usage_prompt_words_v1 w
+          JOIN usage_prompt_terms_v1 t ON t.message_id = w.message_id
+          WHERE w.created_at >= ${sinceTime} AND w.created_at < ${untilTime} AND t.frequent = 1
+          GROUP BY t.word
+        )
+        SELECT word, count, count(*) OVER () AS vocabulary
+        FROM counts
+        ORDER BY count DESC, word
+        LIMIT ${input.limit ?? 20}`;
+        const vocabulary = rankedWithVocab[0]?.vocabulary ?? 0;
+        const ranked = rankedWithVocab.map(({ word, count }) => ({ word, count }));
         const search =
           keyword === undefined
             ? undefined

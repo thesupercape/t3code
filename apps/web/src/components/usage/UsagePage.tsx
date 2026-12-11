@@ -712,7 +712,9 @@ function UsageOverview({
   const gt = useGT();
   const locale = useLocale();
   const m = useMessages();
-  const [breakdown, setBreakdown] = useState<"model" | "time">("model");
+  const [breakdown, setBreakdown] = useState<"model" | "section" | "time">("model");
+  const hasSections = merged.sections.length > 0;
+  const activeBreakdown = breakdown === "section" && !hasSections ? "model" : breakdown;
   const shownHourly = shownWindow.resolution === "hour";
   const loading = usageLoading(showingKept, selectedEnvironments, refreshingUsage, hiddenProviders);
   // Copy the primitive; JSX reads of loading.partial would merge all derivations into one compiler cache
@@ -757,11 +759,21 @@ function UsageOverview({
     shownHourly ? merged.hourly : merged.daily
   ).toReversed();
   const breakdownModels =
-    breakdown === "model" && metric === "tokens"
+    activeBreakdown === "model" && metric === "tokens"
       ? sortModelsByTokens(merged.models)
       : merged.models;
   const breakdownPeak = breakdownModels.reduce(
     (peak, model) => Math.max(peak, metric === "tokens" ? model.totalTokens : model.costUsd),
+    0,
+  );
+  const breakdownSections =
+    activeBreakdown === "section" && metric === "tokens"
+      ? merged.sections.toSorted(
+          (left, right) => right.totalTokens - left.totalTokens || right.costUsd - left.costUsd,
+        )
+      : merged.sections;
+  const sectionPeak = breakdownSections.reduce(
+    (peak, section) => Math.max(peak, metric === "tokens" ? section.totalTokens : section.costUsd),
     0,
   );
   const rankedProviders = rankProvidersByMetric(activeProviders, merged.providers, metric);
@@ -1006,15 +1018,16 @@ function UsageOverview({
           <ToggleGroup
             aria-label={gt`Usage breakdown`}
             variant="segmented"
-            value={[breakdown]}
+            value={[activeBreakdown]}
             onValueChange={(next) => {
               const value = next[0];
-              if (value === "model" || value === "time") setBreakdown(value);
+              if (value === "model" || value === "section" || value === "time") setBreakdown(value);
             }}
           >
             {(
               [
                 { value: "model", label: gt`Model` },
+                ...(hasSections ? [{ value: "section" as const, label: gt`Section` }] : []),
                 { value: "time", label: shownHourly ? gt`Hour` : gt`Day` },
               ] as const
             ).map((option) => (
@@ -1025,7 +1038,7 @@ function UsageOverview({
           </ToggleGroup>
         </div>
 
-        {breakdown === "model" ? (
+        {activeBreakdown === "model" ? (
           <table className="w-full text-sm">
             <thead>
               <tr className="border-b border-border text-right text-xs text-muted-foreground">
@@ -1102,6 +1115,95 @@ function UsageOverview({
                       </td>
                       <td className={cn("py-2.5 pr-2 pl-6", rowFigures)}>
                         {formatTokens(model.totalTokens, locale)}
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        ) : activeBreakdown === "section" ? (
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="border-b border-border text-right text-xs text-muted-foreground">
+                <th className="py-2 pr-3 pl-2 text-left font-normal">#</th>
+                <th className="w-full py-2 text-left font-normal">{gt`Section`}</th>
+                <th className="py-2 pl-6 font-normal">
+                  <T>Cost</T>
+                </th>
+                <th className="hidden py-2 pl-6 font-normal sm:table-cell">
+                  <T context="column heading, percentage share">Share</T>
+                </th>
+                <th className="py-2 pr-2 pl-6 font-normal">
+                  <T>Tokens</T>
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {breakdownSections.length === 0 ? (
+                <tr>
+                  <td colSpan={5} className="py-6 text-center text-muted-foreground">
+                    <T>No activity in this window.</T>
+                  </td>
+                </tr>
+              ) : (
+                breakdownSections.map((section, index) => {
+                  const key = `${section.sectionId ?? "none"}:${section.sectionName}`;
+                  const value = metric === "tokens" ? section.totalTokens : section.costUsd;
+                  const hasBar = value > 0 && sectionPeak > 0;
+                  const share = metric === "tokens" ? section.tokenShare : section.costShare;
+                  const rowFigures = figureClass(loadingPartial);
+                  const unknownCost =
+                    section.records > 0 && section.unpricedRecords >= section.records;
+                  const formattedSessions = formatCount(section.sessions, locale);
+                  return (
+                    <tr
+                      key={key}
+                      className="border-b border-border/50 text-right whitespace-nowrap text-muted-foreground tabular-nums transition-colors hover:bg-muted/50"
+                    >
+                      <td className="py-2.5 pr-3 pl-2 text-left text-xs">{index + 1}</td>
+                      <td className="py-2.5 text-left whitespace-normal">
+                        <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-foreground">
+                          <span>{section.sectionName}</span>
+                          {section.sessions > 0 ? (
+                            <span className="text-2xs text-muted-foreground tabular-nums">
+                              {gt`${plural(
+                                { count: section.sessions },
+                                {
+                                  one: part`${{ formatted: formattedSessions }} session`,
+                                  other: part`${{ formatted: formattedSessions }} sessions`,
+                                },
+                              )}`}
+                            </span>
+                          ) : null}
+                        </div>
+                        {hasBar ? (
+                          <div aria-hidden className={cn("mt-1.5 h-0.5 max-w-48", rowFigures)}>
+                            <div
+                              className="h-full rounded-full bg-orla/80"
+                              style={{
+                                width: `max(0.5rem, ${(value / sectionPeak) * 100}%)`,
+                              }}
+                            />
+                          </div>
+                        ) : null}
+                      </td>
+                      <td className={cn("py-2.5 pl-6 text-foreground", rowFigures)}>
+                        {unknownCost ? (
+                          <span className="text-muted-foreground">
+                            <T>Unpriced</T>
+                          </span>
+                        ) : (
+                          formatUsd(section.costUsd, locale)
+                        )}
+                      </td>
+                      <td className={cn("hidden py-2.5 pl-6 sm:table-cell", rowFigures)}>
+                        {unknownCost && metric === "cost"
+                          ? ""
+                          : formatPercent(share, undefined, locale)}
+                      </td>
+                      <td className={cn("py-2.5 pr-2 pl-6", rowFigures)}>
+                        {formatTokens(section.totalTokens, locale)}
                       </td>
                     </tr>
                   );
