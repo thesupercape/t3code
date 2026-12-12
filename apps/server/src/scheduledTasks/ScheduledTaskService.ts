@@ -525,6 +525,59 @@ export const listDueTasks = Effect.fn("ScheduledTaskService.listDueTasks")(funct
   return tasks;
 });
 
+// One Elora schedule predates gate scripts. Identify the original definition without
+// publishing its client, thread or instructions. Never move a live queue to another thread.
+const legacyScheduleFingerprint =
+  "3dafb57912566833b8b1fbc8a6ef8fcc4aa95dc7a0ebc08c2b55db29abd8e095";
+
+export const repairLegacySchedule = Effect.fn("ScheduledTaskService.repairLegacySchedule")(
+  function* (task: ScheduledTask, now: string, fingerprint: string) {
+    const digest = yield* Digest.Digest;
+    const key = [
+      task.id,
+      task.projectId,
+      task.threadId,
+      task.createdAt,
+      task.title,
+      task.prompt,
+    ].join("\0");
+    const hash = yield* digest.digestHex(Digest.sha256, new TextEncoder().encode(key));
+    if (hash !== fingerprint) return "unrelated" as const;
+
+    const sql = yield* SqlClient.SqlClient;
+    const gate =
+      'case "$(TZ=America/New_York /bin/date +%d)" in 03|17) exit 0 ;; *) exit 1 ;; esac';
+    const rows = yield* sql`
+      UPDATE scheduled_tasks SET thread_id = NULL, workspace_strategy_json = '{"type":"root"}',
+        gate_script = ${gate}, updated_at = ${now}
+      WHERE task_id = ${task.id} AND project_id = ${task.projectId} AND thread_id = ${task.threadId}
+        AND created_at = ${task.createdAt} AND updated_at = ${task.updatedAt}
+        AND enabled = 1 AND thread_mode = 'fresh_session' AND last_run_status <> 'running'
+        AND next_run_at = ${task.nextRunAt} AND gate_script IS NULL
+        AND schedule_json = '{"type":"fixed_time","timeOfDay":"09:00"}'
+        AND workspace_strategy_json = '{"type":"worktree","baseRef":"nas/main","startFromOrigin":true}'
+        AND EXISTS (
+          SELECT 1 FROM orchestration_v2_projection_threads
+          WHERE thread_id = ${task.threadId} AND project_id = ${task.projectId}
+            AND archived_at IS NULL AND deleted_at IS NULL
+            AND json_type(payload_json, '$.worktreePath') = 'null'
+            AND coalesce(json_extract(payload_json, '$.paused'), 0) = 0
+        )
+        AND EXISTS (
+          SELECT 1 FROM orchestration_v2_projection_runs
+          WHERE thread_id = ${task.threadId} AND ordinal = 1 AND status = 'failed'
+            AND json_extract(payload_json, '$.workspacePreparation.type') = 'worktree'
+        )
+        AND NOT EXISTS (
+          SELECT 1 FROM orchestration_v2_projection_runs WHERE thread_id = ${task.threadId}
+            AND (status NOT IN ('failed', 'cancelled') OR json_type(payload_json, '$.startedAt') IS NOT 'null')
+        )
+      RETURNING task_id
+    `;
+    return rows.length === 1 ? ("repaired" as const) : ("blocked" as const);
+  },
+);
+
 export const layer = Layer.effect(
   ScheduledTaskService,
   Effect.gen(function* () {
@@ -1203,8 +1256,8 @@ export const layer = Layer.effect(
       const startedAtIso = iso(startedAt);
       const run = Effect.gen(function* () {
         // Re-read stale poll snapshots so deleted, paused or postponed tasks cannot fire.
-        const active = yield* findTask(task.id);
-        if (active === null) {
+        const snapshot = yield* findTask(task.id);
+        if (snapshot === null) {
           if (webhook !== undefined) {
             return yield* new WebhookDeliverySkipped({
               reason: "The task was deleted before this delivery ran.",
@@ -1215,6 +1268,7 @@ export const layer = Layer.effect(
           }
           return { task, threadId: null, dispatchFailed: false };
         }
+        let active = snapshot;
         if (
           webhook !== undefined &&
           (yield* sql`SELECT 1 FROM scheduled_task_webhook_pending WHERE delivery_id = ${webhook.deliveryId} AND state = 'completed'`.pipe(
@@ -1261,6 +1315,42 @@ export const layer = Layer.effect(
               occurrence === "held" ? HELD_OCCURRENCE_ERROR : undefined,
             );
             return { task: active, threadId: null, dispatchFailed: false };
+          }
+        }
+        if (
+          trigger === "scheduled" &&
+          active.createdAt === "2026-12-05T16:41:42.948Z" &&
+          active.threadId !== null &&
+          active.workspaceStrategy.type === "worktree" &&
+          active.gateScript === undefined
+        ) {
+          const repair = yield* repairLegacySchedule(
+            active,
+            startedAtIso,
+            legacyScheduleFingerprint,
+          ).pipe(
+            Effect.provideService(SqlClient.SqlClient, sql),
+            Effect.provideService(Digest.Digest, digest),
+            Effect.mapError((cause) =>
+              taskError("Could not repair schedule.", { taskId: task.id, cause }),
+            ),
+          );
+          if (repair === "blocked") {
+            yield* rescheduleMissedRun(
+              active,
+              startedAt,
+              "waiting for schedule review",
+              "Check the original thread and workspace before running this task.",
+            );
+            return { task: active, threadId: null, dispatchFailed: false };
+          }
+          if (repair === "repaired") {
+            yield* notifyChanged;
+            const saved = yield* findTask(task.id);
+            if (saved?.updatedAt !== startedAtIso || !saved.enabled || !saved.gateScript) {
+              return { task: active, threadId: null, dispatchFailed: false };
+            }
+            active = saved;
           }
         }
         // Run now and webhook deliveries are explicit requests, so only timed runs check first.
