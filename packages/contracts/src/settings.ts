@@ -1492,7 +1492,22 @@ export const CloudSpeechCredentials = Schema.Struct({
   elevenlabs: CloudSpeechCredential,
 });
 
+const PromptRecord = Schema.Struct({
+  kind: Schema.Literals(["answer", "bookmark", "decision", "read"]),
+  section: Schema.String,
+  usedAt: Schema.String,
+  sourceDate: Schema.optionalKey(Schema.String),
+  file: Schema.optionalKey(Schema.String),
+  key: Schema.String,
+});
+const PromptRecords = Schema.Record(Schema.String, PromptRecord);
+const PromptRevocations = Schema.Record(Schema.String, Schema.Literal(true));
+
 export const ServerSettings = Schema.Struct({
+  askLess: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  plainApprovals: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  promptRecords: PromptRecords.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
+  promptRevocations: PromptRevocations.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
   environmentColor: Schema.NullOr(EnvironmentColor).pipe(
     Schema.withDecodingDefault(Effect.succeed(null)),
   ),
@@ -2235,6 +2250,10 @@ const ModelSelectionPatch = Schema.Struct({
 });
 
 export const ServerSettingsPatch = Schema.Struct({
+  askLess: Schema.optionalKey(Schema.Boolean),
+  plainApprovals: Schema.optionalKey(Schema.Boolean),
+  promptRecords: Schema.optionalKey(PromptRecords),
+  promptRevocations: Schema.optionalKey(PromptRevocations),
   environmentColor: Schema.optionalKey(Schema.NullOr(EnvironmentColor)),
   birthdayCelebration: Schema.optionalKey(Schema.NullOr(BirthdayCelebrationPreference)),
   setModelFavorites: Schema.optionalKey(
@@ -2458,7 +2477,13 @@ export type ServerSettingsPatch = typeof ServerSettingsPatch.Type;
 
 /** The theme service sets theme defaults after it validates them, so clients cannot. */
 export const ClientServerSettingsPatch = ServerSettingsPatch.mapFields(
-  Struct.omit(["defaultTheme", "defaultThemeSetAt", "defaultAppearance", "defaultAppearanceSetAt"]),
+  Struct.omit([
+    "promptRecords",
+    "defaultTheme",
+    "defaultThemeSetAt",
+    "defaultAppearance",
+    "defaultAppearanceSetAt",
+  ]),
 );
 
 /** The host runs saved project scripts, some without anyone asking: on worktree creation and on settle. */
@@ -2480,7 +2505,14 @@ export function requiredScopesForServerSettingsPatch(
   let changesAccess = false;
   for (const [key, value] of Object.entries(patch)) {
     if (value === undefined) continue;
-    if (key === "requireConnectDeviceApproval" || key === "enablePreviewTunnel") {
+    if (
+      key === "askLess" ||
+      key === "plainApprovals" ||
+      key === "promptRecords" ||
+      key === "promptRevocations" ||
+      key === "requireConnectDeviceApproval" ||
+      key === "enablePreviewTunnel"
+    ) {
       changesAccess = true;
     } else if (
       key === "providers" ||

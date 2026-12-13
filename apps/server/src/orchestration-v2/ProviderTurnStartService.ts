@@ -1,4 +1,9 @@
-import { WORKSPACE_MISSING_ERROR_CODE, missingWorkspaceMessage } from "@t3tools/contracts";
+import { makePromptHelp } from "./promptHelp.ts";
+import {
+  connectClientForSection,
+  WORKSPACE_MISSING_ERROR_CODE,
+  missingWorkspaceMessage,
+} from "@t3tools/contracts";
 import { classifyCodexManagedError } from "../provider/CodexManagedErrors.ts";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
@@ -3407,6 +3412,52 @@ export const layer: Layer.Layer<
         },
         modelSelection: run.modelSelection,
         runtimePolicy: resolvedRuntimePolicy,
+        promptHelp: makePromptHelp({
+          fileSystem,
+          path,
+          section: turnSection,
+          clientCode: Option.isSome(sectionProject)
+            ? connectClientForSection(
+                sectionProject.value.sections ?? [],
+                turnSection.sectionId,
+              )?.code?.split(" ")[1]
+            : undefined,
+          projectId: projection.thread.projectId,
+          ...(Option.isSome(sectionProject) &&
+          path.resolve(sectionProject.value.workspaceRoot) === path.join(hostHome, "Codex_Workroom")
+            ? { workroom: path.join(hostHome, "Codex_Workroom") }
+            : {}),
+          settings: serverSettings.getSettings,
+          save: serverSettings.updateSettings,
+          records: Effect.suspend(() =>
+            projectionStore.getSectionEvidence(
+              threadId,
+              projection.thread.projectId,
+              turnSection.sectionId,
+              turnSection.scope.clientName,
+              turnSection.scope.qboRealm,
+            ),
+          ),
+          current: Effect.gen(function* () {
+            const { thread } = yield* projectionStore.getThreadRecords(threadId, []);
+            if (
+              thread.deletedAt ||
+              thread.sectionMove ||
+              thread.sectionId !== turnSection.sectionId ||
+              thread.projectId !== projection.thread.projectId
+            )
+              return false;
+            const project = yield* projects.getById(thread.projectId);
+            if (Option.isNone(project)) return false;
+            const latest = sectionTurnContext({
+              sections: project.value.sections ?? [],
+              sectionId: thread.sectionId,
+            });
+            return (
+              latest.text === turnSection.text && latest.sectionName === turnSection.sectionName
+            );
+          }),
+        }),
         ...(workroomStartup.length > 0 ||
         turnSection.sectionId !== null ||
         turnSection.moveId !== undefined ||

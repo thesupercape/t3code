@@ -362,18 +362,19 @@ describe("agent action boundary", () => {
     for (const offset of [-1, 1.5, 1000001])
       expect(() => decodeAgentRequest(encodeJson({ kind: "snapshot", offset }))).toThrow();
   });
-  it("does not expose session-wide approval or checkout mutation", () => {
-    expect(() =>
-      decodeAgentAction(
-        envelope({
-          type: "runtime-request.respond",
-          commandId: "c",
-          threadId: "thread-a",
-          requestId: "request-a",
-          decision: "acceptForSession",
-        }),
-      ),
-    ).toThrow();
+  it("does not expose standing approvals or checkout mutation", () => {
+    for (const decision of ["acceptForSession", "acceptAlways"])
+      expect(() =>
+        decodeAgentAction(
+          envelope({
+            type: "runtime-request.respond",
+            commandId: "c",
+            threadId: "thread-a",
+            requestId: "request-a",
+            decision,
+          }),
+        ),
+      ).toThrow();
     expect(() =>
       decodeAgentAction(
         envelope({

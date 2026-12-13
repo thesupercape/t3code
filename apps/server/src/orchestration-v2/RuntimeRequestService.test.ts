@@ -1,5 +1,15 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
+import * as Deferred from "effect/Deferred";
+import * as Fiber from "effect/Fiber";
+import * as TestClock from "effect/testing/TestClock";
+import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
+import { groupReads, makePromptHelp, plainPresentation } from "./promptHelp.ts";
+import { sectionTurnContext } from "./sectionTurnContext.ts";
 import { assert, it, vi } from "@effect/vitest";
 import {
+  DEFAULT_SERVER_SETTINGS,
   NodeId,
   ProviderSessionId,
   RuntimeRequestId,
@@ -229,4 +239,149 @@ it.effect.each(["expired", "resolved"] as const)(
       assert.equal(respondToRuntimeRequest.mock.calls.length, 0);
     }).pipe(Effect.provide(layerTest));
   },
+);
+
+it.effect("uses only unambiguous saved evidence once, and honors undo and section changes", () =>
+  Effect.gen(function* () {
+    const question = "Which folder holds the signed reports?";
+    const row = { kind: "answer" as const, question, answer: "Reports", recorded: "2026-12-03" };
+    let settings = DEFAULT_SERVER_SETTINGS;
+    const input = {
+      section: sectionTurnContext({
+        sections: [{ id: "one", name: "One", collapsed: false, scope: { clientName: "One" } }],
+        sectionId: "one",
+      }),
+      projectId: "project",
+      fileSystem: yield* FileSystem.FileSystem,
+      path: yield* Path.Path,
+      settings: Effect.sync(() => settings),
+      save: (patch: Parameters<typeof applyServerSettingsPatch>[1]) =>
+        Effect.sync(() => (settings = applyServerSettingsPatch(settings, patch))),
+      current: Effect.succeed(true),
+      records: Effect.succeed([row]),
+    };
+    const help = makePromptHelp(input);
+    assert.isFalse(yield* help.plain);
+    assert.isUndefined(yield* help.evidence(question));
+    settings = { ...settings, askLess: true };
+    assert.isUndefined(yield* help.evidence("Which account holds the signed reports?"));
+    assert.isUndefined(
+      yield* makePromptHelp({ ...input, current: Effect.succeed(false) }).evidence(question),
+    );
+    assert.isUndefined(
+      yield* makePromptHelp({ ...input, records: Effect.die("offline") }).evidence(question),
+    );
+    assert.isUndefined(
+      yield* makePromptHelp({
+        ...input,
+        records: Effect.succeed([row, { ...row, answer: "Elsewhere" }]),
+      }).evidence(question),
+    );
+    assert.isUndefined(
+      yield* makePromptHelp({ ...input, save: () => Effect.fail("disk") }).evidence(question),
+    );
+    const pending = yield* makePromptHelp({ ...input, records: Effect.never })
+      .evidence(question)
+      .pipe(Effect.forkScoped);
+    yield* TestClock.adjust("180 millis");
+    assert.isUndefined(yield* Fiber.join(pending));
+    assert.deepEqual(settings.promptRecords, {});
+    const result = yield* help.evidence(question);
+    assert.deepEqual(JSON.parse(result!), {
+      source: "answer",
+      recorded: row.recorded,
+      evidence: row.answer,
+    });
+    assert.isUndefined(yield* help.evidence(question));
+    const entries = Object.values(settings.promptRecords);
+    assert.lengthOf(entries, 1);
+    assert.notInclude(JSON.stringify(entries), row.answer);
+    settings = applyServerSettingsPatch(settings, {
+      promptRevocations: { [entries[0]!.key]: true },
+    });
+    assert.isUndefined(yield* makePromptHelp(input).evidence(question));
+    const note = { ...row, kind: "bookmark" as const, answer: "Archive" };
+    assert.equal(
+      JSON.parse(
+        (yield* makePromptHelp({ ...input, records: Effect.succeed([note]) }).evidence(question))!,
+      ).evidence,
+      note.answer,
+    );
+    const section = {
+      ...input.section,
+      scope: {
+        ...input.section.scope,
+        standingDecisions: [
+          "| Date | Question | Decision |",
+          "| --- | --- | --- |",
+          "| 2026-12-03 | “" + question + "” | Payroll folder |",
+        ],
+      },
+    };
+    assert.equal(
+      JSON.parse(
+        (yield* makePromptHelp({ ...input, section, records: Effect.succeed([]) }).evidence(
+          question,
+        ))!,
+      ).source,
+      "decision",
+    );
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect(
+  "groups simultaneous identical reads and scopes remembered access to a file and section",
+  () =>
+    Effect.gen(function* () {
+      const group = groupReads<string, never>();
+      const gate = yield* Deferred.make<string>();
+      const entered = yield* Deferred.make<void>();
+      const first = yield* group(
+        "file",
+        Deferred.succeed(entered, undefined).pipe(Effect.andThen(Deferred.await(gate))),
+      ).pipe(Effect.forkScoped);
+      yield* Deferred.await(entered);
+      const second = yield* group("file", Effect.succeed("duplicate")).pipe(
+        Effect.forkScoped({ startImmediately: true }),
+      );
+      assert.equal(yield* group("other", Effect.succeed("separate")), "separate");
+      yield* Deferred.succeed(gate, "decline");
+      assert.equal(yield* Fiber.join(first), "decline");
+      assert.equal(yield* Fiber.join(second), "decline");
+      assert.equal(yield* group("file", Effect.succeed("new")), "new");
+      assert.deepEqual(
+        plainPresentation("command", "folder", false).options?.map((o) => o.decision),
+        ["accept", "decline"],
+      );
+      let settings = { ...DEFAULT_SERVER_SETTINGS, plainApprovals: true };
+      const section = sectionTurnContext({
+        sections: [{ id: "one", name: "One", collapsed: false, scope: { clientName: "One" } }],
+        sectionId: "one",
+      });
+      const input = {
+        section,
+        projectId: "project",
+        fileSystem: yield* FileSystem.FileSystem,
+        path: yield* Path.Path,
+        settings: Effect.sync(() => settings),
+        current: Effect.succeed(true),
+        records: Effect.succeed([]),
+        save: (patch: Parameters<typeof applyServerSettingsPatch>[1]) =>
+          Effect.sync(() => (settings = applyServerSettingsPatch(settings, patch))),
+      };
+      const file = import.meta.filename;
+      const help = makePromptHelp(input);
+      assert.equal(yield* help.read(file), "ask");
+      yield* help.remember(file);
+      assert.equal(yield* makePromptHelp(input).read(file), "allow");
+      assert.equal(
+        yield* makePromptHelp({ ...input, section: { ...section, sectionId: "two" } }).read(file),
+        "ask",
+      );
+      assert.equal(yield* help.read(import.meta.dirname), "once");
+      settings = applyServerSettingsPatch(settings, {
+        promptRevocations: { [Object.keys(settings.promptRecords)[0]!]: true },
+      });
+      assert.equal(yield* help.read(file), "ask");
+    }).pipe(Effect.provide(NodeServices.layer)),
 );

@@ -53,6 +53,7 @@ export async function declinePendingApprovals(
 }
 
 export interface ThreadPendingApproval {
+  readonly summary?: string;
   readonly requestId: RuntimeRequestId;
   readonly requestKind: ProviderRequestKind;
   readonly createdAt: string;
@@ -529,6 +530,7 @@ export function derivePendingThreadRequests(
     approvals.push({
       requestId: request.id,
       requestKind: request.kind,
+      ...(item?.type === "approval_request" && item.summary ? { summary: item.summary } : {}),
       createdAt: DateTime.formatIso(request.createdAt),
       ...(item?.type === "approval_request" && item.prompt ? { detail: item.prompt } : {}),
       ...(item?.type === "approval_request" && item.reason ? { reason: item.reason } : {}),

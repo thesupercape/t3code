@@ -2153,6 +2153,89 @@ export function ThreadsSettingsPanel() {
         </SettingsSection>
       ) : null}
 
+      {!isProjectScope && hasServerTargets ? (
+        <SettingsSection id="prompt-help" title={gt`Questions and approvals`}>
+          <SettingsRow
+            serverScoped
+            title={gt`Ask less`}
+            description={gt`Check earlier answers and notes in the same client section before asking. Unclear or sensitive questions still come to you.`}
+            settingKeys={["askLess"]}
+            control={
+              <ScopedSwitch
+                settingKeys={["askLess"]}
+                checked={settings.askLess}
+                onCheckedChange={(askLess) => updateSettings({ askLess })}
+                aria-label={gt`Ask less`}
+              />
+            }
+          />
+          <SettingsRow
+            serverScoped
+            title={gt`Plain approvals`}
+            description={gt`Show what will happen and where. Only identical file reads can be grouped or remembered. Commands still ask.`}
+            settingKeys={["plainApprovals"]}
+            control={
+              <ScopedSwitch
+                settingKeys={["plainApprovals"]}
+                checked={settings.plainApprovals}
+                onCheckedChange={(plainApprovals) => updateSettings({ plainApprovals })}
+                aria-label={gt`Plain approvals`}
+              />
+            }
+          />
+          {Object.entries(settings.promptRecords)
+            .reverse()
+            .map(([id, entry]) => {
+              const key = entry.kind === "read" ? id : entry.key;
+              const revoked = settings.promptRevocations[key];
+              const source =
+                entry.kind === "bookmark"
+                  ? gt`your bookmark note`
+                  : entry.kind === "decision"
+                    ? gt`a recorded decision`
+                    : gt`an earlier answer`;
+              const date = entry.sourceDate
+                ? new Date(entry.sourceDate).toLocaleDateString(undefined, {
+                    month: "short",
+                    day: "numeric",
+                    timeZone: entry.sourceDate.length === 10 ? "UTC" : "America/Chicago",
+                  })
+                : "";
+              return (
+                <SettingsRow
+                  key={id}
+                  serverScoped
+                  title={
+                    entry.kind === "read"
+                      ? gt`Read ${{ file: entry.file ?? "" }}`
+                      : gt`Matched ${{ source }} ${{ date }}`
+                  }
+                  description={
+                    entry.section +
+                    " · " +
+                    new Date(entry.usedAt).toLocaleString(undefined, {
+                      timeZone: "America/Chicago",
+                    }) +
+                    " CT"
+                  }
+                  control={
+                    revoked ? (
+                      gt`Will ask next time`
+                    ) : (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => updateSettings({ promptRevocations: { [key]: true } })}
+                      >
+                        {entry.kind === "read" ? gt`Revoke` : gt`Undo reuse`}
+                      </Button>
+                    )
+                  }
+                />
+              );
+            })}
+        </SettingsSection>
+      ) : null}
       <SettingsSection id="usage-limits" title={gt`Usage limits`}>
         <SettingsRow
           serverScoped

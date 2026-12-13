@@ -101,6 +101,7 @@ export const UserInputAttachments = Schema.Record(
 export type UserInputAttachments = typeof UserInputAttachments.Type;
 
 export const UserInputAttachmentAnswerPayload = Schema.Struct({
+  answeredByUser: Schema.optional(Schema.Literal(true)),
   requestId: TrimmedNonEmptyString,
   questionTextById: Schema.optional(Schema.Record(Schema.String, Schema.String)),
   answers: ProviderUserInputAnswers,

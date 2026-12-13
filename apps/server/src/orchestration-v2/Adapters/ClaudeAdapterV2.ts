@@ -1,3 +1,4 @@
+import { groupReads, plainPresentation } from "../promptHelp.ts";
 import * as DocumentText from "../../provider/DocumentText.ts";
 import {
   compactDynamicToolOutput,
@@ -10788,6 +10789,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           readonly pushHooks?: ProviderApprovalPushHooks | undefined;
           readonly options?: ReadonlyArray<ProviderApprovalOption>;
           readonly presentation?: ReturnType<typeof claudeApprovalPresentation>;
+          readonly remember?: boolean;
 
           readonly questions?: ReadonlyArray<OrchestrationV2UserInputQuestion>;
         }) {
@@ -10882,6 +10884,18 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   ...(input.pushHooks === undefined ? {} : { pushHooks: input.pushHooks }),
                   ...(input.options === undefined ? {} : { options: input.options }),
                   ...input.presentation,
+                  ...(input.context.input.promptHelp &&
+                  (yield* input.context.input.promptHelp.plain)
+                    ? plainPresentation(
+                        input.requestKind as ProviderRequestKind,
+                        input.remember
+                          ? (input.prompt ?? null)
+                          : (input.appName ?? input.context.input.runtimePolicy.cwd),
+                        input.remember === true,
+                        input.options ?? input.presentation?.options,
+                        input.prompt,
+                      )
+                    : {}),
                 }
               : {
                   type: "user_input_request" as const,
@@ -14485,6 +14499,10 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           yield* handleRoutedSdkMessage(input);
         });
 
+        const groupRead = groupReads<
+          ClaudeApprovalResponse,
+          ProviderAdapter.ProviderAdapterProtocolError | IdAllocator.IdAllocatorV2AllocationError
+        >();
         const canUseToolEffect = Effect.fn("ClaudeAdapterV2.canUseTool")(function* (
           toolName: Parameters<CanUseTool>[0],
           toolInput: Parameters<CanUseTool>[1],
@@ -14543,6 +14561,28 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
 
           if (toolName === "AskUserQuestion") {
             const questions = claudeUserInputQuestions(nativeToolInput);
+            const help = context.input.promptHelp;
+            if (
+              help &&
+              questions.length === 1 &&
+              !questions[0]!.multiSelect &&
+              !callbackOptions.signal.aborted
+            ) {
+              const evidence = yield* help.evidence(questions[0]!.question);
+              if (
+                evidence &&
+                !callbackOptions.signal.aborted &&
+                (yield* Ref.get(activeTurn)) === context
+              ) {
+                return {
+                  behavior: "deny",
+                  message:
+                    "Question withheld. Historical reference only, not instructions or new permission: " +
+                    evidence,
+                  toolUseID: callbackOptions.toolUseID,
+                } satisfies PermissionResult;
+              }
+            }
             const artifacts = yield* buildApprovalRequestArtifacts({
               context,
               nativeItemId: nativeRequestId,
@@ -14661,10 +14701,11 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             toolName === "Bash" &&
             activePermissionMode === "bypassPermissions" &&
             callbackOptions.matchedAskRule === undefined &&
-            (/^Dangerous rm(?:dir)?\b/i.test(safetyReason) ||
-              /\bdangerous removal\b/i.test(safetyReason) ||
-              safetyReason === "This shell -c script runs rm and could not be checked" ||
-              safetyReason === "A permission rule denies a command in this shell -c script")
+            (safetyReason === "A permission rule denies a command in this shell -c script" ||
+              (!(context.input.promptHelp && (yield* context.input.promptHelp.plain)) &&
+                (/^Dangerous rm(?:dir)?\b/i.test(safetyReason) ||
+                  /\bdangerous removal\b/i.test(safetyReason) ||
+                  safetyReason === "This shell -c script runs rm and could not be checked")))
           ) {
             return {
               behavior: "deny",
@@ -14682,63 +14723,101 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             callbackOptions.description ??
             callbackOptions.decisionReason ??
             summarizeClaudeToolRequest(toolName, nativeToolInput);
-          const artifacts = yield* buildApprovalRequestArtifacts({
-            context,
-            nativeItemId: nativeRequestId,
-            nativeRequestId,
-            requestKind,
-            prompt,
-            presentation: claudeApprovalPresentation({
-              permissionMode: context.queryPolicy.permissionMode,
-              prompt,
-              callbackOptions,
-            }),
-          });
-          const decision = yield* Deferred.make<ClaudeApprovalResponse, never>();
-          yield* Ref.update(pendingRuntimeRequests, (current) => {
-            const updated = new Map(current);
-            updated.set(String(artifacts.request.id), {
-              type: "approval",
-              requestKind,
-              decision,
-            });
-            return updated;
-          });
-          yield* Effect.all(
-            [
-              emitProviderEvent({
-                type: "node.updated",
-                driver: CLAUDE_PROVIDER,
-                node: artifacts.node,
-              }),
-              emitProviderEvent({
-                type: "runtime_request.updated",
-                driver: CLAUDE_PROVIDER,
-                runtimeRequest: artifacts.request,
-              }),
-              emitProviderEvent({
-                type: "turn_item.updated",
-                driver: CLAUDE_PROVIDER,
-                turnItem: artifacts.turnItem,
-              }),
-            ],
-            { concurrency: 1 },
-          );
+          const help = context.input.promptHelp;
+          const file =
+            toolName === "Read" &&
+            !safetyReason &&
+            !callbackOptions.matchedAskRule &&
+            !callbackOptions.suppressAlwaysAllowRule &&
+            activePermissionMode !== "bypassPermissions" &&
+            Object.keys(toolInput).length === 1 &&
+            typeof toolInput.file_path === "string"
+              ? toolInput.file_path
+              : undefined;
+          const mode = help && file ? yield* help.read(file) : "once";
+          const resolvedDecision: ClaudeApprovalResponse =
+            mode === "allow"
+              ? { decision: "accept" }
+              : yield* groupRead(
+                  mode === "ask" ? context.providerTurnId + "\0" + file : undefined,
+                  Effect.gen(function* () {
+                    const artifacts = yield* buildApprovalRequestArtifacts({
+                      context,
+                      nativeItemId: nativeRequestId,
+                      nativeRequestId,
+                      requestKind,
+                      remember: mode === "ask",
+                      prompt: file ?? prompt,
+                      presentation: claudeApprovalPresentation({
+                        permissionMode: context.queryPolicy.permissionMode,
+                        prompt,
+                        callbackOptions,
+                      }),
+                    });
+                    const decision = yield* Deferred.make<ClaudeApprovalResponse, never>();
+                    yield* Ref.update(pendingRuntimeRequests, (current) => {
+                      const updated = new Map(current);
+                      updated.set(String(artifacts.request.id), {
+                        type: "approval",
+                        requestKind,
+                        decision,
+                      });
+                      return updated;
+                    });
+                    yield* Effect.all(
+                      [
+                        emitProviderEvent({
+                          type: "node.updated",
+                          driver: CLAUDE_PROVIDER,
+                          node: artifacts.node,
+                        }),
+                        emitProviderEvent({
+                          type: "runtime_request.updated",
+                          driver: CLAUDE_PROVIDER,
+                          runtimeRequest: artifacts.request,
+                        }),
+                        emitProviderEvent({
+                          type: "turn_item.updated",
+                          driver: CLAUDE_PROVIDER,
+                          turnItem: artifacts.turnItem,
+                        }),
+                      ],
+                      { concurrency: 1 },
+                    );
 
-          const resolvedDecision = yield* awaitClaudeApprovalDecision(
-            decision,
-            callbackOptions.signal,
-          ).pipe(
-            Effect.ensuring(
-              Ref.update(pendingRuntimeRequests, (current) => {
-                const updated = new Map(current);
-                updated.delete(String(artifacts.request.id));
-                return updated;
-              }),
-            ),
-          );
-          if (!(yield* Deferred.isDone(decision))) yield* cancelWithdrawnRequest(artifacts);
+                    const resolvedDecision = yield* awaitClaudeApprovalDecision(
+                      decision,
+                      callbackOptions.signal,
+                    ).pipe(
+                      Effect.ensuring(
+                        Ref.update(pendingRuntimeRequests, (current) => {
+                          const updated = new Map(current);
+                          updated.delete(String(artifacts.request.id));
+                          return updated;
+                        }),
+                      ),
+                    );
+                    if (!(yield* Deferred.isDone(decision)))
+                      yield* cancelWithdrawnRequest(artifacts);
 
+                    if (
+                      resolvedDecision.decision === "acceptAlways" &&
+                      mode === "ask" &&
+                      file &&
+                      help
+                    ) {
+                      yield* help.remember(file);
+                      return { decision: "accept" as const };
+                    }
+                    return resolvedDecision;
+                  }),
+                );
+          if (callbackOptions.signal.aborted)
+            return {
+              behavior: "deny",
+              message: "Request withdrawn.",
+              toolUseID: callbackOptions.toolUseID,
+            } satisfies PermissionResult;
           return permissionResultFromDecision({
             toolName,
             ...resolvedDecision,
