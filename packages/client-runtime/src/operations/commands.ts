@@ -166,6 +166,7 @@ export interface UpdateThreadMetadataInput extends ThreadCommandInput {
   readonly sectionAssignment?: "manual" | "auto";
   readonly paused?: boolean;
   readonly childrenExpanded?: boolean;
+  readonly bookmark?: import("@t3tools/contracts").BookmarkChange;
   readonly limitRecovery?: import("@t3tools/contracts").OrchestrationV2LimitRecoveryUpdate | null;
   readonly title?: string;
   readonly modelSelection?: ModelSelection;
@@ -819,6 +820,7 @@ export const updateThreadMetadata = Effect.fn("EnvironmentCommands.updateThreadM
     if (
       input.paused !== undefined ||
       input.childrenExpanded !== undefined ||
+      input.bookmark !== undefined ||
       input.title !== undefined ||
       input.branch !== undefined ||
       input.worktreePath !== undefined ||
@@ -833,6 +835,7 @@ export const updateThreadMetadata = Effect.fn("EnvironmentCommands.updateThreadM
           ? {}
           : { sectionId: input.sectionId, sectionAssignment: input.sectionAssignment ?? "manual" }),
         ...(input.paused === undefined ? {} : { paused: input.paused }),
+        ...(input.bookmark === undefined ? {} : { bookmark: input.bookmark }),
         ...(input.childrenExpanded === undefined
           ? {}
           : { childrenExpanded: input.childrenExpanded }),

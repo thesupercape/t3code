@@ -2,7 +2,7 @@ import * as Schema from "effect/Schema";
 
 import { SnapShotSource } from "./chatAttachment.ts";
 
-import { AssistantCitation } from "./assistantCitations.ts";
+import { AssistantCitation, ReplySource } from "./assistantCitations.ts";
 import {
   EnvironmentId,
   ForwardCompatibleArray,
@@ -246,16 +246,13 @@ export const EnvironmentContextRecord = Schema.Struct({
 });
 export type EnvironmentContextRecord = typeof EnvironmentContextRecord.Type;
 
-/**
- * An earlier assistant response the user is replying to. Only its identity and opening travel:
- * the agent rereads the rest by item id, so a reply costs the same however long the response is.
- */
 export const ResponseContextRecord = Schema.Struct({
   ...recordBase,
   kind: Schema.Literal("response"),
   /** Where the response is and how it starts, as the reader saw it. */
   citation: AssistantCitation,
-  itemId: TurnItemId,
+  source: Schema.optional(ReplySource),
+  itemId: Schema.optional(TurnItemId),
   /** The subagents whose results that response reported on. */
   subagents: Schema.optional(
     Schema.Array(

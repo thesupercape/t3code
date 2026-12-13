@@ -1,3 +1,4 @@
+import { replySourceLabel } from "@t3tools/shared/composerContextReferences";
 import { OTIS_THREAD_ID } from "@t3tools/contracts";
 import { OtisDictation } from "../otis/OtisDictation";
 import { otisCallEnabled, otisEnabled } from "../otis/otisEnabled";
@@ -3290,13 +3291,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           id: "reply-to",
           variant: "default",
           icon: <ReplyIcon />,
-          title: replyTo.subagents
-            ? gt`Replying to ${{ titles: replyTo.subagents.map((subagent) => subagent.title).join(", ") }}`
-            : gt({ context: "banner title; the message being replied to follows" })`Replying to`,
-          description: (
+          title: replyTo.source
+            ? replySourceLabel(replyTo.source)
+            : replyTo.subagents
+              ? gt`Replying to ${{ titles: replyTo.subagents.map((subagent) => subagent.title).join(", ") }}`
+              : gt({ context: "banner title; the message being replied to follows" })`Replying to`,
+          children: (
             <button
               type="button"
-              className="cursor-pointer hover:text-foreground"
+              className="block min-w-0 cursor-pointer truncate ps-6 text-start text-xs text-muted-foreground hover:text-foreground"
               onClick={() => {
                 const { citation } = replyTo;
                 const source = readThreadShell(

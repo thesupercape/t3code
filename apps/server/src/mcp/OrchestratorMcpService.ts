@@ -1195,6 +1195,11 @@ function threadDetail(
   const backgroundWork = threadBackgroundWork(shell);
   const pendingBackgroundTasks = backgroundWork.pendingBackgroundTasks ?? [];
   return {
+    ...(firstPage &&
+    scope.thread?.threadId === projection.thread.id &&
+    projection.thread.bookmarks?.length
+      ? { bookmarks: projection.thread.bookmarks }
+      : {}),
     threadId: projection.thread.id,
     projectId: projection.thread.projectId,
     title: projection.thread.title,

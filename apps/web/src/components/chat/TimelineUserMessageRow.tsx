@@ -66,6 +66,8 @@ import {
   SnapShotAttachmentDetails,
 } from "./SnapShotAttachmentDetails";
 import { GuestMessageName, guestBubbleClassName } from "./guestMessageStyle";
+import { AssistantCitationSource } from "./AssistantCitationSource";
+import { MessageActions } from "./ThreadBookmarks";
 import { MessageCopyButton } from "./MessageCopyButton";
 import { promptLinkFor } from "../promptLinks/copyPromptLink";
 import { PierreEntryIcon } from "./PierreEntryIcon";
@@ -408,7 +410,8 @@ function ThreadMovedRow(props: {
 function AutomationMessageRow({ row }: { row: Extract<TimelineRow, { kind: "message" }> }) {
   const ctx = use(TimelineRowCtx);
   const gt = useGT();
-  const [expanded, setExpanded] = useState(false);
+  const [manuallyExpanded, setExpanded] = useState(false);
+  const expanded = manuallyExpanded || ctx.citationRequest?.citation.messageId === row.message.id;
   const revealRef = findRevealRef(() => setExpanded(true));
   const { text, scheduledTaskId } = resolveUserMessagePresentation(row.message);
   const summary =
@@ -455,7 +458,15 @@ function AutomationMessageRow({ row }: { row: Extract<TimelineRow, { kind: "mess
             className={cn("px-3 pb-3", !ctx.findActive && "max-h-96 overflow-auto")}
             data-thread-find-text="true"
           >
-            <UserMessageBody text={text} skills={ctx.skills} markdownCwd={ctx.markdownCwd} />
+            <AssistantCitationSource
+              messageId={row.message.id}
+              itemKey={row.id}
+              listRef={ctx.listRef}
+              request={ctx.citationRequest}
+              {...(ctx.threadRef ? { threadRef: ctx.threadRef } : {})}
+            >
+              <UserMessageBody text={text} skills={ctx.skills} markdownCwd={ctx.markdownCwd} />
+            </AssistantCitationSource>
           </div>
         ) : null}
       </div>
@@ -481,6 +492,7 @@ function AutomationMessageRow({ row }: { row: Extract<TimelineRow, { kind: "mess
               {typeof revertTurnCount === "number" && (
                 <RevertUserMessageButton turnCount={revertTurnCount} messageId={row.message.id} />
               )}
+              <MessageActions message={row.message} itemId={row.projectedItem?.sourceItemId} />
               <MessageCopyButton text={text} variant="ghost" />
               {promptLink !== null && (
                 <MessageCopyButton
@@ -604,7 +616,8 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
   const userMessage = resolveUserMessagePresentation(row.message);
   // Messages from other agents fold to one line so the user's own messages stay easy to find.
   const folded = userMessage.attribution === "agent";
-  const [expanded, setExpanded] = useState(false);
+  const [manuallyExpanded, setExpanded] = useState(false);
+  const expanded = manuallyExpanded || ctx.citationRequest?.citation.messageId === row.message.id;
   const revealFoldRef = findRevealRef(() => setExpanded(true));
   const senderShell = useQuietThreadShell(folded ? senderRef : null);
   const senderTitle = senderShell?.title.trim() || row.message.linkedSender?.title.trim();
@@ -1004,6 +1017,7 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
         )}
       </SharedTooltipTrigger>
       <div className={cn("flex items-center gap-0.5", floatActions && "flex-wrap justify-end")}>
+        <MessageActions message={row.message} itemId={row.projectedItem?.sourceItemId} />
         {typeof revertTurnCount === "number" && (
           <RevertUserMessageButton turnCount={revertTurnCount} messageId={row.message.id} />
         )}
@@ -1237,14 +1251,24 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
             ) : null}
             {fileCardsOnly || audioOnly ? null : (
               <div onCopyCapture={onBodyCopyCapture}>
-                <CollapsibleUserMessageBody
-                  text={body.text}
-                  quotes={body.quotes}
-                  renderContextReference={renderContextReference}
-                  skills={ctx.skills}
-                  markdownCwd={ctx.markdownCwd}
-                  collapsible={!folded}
-                />
+                <AssistantCitationSource
+                  messageId={row.message.id}
+                  itemKey={row.id}
+                  listRef={ctx.listRef}
+                  request={ctx.citationRequest}
+                  {...(ctx.threadRef ? { threadRef: ctx.threadRef } : {})}
+                >
+                  <CollapsibleUserMessageBody
+                    text={body.text}
+                    quotes={body.quotes}
+                    renderContextReference={renderContextReference}
+                    skills={ctx.skills}
+                    markdownCwd={ctx.markdownCwd}
+                    collapsible={
+                      !folded && ctx.citationRequest?.citation.messageId !== row.message.id
+                    }
+                  />
+                </AssistantCitationSource>
               </div>
             )}
           </div>

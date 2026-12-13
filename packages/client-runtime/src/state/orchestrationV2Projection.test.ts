@@ -115,6 +115,41 @@ const emptyProjection = {
 } as OrchestrationV2ThreadProjection;
 
 describe("applyOrchestrationV2ProjectionEvent", () => {
+  it("syncs bookmarks to a second view of the same thread only", () => {
+    const mark = {
+      messageId: MessageId.make("earlier"),
+      turnId: runId,
+      role: "assistant" as const,
+      createdAt: DateTime.formatIso(now),
+      start: 8,
+      text: "The second point",
+      prefix: "",
+      suffix: "",
+      note: "Review",
+    };
+    const event = {
+      id: EventId.make("bookmark"),
+      type: "thread.metadata-updated" as const,
+      threadId,
+      occurredAt: now,
+      payload: { ...emptyProjection.thread, bookmarks: [mark] },
+    };
+    const synced = applyOrchestrationV2ProjectionEvent(emptyProjection, event)!;
+    expect(synced.thread.bookmarks).toEqual([mark]);
+    expect(
+      applyOrchestrationV2ProjectionEvent(emptyProjection, {
+        ...event,
+        threadId: ThreadId.make("another"),
+      }),
+    ).toBe(emptyProjection);
+    expect(
+      applyOrchestrationV2ProjectionEvent(synced, {
+        ...event,
+        payload: { ...event.payload, bookmarks: [] },
+      })?.thread.bookmarks,
+    ).toEqual([]);
+  });
+
   it("applies a compact PR sync without replacing other links or thread metadata", () => {
     const link = (number: number): ThreadPullRequestLink => ({
       host: "github.com",

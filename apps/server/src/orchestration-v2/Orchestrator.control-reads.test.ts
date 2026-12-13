@@ -677,6 +677,39 @@ it.effect(
         createdBy: "user",
         creationSource: "web",
       });
+      const before = (yield* projections.getThreadProjection(threadId)).thread;
+      assert.isUndefined(before.bookmarks);
+      const mark = {
+        messageId: MessageId.make("earlier"),
+        role: "assistant" as const,
+        turnId: null,
+        createdAt: DateTime.formatIso(now),
+        text: "Check the totals",
+        start: 0,
+        prefix: "",
+        suffix: "",
+      };
+      const second = { ...mark, start: 42, text: "Next section" };
+      const changes = [
+        { save: mark },
+        { save: second },
+        { save: { ...mark, note: "Review" } },
+        { remove: { messageId: mark.messageId, start: 42 } },
+      ];
+      for (const [index, bookmark] of changes.entries()) {
+        yield* orchestrator.dispatch({
+          type: "thread.metadata.update",
+          threadId,
+          commandId: CommandId.make(`mark-${index}`),
+          bookmark,
+        });
+        const stored = (yield* projections.getThreadProjection(threadId)).thread;
+        assert.deepEqual(stored.updatedAt, before.updatedAt);
+        assert.lengthOf(stored.bookmarks!, [1, 2, 2, 1][index]!);
+      }
+      assert.deepEqual((yield* projections.getThreadProjection(threadId)).thread.bookmarks, [
+        { ...mark, note: "Review" },
+      ]);
       for (const enabled of [false, true]) {
         yield* orchestrator.dispatch({
           type: "thread.auto-settle.set",

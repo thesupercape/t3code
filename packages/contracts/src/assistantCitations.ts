@@ -1,5 +1,13 @@
 import * as Schema from "effect/Schema";
-import { EnvironmentId, MessageId, NonNegativeInt, ThreadId } from "./baseSchemas.ts";
+import {
+  EnvironmentId,
+  IsoDateTime,
+  RunId,
+  TrimmedNonEmptyString,
+  MessageId,
+  NonNegativeInt,
+  ThreadId,
+} from "./baseSchemas.ts";
 
 export const ASSISTANT_CITATION_MAX_TEXT_LENGTH = 8_000;
 export const ASSISTANT_CITATION_MAX_COMMENT_LENGTH = 8_000;
@@ -28,3 +36,29 @@ export const AssistantCitation = Schema.Struct({
   Schema.makeFilter((citation) => citation.end > citation.start && citation.text.trim().length > 0),
 );
 export type AssistantCitation = typeof AssistantCitation.Type;
+
+export const ReplySource = Schema.Struct({
+  role: Schema.Literals(["assistant", "user"]),
+  turnId: Schema.NullOr(RunId),
+  createdAt: IsoDateTime,
+  note: Schema.optional(Schema.String.check(Schema.isMaxLength(200))),
+});
+export type ReplySource = typeof ReplySource.Type;
+
+export const ThreadBookmark = Schema.Struct({
+  ...ReplySource.fields,
+  messageId: AssistantCitation.fields.messageId,
+  start: NonNegativeInt,
+  text: TrimmedNonEmptyString.check(Schema.isMaxLength(300)),
+  prefix: Schema.String.check(Schema.isMaxLength(ASSISTANT_CITATION_CONTEXT_LENGTH)),
+  suffix: Schema.String.check(Schema.isMaxLength(ASSISTANT_CITATION_CONTEXT_LENGTH)),
+});
+export type ThreadBookmark = typeof ThreadBookmark.Type;
+
+export const BookmarkChange = Schema.Union([
+  Schema.Struct({ save: ThreadBookmark }),
+  Schema.Struct({
+    remove: Schema.Struct({ messageId: AssistantCitation.fields.messageId, start: NonNegativeInt }),
+  }),
+]);
+export type BookmarkChange = typeof BookmarkChange.Type;

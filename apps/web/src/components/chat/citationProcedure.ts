@@ -76,15 +76,7 @@ export async function loadCitedHistory(input: {
     const thread = await input.readThread();
     if (thread === null || input.signal.aborted) return { _tag: "aborted" };
     if (thread.loadFailed) return COULD_NOT_LOAD;
-    if (thread.message === "assistant" || (input.wholeMessage && thread.message === "other"))
-      return { _tag: "found" };
-    if (thread.message === "other") {
-      return {
-        _tag: "failed",
-        title: msg("The citation does not refer to an assistant response"),
-        description: msg("The selected text is still saved in your citation."),
-      };
-    }
+    if (thread.message !== null) return { _tag: "found" };
     if (!thread.hasMoreHistory) return UNAVAILABLE;
     // A jump opens a couple of folds at a time, so newer folds would use up the budget. Steps
     // that open folds only shrink the count and end on their own; only the rest count.
@@ -116,7 +108,6 @@ export function resolveCitationPhase(input: {
   );
   // The history store can hold the message a render before the entries do.
   if (!source) return { _tag: "loading" };
-  if (source.kind === "message" && source.message.role !== "assistant") return { _tag: "failed" };
   const row = input.rows.find(
     (candidate) =>
       (candidate.kind === "message" && candidate.message.id === input.messageId) ||

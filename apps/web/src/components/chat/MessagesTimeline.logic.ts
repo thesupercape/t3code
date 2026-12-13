@@ -733,6 +733,7 @@ type MessagesTimelineRowContent =
     }
   | {
       kind: "sent-message";
+      runId: RunId | null;
       id: string;
       createdAt: string;
       text: string;
@@ -2627,6 +2628,7 @@ export function deriveMessagesTimelineRows(
     if (timelineEntry.kind === "sent-message") {
       nextRows.push({
         kind: "sent-message",
+        runId: timelineEntry.runId,
         id: timelineEntry.id,
         historyEndOrdinal: timelineEntry.historyOrdinal,
         createdAt: timelineEntry.createdAt,

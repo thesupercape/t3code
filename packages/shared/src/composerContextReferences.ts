@@ -1,3 +1,4 @@
+import * as DateTime from "effect/DateTime";
 import {
   COMPOSER_CONTEXT_LABEL_MAX_CHARS,
   ComposerContextId,
@@ -7,6 +8,7 @@ import {
   type EnvironmentId,
   type KnownComposerContextRecord,
   type ScopedThreadRef,
+  type ReplySource,
   type ThreadContextRecord,
 } from "@t3tools/contracts";
 
@@ -478,6 +480,20 @@ function formatEnvelopeEntry(
   return `${open}>\n${escapeComposerContextPayloadText(body)}\n</${CONTEXT_ENTRY_TAG}>`;
 }
 
+const centralTime = new Intl.DateTimeFormat("en-US", {
+  timeZone: "America/Chicago",
+  month: "short",
+  day: "numeric",
+  year: "numeric",
+  hour: "numeric",
+  minute: "2-digit",
+  timeZoneName: "short",
+});
+
+export function replySourceLabel(source: ReplySource) {
+  return `${source.role === "user" ? "You" : "Assistant"} · ${centralTime.format(DateTime.toEpochMillis(DateTime.makeUnsafe(source.createdAt)))}`;
+}
+
 export function projectComposerContextForProvider(input: {
   text: string;
   records: ReadonlyArray<ComposerContextRecord>;
@@ -488,25 +504,53 @@ export function projectComposerContextForProvider(input: {
   for (const record of input.records) {
     recordsById.set(record.contextId, recordsById.has(record.contextId) ? undefined : record);
   }
+  const first = occurrences[0]!;
+  const reply =
+    first.kind === "response" && first.start === 0 ? recordsById.get(first.contextId) : undefined;
+  let leadingReference = "";
+  if (reply && !("payload" in reply) && reply.kind === "response" && reply.source) {
+    const { source, citation } = reply;
+    leadingReference = [
+      "[Reply reference]",
+      `From: ${source.role === "user" ? "User" : "Assistant"}`,
+      `Turn: ${source.turnId ?? "unassigned"}`,
+      `Message: ${citation.messageId}`,
+      `Time: ${centralTime.format(DateTime.toEpochMillis(DateTime.makeUnsafe(source.createdAt)))}`,
+      `Excerpt: ${JSON.stringify(citation.text.replace(/\s+/g, " ").trim())}`,
+      ...(source.note ? [`Bookmark: ${JSON.stringify(source.note)}`] : []),
+      ...(reply.subagents ?? []).map((agent) => `Subagent: ${JSON.stringify(agent)}`),
+      "[/Reply reference]",
+      "",
+      "",
+    ].join("\n");
+  }
   // Drafts keep a chip the user wrapped in backticks; only an unbound link there is an example.
   const inline = codeRanges(input.text, true);
   const isExample = ({ contextId, start, end }: ComposerContextReferenceOccurrence) =>
     !recordsById.has(contextId) && inline.some((code) => code.start <= start && end <= code.end);
-  const body = expandAssistantCitationsForProvider(
+  const expanded = expandAssistantCitationsForProvider(
     replaceComposerContextReferences(input.text, (occurrence) =>
-      isExample(occurrence)
-        ? occurrence.source
-        : formatComposerContextProviderMarker(
-            recordsById.get(occurrence.contextId)?.kind ?? occurrence.kind,
-            occurrence.label,
-            occurrence.contextId,
-          ),
+      leadingReference && occurrence.start === 0
+        ? ""
+        : isExample(occurrence)
+          ? occurrence.source
+          : formatComposerContextProviderMarker(
+              recordsById.get(occurrence.contextId)?.kind ?? occurrence.kind,
+              occurrence.label,
+              occurrence.contextId,
+            ),
     ),
   );
+  const body = leadingReference ? leadingReference + expanded.trimStart() : expanded;
   const seen = new Set<ComposerContextId>();
   const entries: string[] = [];
   for (const occurrence of occurrences) {
-    if (seen.has(occurrence.contextId) || isExample(occurrence)) continue;
+    if (
+      (leadingReference && occurrence.start === 0) ||
+      seen.has(occurrence.contextId) ||
+      isExample(occurrence)
+    )
+      continue;
     seen.add(occurrence.contextId);
     const record = recordsById.get(occurrence.contextId);
     const entry = formatEnvelopeEntry(

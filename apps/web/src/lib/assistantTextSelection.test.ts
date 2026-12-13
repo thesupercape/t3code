@@ -12,6 +12,7 @@ import {
 
 import {
   type AssistantTextSelector,
+  captureAssistantMessageOpening,
   captureAssistantTextSelection,
   createAssistantTextSelector,
   findAssistantCitationText,
@@ -199,6 +200,19 @@ function capture(viewport: SelectionNode, selection: Selection) {
 }
 
 describe("captureAssistantTextSelection", () => {
+  it("quotes the new answer without the previous reply card and keeps passage offsets aligned", () => {
+    const quote = new SelectionNode("A", "", { "data-thread-find-ignore": "" }).append(
+      textNode("Earlier question"),
+    );
+    const answer = textNode("Monday works.");
+    const source = assistantSource(quote, answer) as unknown as HTMLElement;
+    expect(captureAssistantMessageOpening(source, "")?.text).toBe("Monday works.");
+    expect(
+      captureAssistantTextSelection(source, nativeSelection([answer, 7], [answer, 12]))?.selector
+        .start,
+    ).toBe(7);
+  });
+
   it.each([
     { boundary: "next text", backwards: false },
     { boundary: "parent", backwards: false },

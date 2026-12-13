@@ -3,6 +3,7 @@ import {
   type ComposerContextRecord,
   EnvironmentId,
   MessageId,
+  RunId,
   ThreadId,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
@@ -264,6 +265,63 @@ describe("provider projection", () => {
     });
     expect(projected).toContain("path: src/nested/index.ts");
     expect(projected).toContain("name: pinchtab");
+  });
+
+  it("puts the reply reference before the answer and preserves Central daylight time and notes", () => {
+    const record = {
+      version: 1,
+      kind: "response",
+      contextId: ctx("response_m1"),
+      label: "Which date?",
+      citation: {
+        version: 1,
+        environmentId: EnvironmentId.make("env"),
+        threadId: ThreadId.make("thread"),
+        messageId: MessageId.make("m1"),
+        text: "Which\ndate?",
+        start: 27,
+        end: 38,
+        prefix: "",
+        suffix: "",
+      },
+      source: {
+        role: "user",
+        turnId: RunId.make("r1"),
+        createdAt: "2026-12-13T02:35:00Z",
+        note: "Check Friday",
+      },
+    } as const;
+    const text = "[Which date?](t3-context://v1/response/response_m1) On Monday.";
+    expect(projectComposerContextForProvider({ text, records: [record] })).toBe(
+      [
+        "[Reply reference]",
+        "From: User",
+        "Turn: r1",
+        "Message: m1",
+        "Time: Dec 12, 2026, 8:35 PM CST",
+        'Excerpt: "Which date?"',
+        'Bookmark: "Check Friday"',
+        "[/Reply reference]",
+        "",
+        "On Monday.",
+      ].join("\n"),
+    );
+    const summer = projectComposerContextForProvider({
+      text,
+      records: [
+        {
+          ...record,
+          source: {
+            role: "assistant",
+            turnId: null,
+            createdAt: "2026-07-13T02:35:00Z",
+          },
+        },
+      ],
+    });
+    expect(summer).toContain("From: Assistant\nTurn: unassigned");
+    expect(summer).toContain("9:35 PM CDT");
+    expect(summer).not.toContain("Bookmark:");
   });
 
   it("projects a reply as the response's opening, its subagent and a read call, never its text", () => {

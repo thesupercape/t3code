@@ -40,6 +40,9 @@ describe("loadCitedHistory", () => {
   it("pages history toward a response outside the loaded window", async () => {
     const history = scriptedHistory([notLoaded, notLoaded, { ...notLoaded, message: "assistant" }]);
     await expect(history.run()).resolves.toEqual({ _tag: "found" });
+    await expect(
+      scriptedHistory([notLoaded, { ...notLoaded, message: "other" }]).run(),
+    ).resolves.toEqual({ _tag: "found" });
     expect(history.loads).toBe(2);
   });
 
@@ -215,6 +218,10 @@ describe("resolveCitationPhase", () => {
   });
 
   it("is ready once the cited response has a row, even before paging settles", () => {
+    const user = { ...entry, message: { ...entry.message, role: "user" as const } };
+    expect(
+      phase({ entries: [user], rows: [{ ...row, message: user.message } as MessagesTimelineRow] }),
+    ).toEqual({ _tag: "ready", rowId: "cited-row" });
     expect(phase({ entries: [entry], rows: [row] })).toEqual({
       _tag: "ready",
       rowId: "cited-row",
