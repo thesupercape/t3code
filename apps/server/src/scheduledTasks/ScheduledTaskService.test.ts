@@ -1,5 +1,8 @@
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import * as NodeUtil from "node:util";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
@@ -1199,4 +1202,82 @@ it.effect("a task paused while the scheduler checks for a queued run does not st
       assert.equal(after?.lastRunStatus, "never");
     }).pipe(Effect.provide(layer));
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("repairs only the exact legacy schedule after its held occurrence is discarded", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const created = "2026-12-05T16:41:42.948Z";
+    const now = "2026-12-13T14:00:03.000Z";
+    const id = "scheduled-task:review";
+    const thread = "thread:review";
+    yield* insertRow(
+      sql,
+      {
+        id,
+        next: now,
+        enabled: 1,
+        status: "failed",
+        scheduleJson: '{"type":"fixed_time","timeOfDay":"09:00"}',
+      },
+      created,
+    );
+    yield* sql`UPDATE scheduled_tasks SET thread_id = ${thread}, thread_mode = 'fresh_session',
+      workspace_strategy_json = '{"type":"worktree","baseRef":"nas/main","startFromOrigin":true}'`;
+    yield* sql`INSERT INTO orchestration_v2_projection_threads
+      (thread_id,project_id,title,default_provider,runtime_mode,interaction_mode,created_at,updated_at,payload_json)
+      VALUES (${thread},'project:test','task','codex','full-access','default',${created},${created},'{"worktreePath":null}')`;
+    yield* sql`INSERT INTO orchestration_v2_projection_runs
+      (run_id,thread_id,ordinal,provider,status,requested_at,payload_json) VALUES
+      ('first',${thread},1,'codex','failed',${created},'{"startedAt":null,"workspacePreparation":{"type":"worktree"}}'),
+      ('second',${thread},2,'codex','queued',${now},'{"startedAt":null,"queueHeld":true}')`;
+    const read = () =>
+      ScheduledTaskService.listDueTasks(DateTime.makeUnsafe(now)).pipe(
+        Effect.map((tasks) => tasks[0]!),
+      );
+    const task = yield* read();
+    const repair = ScheduledTaskService.repairLegacySchedule(
+      task,
+      now,
+      "212dd596cd5849b4a8e2d108e6a96a75abd351a2fd8325300c6dde970e64da78",
+    );
+    assert.equal(yield* repair, "blocked");
+    assert.deepEqual(yield* read(), task);
+    yield* sql`UPDATE orchestration_v2_projection_runs SET status = 'cancelled' WHERE run_id = 'second'`;
+    assert.equal(
+      yield* ScheduledTaskService.repairLegacySchedule(task, now, "unrelated"),
+      "unrelated",
+    );
+    yield* sql`UPDATE scheduled_tasks SET enabled = 0`;
+    assert.equal(yield* repair, "blocked");
+    yield* sql`UPDATE scheduled_tasks SET enabled = 1`;
+    yield* sql`UPDATE orchestration_v2_projection_threads SET payload_json = '{"worktreePath":"/repo"}'`;
+    assert.equal(yield* repair, "blocked");
+    yield* sql`UPDATE orchestration_v2_projection_threads SET payload_json = '{"worktreePath":null}'`;
+    assert.equal(yield* repair, "repaired");
+    const fixed = yield* read();
+    assert.deepEqual(fixed, {
+      ...task,
+      threadId: null,
+      workspaceStrategy: { type: "root" },
+      updatedAt: now,
+      gateScript: fixed.gateScript,
+    });
+    assert.include(fixed.gateScript ?? "", "America/New_York");
+    if (!(yield* HostProcess.isWindows)) {
+      const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      for (const day of ["02", "03", "04", "12", "16", "17", "18", "31", ""]) {
+        const script = fixed.gateScript!.replace("/bin/date +%d", 'printf "%s" "$1"');
+        const status = yield* spawner.exitCode(
+          ChildProcess.make("/bin/sh", ["-c", script, "gate", day]),
+        );
+        assert.equal(Number(status), day === "03" || day === "17" ? 0 : 1);
+      }
+    }
+    assert.equal(yield* repair, "blocked");
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, SqlitePersistence.layerMemory),
+    ),
+  ),
 );
