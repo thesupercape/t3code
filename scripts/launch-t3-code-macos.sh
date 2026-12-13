@@ -4,13 +4,62 @@
 set -euo pipefail
 IFS=$'\n\t'
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
+ensure_tool_path() {
+  local dir pm_ver pnpm_exe shim_dir shim_path header
+  for dir in "$HOME/.vite-plus/bin" "$HOME/.local/bin" "$HOME/.cargo/bin" "/opt/homebrew/bin"; do
+    if [[ -d "$dir" && ":$PATH:" != *":$dir:"* ]]; then
+      PATH="$dir:$PATH"
+    fi
+  done
+  if ! command -v node >/dev/null 2>&1; then
+    for dir in "$HOME"/.local/lib/node-*/bin; do
+      if [[ -x "$dir/node" ]]; then
+        PATH="$dir:$PATH"
+        break
+      fi
+    done
+  fi
+  local pkg_root="${SOURCE_ROOT:-${ROOT:-}}"
+  if [[ -n "$pkg_root" && -f "$pkg_root/package.json" && -d "$HOME/.vite-plus/package_manager/pnpm" ]]; then
+    pm_ver="$(sed -nE 's/.*"packageManager"[[:space:]]*:[[:space:]]*"pnpm@([0-9]+\.[0-9]+\.[0-9]+[^"+]*).*/\1/p' "$pkg_root/package.json" | head -n 1)"
+    if [[ -n "$pm_ver" ]]; then
+      for dir in "$HOME/.vite-plus/package_manager/pnpm/$pm_ver/pnpm/bin" "$HOME/.vite-plus/package_manager/pnpm/$pm_ver/pnpm"; do
+        pnpm_exe="$dir/pnpm"
+        if [[ -x "$pnpm_exe" ]]; then
+          # pnpm 12's cached wrapper omits #!, causing posix_spawn ENOEXEC in vp and electron-builder on macOS.
+          header="$(LC_ALL=C head -c 2 "$pnpm_exe" 2>/dev/null || true)"
+          if [[ "${DRY_RUN:-0}" -eq 0 && "$header" == "# " ]]; then
+            shim_dir="$HOME/.cache/t3code-pnpm-shims/$pm_ver"
+            shim_path="$shim_dir/pnpm"
+            mkdir -p "$shim_dir"
+            if [[ -x "$dir/pnpm-native" ]]; then
+              printf '#!/bin/sh\nexec "%s" "$@"\n' "$dir/pnpm-native" >"$shim_path"
+            else
+              printf '#!/bin/sh\nexec /bin/sh "%s" "$@"\n' "$pnpm_exe" >"$shim_path"
+            fi
+            chmod 755 "$shim_path"
+            dir="$shim_dir"
+          fi
+          if [[ ":$PATH:" != *":$dir:"* ]]; then
+            PATH="$dir:$PATH"
+          fi
+          break
+        fi
+      done
+    fi
+  fi
+  export PATH
+}
 SOURCE_ROOT="$ROOT"; APP_PATH="/Applications/T3 Code (Alpha).app"
 T3_HOME="${T3CODE_HOME:-$HOME/.t3}"
 APP_SUPPORT_PATH="${T3CODE_APP_SUPPORT:-$HOME/Library/Application Support/t3code}"
 BACKUP_ROOT=""; ARTIFACT_DIR=""; EXPECTED_BRANCH="${T3CODE_EXPECTED_BRANCH:-feat/t3-workers-prototype}"
 EXPECTED_COMMIT="${T3CODE_EXPECTED_COMMIT:-}"; SERVER_PORT="${T3CODE_PORT:-3773}"
-ARCH="${T3CODE_DESKTOP_ARCH:-}"; WAIT_SECONDS=90
-DRY_RUN=0; PREPARE_ONLY=0; BUILD_ONLY=0; SKIP_BUILD=0; SKIP_CHECKS=0
+ARCH="${T3CODE_DESKTOP_ARCH:-}"; WAIT_SECONDS=200
+LIVE_DOWNTIME_BUDGET="${T3CODE_LIVE_DOWNTIME_BUDGET:-240}"
+EXPLICIT_DOWNTIME_BUDGET=0
+DRY_RUN=0; DRY_RUN_UNTIL_STOP=0; ALLOW_BUSY_DRY_RUN=0; PREPARE_ONLY=0; BUILD_ONLY=0; SKIP_BUILD=0; SKIP_CHECKS=0
+NO_PREFLIGHT_CACHE=0
 PACKAGE_TARGET="dmg"
 HEADLESS_ROLLBACK=0
 RUN_ID=""; RUN_DIR=""; LOG_PATH=/dev/null; STATE_PATH=""; STAGED_APP=""; PREVIOUS_APP=""
@@ -62,6 +111,8 @@ usage() {
 
 Usage: launch-t3-code-macos.sh --expected-commit <full-sha> --backup-root <dir> [options]
   --dry-run                 Validate/print only; no writes, builds, or process stops.
+  --dry-run-until-stop      Run real preflight, staging, idle gate, and app backup; stop before quitting T3.
+  --allow-busy-dry-run      With --dry-run-until-stop, record a busy idle gate and continue timing staging/backup.
   --prepare-only            Locked install, checks, and build; no app install.
   --build-only              Prepare and package macOS artifact; no app install/launch.
   --skip-checks             With --build-only, skip redundant install/typecheck/lint checks.
@@ -77,7 +128,9 @@ Usage: launch-t3-code-macos.sh --expected-commit <full-sha> --backup-root <dir> 
   --artifact-dir <dir>      Artifact output (default: unique directory under /tmp).
   --arch <arm64|x64>        Package architecture (default: host architecture).
   --port <number>           Server loopback port (default: 3773).
-  --wait-seconds <15..600>  Health timeout (default and live maximum: 90).
+  --wait-seconds <15..600>  Health timeout (default: 200).
+  --downtime-budget <60..600> Live stop-to-healthy deadline in seconds (default: 240).
+  --no-preflight-cache      Force a fresh preflight instead of reusing a verified receipt.
   --skip-build              Use existing desktop/server bundles.
   --headless-rollback       Recover the old backend without opening its desktop.
   --help                    Show this help.
@@ -92,8 +145,11 @@ need() { [[ -n "${2:-}" ]] || fail "$1 requires a value"; printf '%s' "$2"; }
 while [[ "$#" -gt 0 ]]; do
   case "$1" in
     --dry-run) DRY_RUN=1; shift;; --prepare-only) PREPARE_ONLY=1; shift;;
+    --dry-run-until-stop) DRY_RUN_UNTIL_STOP=1; shift;;
+    --allow-busy-dry-run) ALLOW_BUSY_DRY_RUN=1; shift;;
     --build-only) BUILD_ONLY=1; shift;; --skip-build) SKIP_BUILD=1; shift;;
     --skip-checks) SKIP_CHECKS=1; shift;;
+    --no-preflight-cache) NO_PREFLIGHT_CACHE=1; shift;;
     --target) PACKAGE_TARGET="$(need "$1" "${2:-}")"; shift 2;;
     --nightly-checker) NIGHTLY_CHECKER="$(need "$1" "${2:-}")"; shift 2;;
     --headless-rollback) HEADLESS_ROLLBACK=1; shift;;
@@ -108,6 +164,7 @@ while [[ "$#" -gt 0 ]]; do
     --arch) ARCH="$(need "$1" "${2:-}")"; shift 2;;
     --port) SERVER_PORT="$(need "$1" "${2:-}")"; shift 2;;
     --wait-seconds) WAIT_SECONDS="$(need "$1" "${2:-}")"; shift 2;;
+    --downtime-budget) LIVE_DOWNTIME_BUDGET="$(need "$1" "${2:-}")"; EXPLICIT_DOWNTIME_BUDGET=1; shift 2;;
     --help|-h) usage; exit 0;; *) fail "unknown option: $1 (use --help)";;
   esac
 done
@@ -116,6 +173,12 @@ done
 [[ "$EXPECTED_COMMIT" =~ ^[0-9a-fA-F]{40}$ ]] || fail "--expected-commit must be an exact 40-character SHA"
 [[ "$SERVER_PORT" =~ ^[1-9][0-9]{0,4}$ ]] && (( SERVER_PORT <= 65535 )) || fail "invalid --port"
 [[ "$WAIT_SECONDS" =~ ^[0-9]+$ ]] && (( WAIT_SECONDS >= 15 && WAIT_SECONDS <= 600 )) || fail "invalid --wait-seconds"
+[[ "$LIVE_DOWNTIME_BUDGET" =~ ^[0-9]+$ ]] && (( LIVE_DOWNTIME_BUDGET >= 60 && LIVE_DOWNTIME_BUDGET <= 600 )) || fail "invalid --downtime-budget"
+if [[ "$EXPLICIT_DOWNTIME_BUDGET" -eq 0 && "$LIVE_DOWNTIME_BUDGET" -lt $((WAIT_SECONDS + 40)) ]]; then
+  LIVE_DOWNTIME_BUDGET=$((WAIT_SECONDS + 40))
+  (( LIVE_DOWNTIME_BUDGET <= 600 )) || LIVE_DOWNTIME_BUDGET=600
+fi
+[[ "$ALLOW_BUSY_DRY_RUN" -eq 0 || "$DRY_RUN_UNTIL_STOP" -eq 1 ]] || fail "--allow-busy-dry-run requires --dry-run-until-stop"
 if [[ -z "$ARCH" ]]; then case "$(uname -m)" in arm64|aarch64) ARCH=arm64;; x86_64|amd64) ARCH=x64;; *) fail "pass --arch";; esac; fi
 [[ "$ARCH" == arm64 || "$ARCH" == x64 ]] || fail "--arch must be arm64 or x64"
 [[ "$PACKAGE_TARGET" == dmg || "$PACKAGE_TARGET" == dir ]] || fail "--target must be dmg or dir"
@@ -174,11 +237,23 @@ vp_run() {
 }
 prepare() {
   export VITE_OTIS_ENABLED=false VITE_OTIS_CALL_ENABLED=false
+  export T3CODE_WEB_SOURCEMAP="${T3CODE_WEB_SOURCEMAP:-0}"
   [[ "$SKIP_BUILD" -eq 1 ]] && { plan "Skipping locked install/check/build (--skip-build)."; return; }
   if [[ "$SKIP_CHECKS" -eq 1 ]]; then
     plan "Skipping redundant install/typecheck/lint checks (--skip-checks)."
   else
-    vp_run "frozen dependency install" install --frozen-lockfile
+    local lock_hash="" lock_marker="$SOURCE_ROOT/node_modules/.t3-lock-hash"
+    if [[ -f "$SOURCE_ROOT/pnpm-lock.yaml" ]]; then
+      lock_hash="$(shasum -a 256 "$SOURCE_ROOT/pnpm-lock.yaml" | awk '{print $1}')"
+    fi
+    if [[ -n "$lock_hash" && -f "$SOURCE_ROOT/node_modules/.modules.yaml" && -f "$lock_marker" && "$(tr -d '\r\n' <"$lock_marker")" == "$lock_hash" ]]; then
+      plan "Skipping frozen dependency install (pnpm-lock.yaml unchanged)."
+    else
+      vp_run "frozen dependency install" install --frozen-lockfile
+      if [[ "$DRY_RUN" -eq 0 && -n "$lock_hash" && -d "$SOURCE_ROOT/node_modules" ]]; then
+        printf '%s\n' "$lock_hash" >"$lock_marker"
+      fi
+    fi
     vp_run "workspace typecheck" run typecheck
     if [[ -n "$NIGHTLY_CHECKER" ]]; then
       plan "RUN nightly repository checks: (cd $SOURCE_ROOT && node $NIGHTLY_CHECKER $VP_PATH)"
@@ -257,7 +332,7 @@ stop_tree() {
   # Inventory and ownership checks run while the old app is still healthy.
   if [[ "${1:-}" != recovery ]]; then
     RESTART_OLD_ON_FAILURE=1
-    LIVE_HEALTH_DEADLINE=$((SECONDS + 60))
+    LIVE_HEALTH_DEADLINE=$((SECONDS + ${LIVE_DOWNTIME_BUDGET:-240}))
   fi
   [[ "$DRY_RUN" -eq 1 ]] && return; kill -TERM "${OWNED_PIDS[0]}" 2>/dev/null || true
   for i in {1..10}; do live=0; for p in "${OWNED_PIDS[@]}"; do alive "$p" && live=1; done; [[ "$live" -eq 0 ]] && return; sleep 1; done
@@ -272,20 +347,29 @@ stop_existing() {
 }
 backup() {
   real_dir "$T3_HOME" "T3 home"; real_dir "$T3_HOME/userdata" "T3 userdata"; plan "Backing up T3 home to $RUN_DIR/t3-home; live data stays in place."
-  if [[ "${T3CODE_DEPLOY_CODE_ONLY:-0}" == 1 ]]; then
+  if [[ "${T3CODE_DEPLOY_CODE_ONLY:-1}" == 1 ]]; then
     mkdir -p "$RUN_DIR/t3-home/userdata"
   else
     storage clone "$T3_HOME" "$RUN_DIR/t3-home" >>"$LOG_PATH" 2>&1 || fail "T3 home APFS clone failed"
   fi
   local db="$T3_HOME/userdata/state.sqlite" out="$RUN_DIR/t3-home/userdata/state.sqlite"
   real_file "$db" "live SQLite database"
-  if [[ "${T3CODE_DEPLOY_CODE_ONLY:-0}" == 1 ]]; then
-    storage snapshot "$db" "$out" >>"$LOG_PATH" 2>&1 || fail "SQLite APFS snapshot failed"
+  if [[ "${T3CODE_DEPLOY_CODE_ONLY:-1}" == 1 ]]; then
+    storage snapshot "$db" "$out" --defer-checkpoint >>"$LOG_PATH" 2>&1 || fail "SQLite APFS snapshot failed"
     if [[ -e "$T3_HOME/userdata/statev2.sqlite" ]]; then
-      storage snapshot "$T3_HOME/userdata/statev2.sqlite" "$RUN_DIR/t3-home/userdata/statev2.sqlite" >>"$LOG_PATH" 2>&1 || fail "current SQLite APFS snapshot failed"
+      storage snapshot "$T3_HOME/userdata/statev2.sqlite" "$RUN_DIR/t3-home/userdata/statev2.sqlite" --defer-checkpoint >>"$LOG_PATH" 2>&1 || fail "current SQLite APFS snapshot failed"
     fi
   fi
-  if [[ "${T3CODE_DEPLOY_CODE_ONLY:-0}" != 1 && -d "$APP_SUPPORT_PATH" ]]; then plan "Backing up Electron support data with APFS clones."; storage clone "$APP_SUPPORT_PATH" "$RUN_DIR/application-support" >>"$LOG_PATH" 2>&1 || fail "Electron support APFS clone failed"; fi
+  if [[ "${T3CODE_DEPLOY_CODE_ONLY:-1}" != 1 && -d "$APP_SUPPORT_PATH" ]]; then plan "Backing up Electron support data with APFS clones."; storage clone "$APP_SUPPORT_PATH" "$RUN_DIR/application-support" >>"$LOG_PATH" 2>&1 || fail "Electron support APFS clone failed"; fi
+}
+finalize_backup() {
+  if [[ "${T3CODE_DEPLOY_CODE_ONLY:-1}" != 1 ]]; then return 0; fi
+  if [[ -e "$RUN_DIR/t3-home/userdata/state.sqlite-wal" ]]; then
+    storage checkpoint "$RUN_DIR/t3-home/userdata/state.sqlite" >>"$LOG_PATH" 2>&1 || fail "backup SQLite WAL checkpoint failed"
+  fi
+  if [[ -e "$RUN_DIR/t3-home/userdata/statev2.sqlite-wal" ]]; then
+    storage checkpoint "$RUN_DIR/t3-home/userdata/statev2.sqlite" >>"$LOG_PATH" 2>&1 || fail "current backup SQLite WAL checkpoint failed"
+  fi
 }
 verify_backup() {
   storage verify "$RUN_DIR/t3-home/userdata/state.sqlite" >>"$LOG_PATH" 2>&1 || fail "backup SQLite integrity_check failed"
@@ -334,12 +418,22 @@ sqlite_count() {
   printf '%s' "$result"
 }
 sqlite_idle_gate() {
-  local v2_present v2_busy current="$T3_HOME/userdata/statev2.sqlite"
+  local v2_present v2_busy v2_req_table v2_req_busy current="$T3_HOME/userdata/statev2.sqlite" env_body actual_env
+  if [[ -n "$EXPECTED_ENVIRONMENT_ID" ]]; then
+    if env_body="$(curl --fail --silent --max-time 3 "http://127.0.0.1:$SERVER_PORT/.well-known/t3/environment" 2>/dev/null)" && actual_env="$(environment_id_from_json "$env_body" 2>/dev/null)"; then
+      [[ "$actual_env" == "$EXPECTED_ENVIRONMENT_ID" ]] || fail "running T3 environment identity differs from the recorded identity; refusing to restart"
+    fi
+  fi
   if [[ -e "$current" || -L "$current" ]]; then
     real_file "$current" "current SQLite database"
     require_sqlite_columns "$current" orchestration_v2_projection_runs status
     v2_busy="$(sqlite_count "$current" "SELECT COUNT(*) FROM orchestration_v2_projection_runs WHERE status IS NULL OR status NOT IN ('completed','interrupted','failed','cancelled','rolled_back');")"
     [[ "$v2_busy" == 0 ]] || fail "T3 has active or unknown current orchestration runs; refusing to restart"
+    v2_req_table="$(sqlite_count "$current" "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='orchestration_v2_projection_runtime_requests';")"
+    if [[ "$v2_req_table" != 0 ]]; then
+      v2_req_busy="$(sqlite_count "$current" "SELECT COUNT(*) FROM orchestration_v2_projection_runtime_requests WHERE status='pending' AND json_extract(payload_json,'$.responseCapability.type') IS NOT 'message';")"
+      [[ "$v2_req_busy" == 0 ]] || fail "T3 has pending blocking runtime requests; refusing to restart"
+    fi
   fi
   v2_present="$(sqlite_count "$T3_HOME/userdata/state.sqlite" "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='orchestration_v2_projection_runs';")"
   if [[ "$v2_present" != 0 ]]; then
@@ -441,14 +535,20 @@ idle_gate() {
     return 0
   fi
   local snapshot_status current="$T3_HOME/userdata/statev2.sqlite" busy
+  local idle_mode="${T3CODE_IDLE_GATE_MODE:-sqlite}"
   while :; do
     if [[ "${T3CODE_WAIT_FOR_IDLE:-0}" == 1 && -f "$current" ]]; then
       busy="$(sqlite_count "$current" "SELECT (EXISTS (SELECT 1 FROM orchestration_v2_projection_runs WHERE status IS NULL OR status NOT IN ('completed','interrupted','failed','cancelled','rolled_back'))) OR (EXISTS (SELECT 1 FROM orchestration_v2_projection_runtime_requests WHERE status='pending' AND json_extract(payload_json,'$.responseCapability.type') IS NOT 'message'));")"
       if [[ "$busy" != 0 ]]; then sleep 20; continue; fi
     fi
-    if agent_snapshot; then sqlite_idle_gate; return 0; else snapshot_status=$?; fi
-    if [[ "$snapshot_status" == 1 && "${T3CODE_WAIT_FOR_IDLE:-0}" == 1 ]]; then sleep 20; continue; fi
-    break
+    if [[ "$idle_mode" == snapshot ]]; then
+      if agent_snapshot; then sqlite_idle_gate; return 0; else snapshot_status=$?; fi
+      if [[ "$snapshot_status" == 1 && "${T3CODE_WAIT_FOR_IDLE:-0}" == 1 ]]; then sleep 20; continue; fi
+      break
+    else
+      sqlite_idle_gate
+      return 0
+    fi
   done
   case "$snapshot_status" in
     1) fail "T3 is not idle; refusing to stop or restart the app";;
@@ -522,11 +622,27 @@ extract_app() {
   validate_app "$STAGED_APP" 1 >/dev/null
 }
 package_app() {
-  if [[ -n "${T3CODE_PREPARED_APP:-}" ]]; then STAGED_APP="$T3CODE_PREPARED_APP"; validate_app "$STAGED_APP" 1 >/dev/null; return; fi
+  if [[ "$BUILD_ONLY" -eq 0 && -n "${T3CODE_PREPARED_APP:-}" ]]; then STAGED_APP="$T3CODE_PREPARED_APP"; validate_app "$STAGED_APP" 1 >/dev/null; return; fi
   local label="macOS DMG/ZIP packaging"
   [[ "$PACKAGE_TARGET" == dir ]] && label="macOS dir app packaging"
+  local rm_triple="aarch64-apple-darwin"; [[ "$ARCH" == x64 ]] && rm_triple="x86_64-apple-darwin"
+  local rm_bin="$SOURCE_ROOT/native/resource-monitor/target/$rm_triple/release/t3-resource-monitor"
+  local rm_marker="$SOURCE_ROOT/native/resource-monitor/target/.t3-resource-monitor-tree-hash"
+  local rm_hash=""
+  if [[ -z "${T3CODE_DESKTOP_REUSE_RESOURCE_MONITOR:-}" ]]; then
+    rm_hash="$(git -C "$SOURCE_ROOT" rev-parse HEAD:native/resource-monitor 2>/dev/null || true)"
+    if [[ -n "$rm_hash" && -f "$rm_bin" && -f "$rm_marker" && "$(tr -d '\r\n' <"$rm_marker")" == "$rm_hash" ]]; then
+      export T3CODE_DESKTOP_REUSE_RESOURCE_MONITOR=1
+      plan "Reusing cached native resource monitor ($rm_triple)."
+    fi
+  fi
   if [[ "$DRY_RUN" -eq 1 ]]; then plan "Would create artifact directory $ARTIFACT_DIR"; vp_run "$label" run dist:desktop:artifact --platform mac --target "$PACKAGE_TARGET" --arch "$ARCH" --output-dir "$ARTIFACT_DIR" --skip-build; return; fi
-  mkdir -p "$ARTIFACT_DIR"; vp_run "$label" run dist:desktop:artifact --platform mac --target "$PACKAGE_TARGET" --arch "$ARCH" --output-dir "$ARTIFACT_DIR" --skip-build; extract_app
+  mkdir -p "$ARTIFACT_DIR"; vp_run "$label" run dist:desktop:artifact --platform mac --target "$PACKAGE_TARGET" --arch "$ARCH" --output-dir "$ARTIFACT_DIR" --skip-build
+  if [[ -n "$rm_hash" && -f "$rm_bin" ]]; then
+    mkdir -p "$(dirname "$rm_marker")"
+    printf '%s\n' "$rm_hash" >"$rm_marker"
+  fi
+  extract_app
 }
 environment_id_from_json() {
   local body="$1" identity
@@ -536,7 +652,7 @@ environment_id_from_json() {
 }
 launch_verify() {
   local mode="${1:-}" limit="$WAIT_SECONDS" signature="" last_signature="" changed=0
-  (( limit <= 90 )) || limit=90
+  (( limit <= 600 )) || limit=600
   [[ "$mode" == first-start ]] && last_signature="$(first_start_signature "$T3_HOME/userdata")"
   local exe root_pid i log environment_body actual_environment_id session_body; exe="$(validate_app "$APP_PATH")"; log="$RUN_DIR/runtime-$(date -u +%Y%m%d-%H%M%S).log"; plan "Launching $exe with T3CODE_HOME=$T3_HOME and T3CODE_PORT=$SERVER_PORT."
   [[ "$DRY_RUN" -eq 1 ]] && return
@@ -547,7 +663,7 @@ launch_verify() {
   if [[ -n "${T3_LOCAL_ACTIVITY_DIR:-}" ]]; then
     set -- --env "T3_LOCAL_ACTIVITY_DIR=$T3_LOCAL_ACTIVITY_DIR"
   fi
-  env -u ELECTRON_RUN_AS_NODE -u NODE_OPTIONS -u T3CODE_BOOTSTRAP_FD -u T3CODE_DESKTOP_BOOTSTRAP_FD -u T3CODE_PARENT_PID -u VITE_DEV_SERVER_URL -u VITE_HTTP_URL -u VITE_WS_URL -u T3_LOCAL_ACTIVITY_DIR open -g -n -a "$APP_PATH" --env "T3CODE_HOME=$T3_HOME" --env "T3CODE_PORT=$SERVER_PORT" --env "T3CODE_BACKGROUND_LAUNCH=1" "$@" --stdout "$log" --stderr "$log" || { printf 'LaunchServices could not open %s\n' "$APP_PATH" >&2; return 1; }
+  env -u ELECTRON_RUN_AS_NODE -u NODE_OPTIONS -u T3CODE_BOOTSTRAP_FD -u T3CODE_DESKTOP_BOOTSTRAP_FD -u T3CODE_PARENT_PID -u VITE_DEV_SERVER_URL -u VITE_HTTP_URL -u VITE_WS_URL -u T3_LOCAL_ACTIVITY_DIR -u T3CODE_PREPARED_APP -u T3CODE_POSTINSTALL_GUARD -u T3CODE_PRESTOP_GUARD -u T3CODE_DEPLOY_CODE_ONLY -u T3CODE_GUARD_MANIFEST -u T3CODE_RELEASE_RECOVERY_MANIFEST -u T3CODE_IDLE_GATE_MODE -u T3CODE_LIVE_DOWNTIME_BUDGET -u T3CODE_PRESERVE_PENDING_REQUESTS -u T3CODE_WAIT_FOR_IDLE open -g -n -a "$APP_PATH" --env "T3CODE_HOME=$T3_HOME" --env "T3CODE_PORT=$SERVER_PORT" --env "T3CODE_BACKGROUND_LAUNCH=1" "$@" --stdout "$log" --stderr "$log" || { printf 'LaunchServices could not open %s\n' "$APP_PATH" >&2; return 1; }
   local started=$SECONDS
   local deadline=$((SECONDS + limit))
   if (( LIVE_HEALTH_DEADLINE > 0 && LIVE_HEALTH_DEADLINE < deadline )); then deadline="$LIVE_HEALTH_DEADLINE"; fi
@@ -575,7 +691,7 @@ launch_verify() {
   done; printf 'app did not pass API health after %s seconds (effective budget %s seconds); see %s\n' "$((SECONDS - started))" "$((deadline - started))" "$log" >&2; return 1
 }
 launch_previous() {
-  LIVE_HEALTH_DEADLINE=0; WAIT_SECONDS=30
+  LIVE_HEALTH_DEADLINE=0; WAIT_SECONDS=120
   if [[ "$HEADLESS_ROLLBACK" -eq 1 ]]; then
     local exe; exe="$(validate_app "$APP_PATH")"
     /usr/bin/python3 "$SOURCE_ROOT/scripts/macos-headless-backend.py" --executable "$exe" \
@@ -597,7 +713,7 @@ verify_restored_app() {
 }
 rollback() {
   # The old listener is already stopped. Its admission fingerprint cannot gate recovery.
-  local exe rt failed aside_failed=0; WAIT_SECONDS=30; LIVE_HEALTH_DEADLINE=0
+  local exe rt failed aside_failed=0; WAIT_SECONDS=120; LIVE_HEALTH_DEADLINE=0
   if [[ -d "$APP_PATH" ]]; then exe="$(bundle_exec "$APP_PATH")"; rt="$(root "$exe")"; if [[ -n "$rt" ]]; then capture_tree "$rt"; check_listeners; stop_tree recovery; fi; fi
   # The old app keeps writing state.sqlite, so a later first start must copy it afresh.
   if [[ "$FIRST_V2_START" == 1 ]]; then
@@ -630,9 +746,19 @@ deployment_exit() {
 }
 deploy() {
   [[ -d "$APP_PATH" ]] || fail "installed app missing; refusing deployment"; local old new app_parent app_name
-  storage startup "$T3_HOME/userdata" >>"$LOG_PATH" 2>&1 || fail "first-launch database copy would cross the 20 GiB floor"
+  storage startup "$T3_HOME/userdata" >>"$LOG_PATH" 2>&1 || fail "first-launch database copy would cross the space floor"
   old="$(validate_app "$APP_PATH")"; record_environment_identity; space_gate "$T3_HOME"
-  /usr/bin/python3 "$SOURCE_ROOT/scripts/macos-release-preflight.py" --app "$STAGED_APP" --home "$T3_HOME" --output "$RUN_DIR/preflight" || fail "candidate preflight failed; live app unchanged"
+  local preflight_script="$ROOT/scripts/macos-release-preflight.py"
+  [[ -f "$preflight_script" ]] || preflight_script="$SOURCE_ROOT/scripts/macos-release-preflight.py"
+  local -a preflight_args=(
+    "$preflight_script" --app "$STAGED_APP" --home "$T3_HOME"
+    --output "$RUN_DIR/preflight" --mode "${T3CODE_PREFLIGHT_MODE:-headless}"
+    --wait-seconds "$WAIT_SECONDS"
+  )
+  if [[ "$NO_PREFLIGHT_CACHE" -eq 0 ]]; then
+    preflight_args+=(--cache-dir "$BACKUP_ROOT/.preflight-cache")
+  fi
+  /usr/bin/python3 "${preflight_args[@]}" || fail "candidate preflight failed; live app unchanged"
   # Prepare immutable bundle bytes while the old app still serves requests. The
   # private stage stays with this run on an idle refusal or interrupted prep.
   local prepared="$RUN_DIR/staged/$(basename "$APP_PATH")"
@@ -643,14 +769,25 @@ deploy() {
   mkdir -m 700 "$RUN_DIR/staged"
   storage clone "$STAGED_APP" "$prepared" >>"$LOG_PATH" 2>&1 || fail "candidate staging APFS clone failed"
   validate_app "$prepared" 1 >/dev/null
+  if [[ "$DRY_RUN_UNTIL_STOP" -eq 1 ]]; then
+    if [[ "$ALLOW_BUSY_DRY_RUN" -eq 1 ]]; then
+      if (idle_gate); then plan "Dry-run idle gate passed."; else plan "Dry-run idle gate observed active work (continuing due to --allow-busy-dry-run)."; fi
+    else
+      idle_gate
+    fi
+    backup_app
+    storage startup "$T3_HOME/userdata" >>"$LOG_PATH" 2>&1 || fail "first-launch database copy would cross the space floor"
+    plan "dry-run-until-stop complete: preflight, staging, idle gate, and app backup verified; live T3 untouched"
+    return 0
+  fi
   idle_gate; backup_app; idle_gate
   trap deployment_exit EXIT
-  storage startup "$T3_HOME/userdata" >>"$LOG_PATH" 2>&1 || fail "first-launch database copy would cross the 20 GiB floor"
+  storage startup "$T3_HOME/userdata" >>"$LOG_PATH" 2>&1 || fail "first-launch database copy would cross the space floor"
   if [[ -n "${T3CODE_GUARD_MANIFEST:-}" ]]; then
     /usr/bin/python3 "$SOURCE_ROOT/scripts/macos-active-checkpoint.py" --prepare >>"$LOG_PATH" 2>&1 || fail "active checkpoint preparation failed"
   fi
   stop_existing "$old"
-  if [[ "${T3CODE_DEPLOY_CODE_ONLY:-0}" != 1 ]]; then
+  if [[ "${T3CODE_DEPLOY_CODE_ONLY:-1}" != 1 ]]; then
     storage checkpoint "$T3_HOME/userdata/state.sqlite" >>"$LOG_PATH" 2>&1 || fail "quiescent SQLite checkpoint failed"
     if [[ -e "$T3_HOME/userdata/statev2.sqlite" ]]; then
       storage checkpoint "$T3_HOME/userdata/statev2.sqlite" >>"$LOG_PATH" 2>&1 || fail "current quiescent SQLite checkpoint failed"
@@ -664,17 +801,26 @@ deploy() {
   mv "$APP_PATH" "$PREVIOUS_APP"; write_state old-moved; mv "$STAGED_APP" "$APP_PATH"; write_state new-installed
   local first_mode=""; [[ "$FIRST_V2_START" == 1 ]] && first_mode=first-start
   if ! launch_verify "$first_mode"; then printf 'new app health failed; rolling back\n' >&2; fail "candidate health failed; restoring backup"; fi
+  LIVE_HEALTH_DEADLINE=0
+  finalize_backup
   if [[ -n "${T3CODE_POSTINSTALL_GUARD:-}" ]]; then
     /usr/bin/python3 "$T3CODE_POSTINSTALL_GUARD" --verify-installed || fail "installed readback failed; restoring backup"
   fi
-  write_state accepted; ROLLBACK_REQUIRED=0; LIVE_HEALTH_DEADLINE=0
   verify_backup
-  storage retire "$RUN_DIR" "$PREVIOUS_APP" --app "$APP_PATH" >>"$LOG_PATH" 2>&1 || fail "accepted rollback retirement failed; current rollback retained"
+  write_state accepted; ROLLBACK_REQUIRED=0
+  storage retire "$RUN_DIR" "$PREVIOUS_APP" --app "$APP_PATH" --skip-verify >>"$LOG_PATH" 2>&1 || fail "accepted rollback retirement failed; current rollback retained"
   rm -f "$STATE_PATH"; printf 'deployment ready: %s\nbackup: %s\nprevious app retained: %s\n' "$APP_PATH" "$RUN_DIR" "$PREVIOUS_APP"
 }
 main() {
-  validate; if [[ "$DRY_RUN" -eq 0 ]]; then command -v vp >/dev/null || fail "vp is required"; VP_PATH="$(command -v vp)"; else VP_PATH=vp; fi
-  dirs; [[ "$DRY_RUN" -eq 0 && "$PREPARE_ONLY" -eq 0 && "$BUILD_ONLY" -eq 0 ]] && recover; prepare
+  validate
+  ensure_tool_path
+  if [[ "$DRY_RUN" -eq 0 && ( "$SKIP_BUILD" -eq 0 || -z "${T3CODE_PREPARED_APP:-}" ) ]]; then
+    command -v vp >/dev/null || fail "vp is required (expected on PATH or in $HOME/.vite-plus/bin)"
+    VP_PATH="$(command -v vp)"
+  else
+    VP_PATH="$(command -v vp 2>/dev/null || printf vp)"
+  fi
+  dirs; [[ "$DRY_RUN" -eq 0 && "$DRY_RUN_UNTIL_STOP" -eq 0 && "$PREPARE_ONLY" -eq 0 && "$BUILD_ONLY" -eq 0 ]] && recover; prepare
   [[ "$PREPARE_ONLY" -eq 1 ]] && { printf 'prepared: app and live data unchanged\n'; return; }; package_app
   [[ "$BUILD_ONLY" -eq 1 ]] && { printf 'built: macOS %s artifact in %s; app and live data unchanged\n' "$ARCH" "$ARTIFACT_DIR"; return; }
   [[ "$DRY_RUN" -eq 1 ]] && { printf 'dry run complete: no files, processes, app/data, launchd, or Tailscale state changed\n'; return; }; deploy

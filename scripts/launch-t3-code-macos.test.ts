@@ -390,9 +390,9 @@ describe("launch-t3-code-macos", () => {
   it("bounds live downtime even for a first start and rolls that database aside", () => {
     assert.include(source, '[[ -e "$T3_HOME/userdata/statev2.sqlite" ]] || FIRST_V2_START=1');
     assert.include(source, 'if ! launch_verify "$first_mode"; then');
-    assert.include(source, "(( limit <= 90 )) || limit=90");
+    assert.include(source, "(( limit <= 600 )) || limit=600");
     assert.include(source, "local deadline=$((SECONDS + limit))");
-    assert.include(source, "LIVE_HEALTH_DEADLINE=$((SECONDS + 60))");
+    assert.include(source, "LIVE_HEALTH_DEADLINE=$((SECONDS + ${LIVE_DOWNTIME_BUDGET:-240}))");
     const stage = source.indexOf('validate_app "$prepared" 1');
     const stop = source.indexOf('stop_existing "$old"');
     assert.isAbove(stage, 0);
@@ -418,9 +418,73 @@ describe("launch-t3-code-macos", () => {
     assert.include(source, '"$RUN_DIR/failed-first-start-database"');
     assert.match(source, /launch_previous\(\) \{[\s\S]*?\n    launch_verify\n/);
     assert.isBelow(
-      source.indexOf('macos-release-preflight.py" --app'),
+      source.indexOf("macos-release-preflight.py"),
       source.indexOf('stop_existing "$old"'),
     );
+  });
+
+  it("defaults to fast safe Elora settings and never boots out launchd agents", () => {
+    assert.include(source, "T3CODE_DEPLOY_CODE_ONLY:-1");
+    assert.include(source, "T3CODE_IDLE_GATE_MODE:-sqlite");
+    assert.include(source, "WAIT_SECONDS=200");
+    assert.include(source, 'LIVE_DOWNTIME_BUDGET="${T3CODE_LIVE_DOWNTIME_BUDGET:-240}"');
+    assert.include(source, "$HOME/.vite-plus/bin");
+    assert.include(source, "--defer-checkpoint");
+    assert.include(source, "finalize_backup");
+    assert.include(source, '--cache-dir "$BACKUP_ROOT/.preflight-cache"');
+    assert.include(source, "--dry-run-until-stop");
+    assert.notInclude(source, "launchctl bootout");
+  });
+
+  it("allows --skip-build with T3CODE_PREPARED_APP even when vp is not on PATH", () => {
+    const toolPathFn = source.match(/ensure_tool_path\(\) \{[\s\S]*?\n\}/)?.[0];
+    assert.isString(toolPathFn);
+    const result = NodeChildProcess.spawnSync(
+      bash,
+      [
+        "-c",
+        `set -euo pipefail; HOME=/nonexistent-home; PATH=/usr/bin:/bin; ${toolPathFn}\nensure_tool_path; printf '%s' "$PATH"`,
+      ],
+      { encoding: "utf8" },
+    );
+    assert.equal(result.status, 0, result.stderr);
+    assert.include(
+      source,
+      '[[ "$DRY_RUN" -eq 0 && ( "$SKIP_BUILD" -eq 0 || -z "${T3CODE_PREPARED_APP:-}" ) ]]',
+    );
+  });
+
+  it("defaults idle_gate to fast read-only sqlite check without invoking paged agent_snapshot", () => {
+    const idleFn = source.match(/idle_gate\(\) \{[\s\S]*?\n\}(?=\nbackup_app\(\))/)?.[0];
+    assert.isString(idleFn);
+    const result = NodeChildProcess.spawnSync(
+      bash,
+      [
+        "-c",
+        [
+          "set -euo pipefail",
+          "T3_HOME=/unused; T3CODE_WAIT_FOR_IDLE=0; unset T3CODE_IDLE_GATE_MODE",
+          "agent_snapshot() { printf 'UNEXPECTED_SNAPSHOT' >&2; return 99; }",
+          "sqlite_idle_gate() { printf 'SQLITE_OK\\n'; }",
+          idleFn,
+          "idle_gate",
+        ].join("\n"),
+      ],
+      { encoding: "utf8" },
+    );
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout.trim(), "SQLITE_OK");
+  });
+
+  it("defers private backup WAL checkpoint until after launch_verify passes", () => {
+    const deployFn = source.match(/deploy\(\) \{[\s\S]*?\n\}(?=\nmain\(\))/)?.[0];
+    assert.isString(deployFn);
+    const launchIdx = deployFn!.indexOf('launch_verify "$first_mode"');
+    const finalizeIdx = deployFn!.indexOf("finalize_backup");
+    const postGuardIdx = deployFn!.indexOf("T3CODE_POSTINSTALL_GUARD");
+    assert.isAbove(launchIdx, 0);
+    assert.isAbove(finalizeIdx, launchIdx);
+    assert.isBelow(finalizeIdx, postGuardIdx);
   });
 
   it("supports --skip-checks and --target dir with --build-only", () => {

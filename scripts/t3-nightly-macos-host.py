@@ -700,7 +700,8 @@ def deploy(host, name, folder, commit, app=None):
                    T3CODE_POSTINSTALL_GUARD=str(Path(__file__).resolve()))
         args = ["/bin/bash", str(ROOT / "launch-t3-code-macos.sh"), "--source-root", CONFIGURATION["candidateRepository"],
                 "--expected-branch", "HEAD", "--expected-commit", commit, "--backup-root", host["backupRoot"],
-                "--artifact-dir", str(folder / "activation"), "--arch", "arm64", "--skip-build"]
+                "--artifact-dir", str(folder / "activation"), "--arch", "arm64", "--skip-build",
+                "--wait-seconds", "200", "--downtime-budget", "240"]
         mark_install_started(folder, commit)
         try:
             command(args, env)

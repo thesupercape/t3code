@@ -98,6 +98,63 @@ class StorageTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, 'already exists'):
                 storage.clone(original, backup)
 
+    @unittest.skipUnless(sys.platform == 'darwin', 'APFS integration requires Darwin')
+    def test_deferred_checkpoint_snapshot_clones_then_checkpoints_private_copy(self):
+        with tempfile.TemporaryDirectory(prefix='t3-defer-apfs-') as directory:
+            original, backup = Path(directory) / 'state.sqlite', Path(directory) / 'rollback.sqlite'
+            with closing(sqlite3.connect(original)) as writer:
+                writer.execute('PRAGMA journal_mode=WAL')
+                writer.execute('PRAGMA wal_autocheckpoint=0')
+                writer.execute('CREATE TABLE orchestration_v2_projection_threads(thread_id TEXT PRIMARY KEY)')
+                writer.execute("INSERT INTO orchestration_v2_projection_threads VALUES('t-1')")
+                writer.commit()
+                with closing(sqlite3.connect(original.as_uri() + '?mode=ro', uri=True)) as reader:
+                    reader.execute('BEGIN')
+                    self.assertEqual(
+                        reader.execute('SELECT COUNT(*) FROM orchestration_v2_projection_threads').fetchone()[0], 1
+                    )
+                    writer.execute("INSERT INTO orchestration_v2_projection_threads VALUES('t-2')")
+                    writer.commit()
+                    writer.close()
+                    storage.snapshot(original, backup, defer_checkpoint=True)
+                    backup_wal = Path(str(backup) + '-wal')
+                    self.assertTrue(backup_wal.exists() and backup_wal.stat().st_size > 0)
+                    # Verify refuses until the private WAL is checkpointed.
+                    with self.assertRaisesRegex(RuntimeError, 'uncheckpointed WAL'):
+                        storage.verify(backup)
+                    storage.checkpoint(backup)
+                    storage.verify(backup)
+                    with closing(sqlite3.connect(backup.as_uri() + '?mode=ro&immutable=1', uri=True)) as saved:
+                        self.assertEqual(
+                            saved.execute('SELECT COUNT(*) FROM orchestration_v2_projection_threads').fetchone()[0], 2
+                        )
+
+    def test_large_database_fast_verify_checks_header_size_schema_and_tables(self):
+        with tempfile.TemporaryDirectory() as directory:
+            db_path = Path(directory) / 'large.sqlite'
+            with closing(sqlite3.connect(db_path)) as db:
+                db.execute('CREATE TABLE orchestration_v2_projection_threads(thread_id TEXT PRIMARY KEY)')
+                db.execute("INSERT INTO orchestration_v2_projection_threads VALUES('t-1')")
+                db.commit()
+            with patch.object(storage, 'LARGE_DB_VERIFY_THRESHOLD', 0):
+                storage.verify(db_path)
+                # Truncating the file causes exact page_size*page_count check to fail.
+                raw = db_path.read_bytes()
+                truncated = Path(directory) / 'truncated.sqlite'
+                truncated.write_bytes(raw[:-512])
+                with self.assertRaisesRegex(RuntimeError, 'size mismatch'):
+                    storage.verify(truncated)
+                bad = Path(directory) / 'bad.sqlite'
+                bad.write_bytes(b'NOT_SQLITE' + b'\x00' * 4096)
+                with self.assertRaisesRegex(RuntimeError, 'header invalid'):
+                    storage.verify(bad)
+
+    def test_space_floor_env_override_enforces_10gib_hard_minimum(self):
+        with patch.dict(storage.os.environ, {'T3CODE_SPACE_FLOOR_GIB': '12'}):
+            self.assertEqual(storage.effective_floor(), 12 * 1024**3)
+        with patch.dict(storage.os.environ, {'T3CODE_SPACE_FLOOR_GIB': '4'}):
+            self.assertEqual(storage.effective_floor(), 10 * 1024**3)
+
 
 if __name__ == '__main__':
     unittest.main()
