@@ -260,6 +260,7 @@ import * as AntigravityUsage from "./provider/Drivers/AntigravityUsage.ts";
 import { MuseUsageHome } from "@t3tools/provider-muse/server";
 import * as CursorAccountReader from "@t3tools/provider-cursor/server/CursorAccountReader";
 import * as CursorUsageAccounts from "@t3tools/provider-cursor/server/CursorUsageAccounts";
+import * as ClientUsage from "./usage/ClientUsage.ts";
 import * as UsageService from "./usage/UsageService.ts";
 import * as ClaudeQuotaSampler from "./usage/ClaudeQuotaSampler.ts";
 import * as UsageResetCheck from "./usage/UsageResetCheck.ts";
@@ -980,6 +981,7 @@ const layerRuntimeDependencies = VoiceRuntime.layer.pipe(
     ),
   ),
   Layer.provideMerge(layerAuxiliarySessions),
+  Layer.provideMerge(ClientUsage.layer),
   Layer.provideMerge(layerRuntimeCoreDependencies),
   Layer.provideMerge(PreviewAutomationBroker.layer),
   Layer.provideMerge(layerUsage),
@@ -1027,6 +1029,7 @@ const layerMakeRoutes = Layer.mergeAll(
       Layer.provide(ServerHttp.layerApiBodyLimit),
     ),
     ServerHttp.layerOtlpTracesProxyRoute,
+    ServerHttp.layerClientUsageRoute,
     ServerHttp.layerLocalActivityRoute,
     ServerHttp.layerDesktopReadinessProofRoute,
     ServerHttp.layerAssetRoute,

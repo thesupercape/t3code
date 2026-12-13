@@ -311,6 +311,7 @@ import * as HostResources from "./resourceTelemetry/HostResources.ts";
 import * as AnalyticsService from "./telemetry/AnalyticsService.ts";
 import { commandFeatureUsage, featureUsage } from "./telemetry/FeatureUsage.ts";
 import type { TelemetryOwner } from "./telemetry/Identify.ts";
+import * as ClientUsage from "./usage/ClientUsage.ts";
 import * as UsageService from "./usage/UsageService.ts";
 import * as TraceDiagnostics from "./diagnostics/TraceDiagnostics.ts";
 import * as TriageService from "./triage/TriageService.ts";
@@ -2136,6 +2137,7 @@ export const layerWsRpc = (
               ),
               Effect.orElseSucceed(() => null),
             );
+      const clientUsage = yield* ClientUsage.ClientUsage;
       const usage = yield* UsageService.UsageService;
       const resetCheck = yield* UsageResetCheck.UsageResetCheck;
       const communityCheck = yield* UsageResetCheck.UsageCommunityCheck;
@@ -3789,6 +3791,7 @@ export const layerWsRpc = (
           processResourceMonitor.readHistory(input),
         [WS_METHODS.serverGetResourceTelemetryHistory]: (input) =>
           resourceTelemetry.readHistory(input),
+        [WS_METHODS.serverGetClientUsage]: (input) => clientUsage.read(input),
         [WS_METHODS.serverGetUsageSummary]: (input) => usage.readSummary(input),
         [WS_METHODS.serverGetUsageReport]: (input) => usage.readReport(input),
         [WS_METHODS.serverGetResetCheck]: () => resetCheck.read,

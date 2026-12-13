@@ -901,3 +901,42 @@ export class UsageReadError extends Schema.TaggedError<UsageReadError>()("UsageR
     return `Usage read failed (${this.reason}): ${this.detail}`;
   }
 }
+
+export const ClientUsageInput = Schema.Struct({
+  sinceDay: UsageDay,
+  untilDay: UsageDay,
+});
+export type ClientUsageInput = typeof ClientUsageInput.Type;
+
+const ClientUsageTotals = {
+  tokens: NonNegativeInt,
+  estimatedCostUsd: Schema.NullOr(Schema.Number),
+  chatCount: NonNegativeInt,
+  incompleteTurns: NonNegativeInt,
+  unpricedTokens: NonNegativeInt,
+};
+export const ClientUsageRow = Schema.Struct({
+  provider: Schema.String,
+  model: Schema.String,
+  billing: Schema.Literals(["Plan", "API key", "Unknown"]),
+  ...ClientUsageTotals,
+});
+export type ClientUsageRow = typeof ClientUsageRow.Type;
+
+export const ClientUsageSection = Schema.Struct({
+  projectId: Schema.NullOr(Schema.String),
+  sectionId: Schema.NullOr(Schema.String),
+  clientName: Schema.String,
+  ...ClientUsageTotals,
+  rows: Schema.Array(ClientUsageRow),
+});
+export type ClientUsageSection = typeof ClientUsageSection.Type;
+
+export const ClientUsageReport = Schema.Struct({
+  ...ClientUsageInput.fields,
+  timeZone: Schema.Literal("America/Chicago"),
+  ratesAsOf: UsageDay,
+  billingSource: Schema.Literal("current-provider-login"),
+  sections: Schema.Array(ClientUsageSection),
+});
+export type ClientUsageReport = typeof ClientUsageReport.Type;

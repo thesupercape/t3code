@@ -1,7 +1,10 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { EnvironmentId, ProviderInstanceId, USAGE_CONTRACT_VERSION } from "@t3tools/contracts";
 import { mergeUsage } from "@t3tools/shared/usageMerge";
-import type { Atom } from "effect/reactivity";
+import { Atom, AsyncResult } from "effect/reactivity";
+import { UsageDay } from "@t3tools/contracts";
+import { ClientUsagePage } from "./ClientUsagePage";
+import { serverEnvironment } from "../../state/server";
 import { StrictMode } from "react";
 import { act, render } from "../../../test/render";
 import { expect, it, vi } from "vite-plus/test";
@@ -263,4 +266,42 @@ it("keeps manual refresh busy until the already-running automatic check settles"
 
   await act(async () => finishRefresh());
   await expect.element(refreshButton()).toHaveAttribute("aria-busy", "false");
+});
+
+it("limits section exports to the chosen client and a full calendar month", async () => {
+  await using fixture = await setup();
+  const totals = {
+    chatCount: 1,
+    tokens: 1234,
+    estimatedCostUsd: 0.12,
+    incompleteTurns: 0,
+    unpricedTokens: 0,
+  };
+  const report = Atom.make(
+    AsyncResult.success({
+      sinceDay: UsageDay.make("2026-09-01"),
+      untilDay: UsageDay.make("2026-09-30"),
+      timeZone: "America/Chicago" as const,
+      ratesAsOf: UsageDay.make("2026-09-01"),
+      billingSource: "current-provider-login" as const,
+      sections: Array.from({ length: 57 }, (_, i) => ({
+        ...totals,
+        clientName: "Client " + i,
+        projectId: "p",
+        sectionId: String(i),
+        rows: [{ ...totals, billing: "Plan" as const, provider: "Codex", model: "gpt-6.2-sol" }],
+      })),
+    }),
+  );
+  using _query = vi.spyOn(serverEnvironment, "clientUsage").mockReturnValue(report);
+  await using screen = await render(
+    <RegistryContext.Provider value={appAtomRegistry}>
+      <ClientUsagePage environmentId={fixture.environmentId} projectId="p" sectionId="5" />
+    </RegistryContext.Provider>,
+  );
+  await expect.element(screen.getByText("Client 5", { exact: true })).toBeVisible();
+  await expect.element(screen.getByText("Client 4", { exact: true })).not.toBeInTheDocument();
+  await expect.element(screen.getByRole("button", { name: /Export CSV/ })).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "This week" }));
+  await expect.element(screen.getByRole("button", { name: /Export CSV/ })).not.toBeInTheDocument();
 });
