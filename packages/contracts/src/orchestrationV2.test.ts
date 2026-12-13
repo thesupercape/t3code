@@ -17,6 +17,7 @@ import {
 import {
   latestProviderTurnForAttempt,
   repositoryRewindCheckpoint,
+  OrchestrationV2AppThreadJson,
   OrchestrationV2ProviderCapabilities,
   OrchestrationV2ProviderThread,
   OrchestrationV2ProviderThreadJson,
@@ -30,6 +31,7 @@ import {
   withMessageSenderNote,
 } from "./orchestrationV2.ts";
 
+const encodeThread = Schema.encodeSync(OrchestrationV2AppThreadJson);
 const now = DateTime.makeUnsafe("2026-04-20T00:00:00.000Z");
 
 const decodeOrchestrationV2TurnItemJson = Schema.decodeUnknownSync(OrchestrationV2TurnItemJson);
@@ -448,6 +450,24 @@ describe("thread open stats", () => {
       settledAt: null,
       deletedAt: null,
     };
+    const decodeThread = Schema.decodeUnknownSync(OrchestrationV2AppThreadJson);
+    const old = decodeThread(shell);
+    expect(old.bookmarks).toBeUndefined();
+    const mark = {
+      messageId: "m1",
+      role: "user",
+      turnId: null,
+      createdAt: shell.createdAt,
+      start: 0,
+      text: "Review",
+      prefix: "",
+      suffix: "",
+    };
+    const saved = decodeThread({ ...shell, bookmarks: [mark] });
+    expect(decodeThread(encodeThread(saved))).toEqual({
+      ...old,
+      bookmarks: [mark],
+    });
     const decode = Schema.decodeUnknownSync(OrchestrationV2ThreadShellJson);
     expect(decode(shell)).toMatchObject({
       sectionId: null,

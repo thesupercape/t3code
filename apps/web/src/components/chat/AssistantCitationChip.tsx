@@ -1,3 +1,4 @@
+import { replySourceLabel } from "@t3tools/shared/composerContextReferences";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { AssistantCitation, ResponseContextRecord } from "@t3tools/contracts";
 import {
@@ -182,8 +183,12 @@ export function ResponseReplyCard({
       citation={record.citation}
       copyMarkdown={copyMarkdown}
       label={gt`Go to the response this replies to: ${{ label: record.label }}`}
-      title={record.subagents?.map((subagent) => subagent.title).join(", ")}
-      preview={flat(record.citation.text)}
+      title={
+        record.source
+          ? replySourceLabel(record.source)
+          : record.subagents?.map((subagent) => subagent.title).join(", ")
+      }
+      preview={<span className="block truncate">{flat(record.citation.text)}</span>}
       leading={leading}
       trailing={trailing}
     />

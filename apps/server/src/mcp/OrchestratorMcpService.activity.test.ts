@@ -174,6 +174,19 @@ it("readThread preserves caller access errors and matches shell status and lates
         instanceId: parentInstanceId,
         model: "gpt-5.4",
       }),
+      bookmarks: [
+        {
+          messageId: "earlier",
+          role: "user",
+          turnId: null,
+          createdAt: "2026-12-12T19:00:00Z",
+          start: 7,
+          text: "Second question",
+          prefix: "",
+          suffix: "",
+          note: "Needs an answer",
+        },
+      ],
       pullRequests: [
         pullRequestLink(1, "merged", false),
         pullRequestLink(2, "open", true),
@@ -251,6 +264,7 @@ it("readThread preserves caller access errors and matches shell status and lates
   await Effect.gen(function* () {
     const service = yield* OrchestratorMcpService.OrchestratorMcpService;
     const result = yield* service.readThread(makeScope(), { threadId: parentThreadId });
+    expect(result.thread.bookmarks).toEqual(projection.thread.bookmarks);
     expect(result.thread.status).toBe("running");
     expect(result.thread.latestRunId).toBe(activeRunId);
     expect(result.thread.activeRunId).toBe(activeRunId);

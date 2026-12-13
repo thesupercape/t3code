@@ -175,6 +175,10 @@ describe("V2 environment commands", () => {
       yield* updateThreadMetadata({ threadId: v2ThreadId, sectionId: null }).pipe(
         Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
       );
+      const bookmark = { remove: { messageId: MessageId.make("message"), start: 9 } };
+      yield* updateThreadMetadata({ threadId: v2ThreadId, bookmark }).pipe(
+        Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+      );
       for (const childrenExpanded of [true, false]) {
         yield* updateThreadMetadata({ threadId: v2ThreadId, childrenExpanded }).pipe(
           Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
@@ -189,6 +193,7 @@ describe("V2 environment commands", () => {
       expect(commands).toMatchObject([
         { type: "thread.metadata.update", sectionId: "client", sectionAssignment: "manual" },
         { type: "thread.metadata.update", sectionId: null, sectionAssignment: "manual" },
+        { type: "thread.metadata.update", bookmark },
         { type: "thread.metadata.update", childrenExpanded: true },
         { type: "thread.metadata.update", childrenExpanded: false },
       ]);

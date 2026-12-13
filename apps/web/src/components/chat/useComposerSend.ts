@@ -104,6 +104,7 @@ import {
   buildMessageContext,
   copyableAttachmentContextRecord,
   previewAnnotationContextReference,
+  replyWithCurrentNote,
   responseContextReference,
 } from "../../lib/composerContextRecords";
 import { environmentServerConfigsAtom, serverEnvironment } from "../../state/server";
@@ -132,6 +133,7 @@ import {
   retryAttachmentUpload,
   startAttachmentUpload,
 } from "../../lib/attachmentUploadQueue";
+import { environmentThreadDetails } from "../../state/threads";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import {
   countPreparingComposerImages,
@@ -203,6 +205,18 @@ function liveAttachmentCapabilities(
       ),
     }),
   };
+}
+
+function withBookmarkNote(reply: ResponseContextRecord | null) {
+  if (!reply?.source) return reply;
+  const { citation } = reply;
+  const bookmarks = appAtomRegistry.get(
+    environmentThreadDetails.quietThreadAtom({
+      environmentId: citation.environmentId,
+      threadId: citation.threadId,
+    }),
+  )?.projection.thread.bookmarks;
+  return replyWithCurrentNote(reply, bookmarks);
 }
 
 // The reply leads the message, so its card sits above the text it is about. Text that
@@ -725,6 +739,7 @@ export function useComposerSend(input: ComposerSendInput) {
             text: snapshot.messageText || ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
             context: buildMessageContext({
               ...snapshot,
+              replyTo: withBookmarkNote(replyTo),
               attachments: snapshot.attachments.map((attachment, index) => ({
                 attachment,
                 attachmentId: attachmentIds[index]!,
@@ -1156,7 +1171,7 @@ export function useComposerSend(input: ComposerSendInput) {
         previewAnnotations: composerPreviewAnnotationsSnapshot,
         threadContexts: composerThreadContextsSnapshot,
         environmentContexts: composerEnvironmentContextsSnapshot,
-        replyTo,
+        replyTo: withBookmarkNote(replyTo),
         attachments: composerAttachmentsSnapshot.map((attachment, index) => ({
           attachment,
           attachmentId: attachmentIds[index] ?? attachment.id,

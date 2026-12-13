@@ -5071,6 +5071,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         });
       }
     }
+    let bookmarks = thread.bookmarks;
+    if (command.type === "thread.metadata.update" && command.bookmark) {
+      const change = command.bookmark;
+      const key = "save" in change ? change.save : change.remove;
+      const remaining = (bookmarks ?? []).filter(
+        (mark) => mark.messageId !== key.messageId || mark.start !== key.start,
+      );
+      if ("save" in change && remaining.length >= 100) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: "Remove a bookmark before saving more than 100 in one thread.",
+        });
+      }
+      bookmarks = "save" in change ? [...remaining, change.save] : remaining;
+    }
     if (command.type === "thread.group.set") {
       const sameGroup = (group: ThreadGroup | null | undefined) =>
         group?.id === thread.group?.id && group?.name === thread.group?.name;
@@ -5867,13 +5883,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ...(workspaceChanged ? { branch: null, branchPullRequest: null, updatedAt: now } : {}),
           };
         case "thread.metadata.update": {
-          const expansionOnly =
-            command.childrenExpanded !== undefined &&
+          const layoutOnly =
+            (command.childrenExpanded !== undefined || command.bookmark !== undefined) &&
             Object.keys(command).every(
               (key) =>
                 key === "type" ||
                 key === "commandId" ||
                 key === "threadId" ||
+                key === "bookmark" ||
                 key === "childrenExpanded",
             );
           const previousRecovery =
@@ -5972,7 +5989,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   (command.title !== undefined && command.renameTitle === true)
                 ? { titleRegeneration: null }
                 : {}),
-            updatedAt: expansionOnly ? thread.updatedAt : now,
+            ...(bookmarks === undefined ? {} : { bookmarks }),
+            updatedAt: layoutOnly ? thread.updatedAt : now,
           };
         }
         case "thread.pull-request.link":

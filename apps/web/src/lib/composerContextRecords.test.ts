@@ -14,6 +14,8 @@ import {
   previewAnnotationContextRecord,
   previewAnnotationFromRecord,
   previewAnnotationTargetText,
+  replyWithCurrentNote,
+  responseContextRecord,
   resolveUserMessageContext,
   selectedMessageContextFragment,
   reviewCommentContextRecord,
@@ -57,6 +59,45 @@ const annotation: PreviewAnnotationPayload = {
 };
 
 describe("composerContextRecords", () => {
+  it("uses the latest note for the quoted passage and drops a deleted note", () => {
+    const source = { role: "user" as const, createdAt: "2026-12-12T19:00:00Z", turnId: null };
+    const mark = {
+      ...source,
+      messageId: MessageId.make("m"),
+      text: "second",
+      start: 12,
+      prefix: "",
+      suffix: "",
+    };
+    const reply = responseContextRecord({
+      source,
+      citation: {
+        version: 1,
+        environmentId: EnvironmentId.make("env"),
+        threadId: ThreadId.make("thread"),
+        messageId: mark.messageId,
+        text: mark.text,
+        start: 12,
+        end: 18,
+        prefix: "",
+        suffix: "",
+      },
+      subagents: [],
+    });
+    const saved = replyWithCurrentNote(reply, [
+      { ...mark, start: 0, note: "Whole message" },
+      { ...mark, note: "Second point" },
+    ]);
+    expect(saved.source?.note).toBe("Second point");
+    expect(replyWithCurrentNote(saved, [{ ...mark, note: "Changed" }]).source?.note).toBe(
+      "Changed",
+    );
+    expect(
+      replyWithCurrentNote(saved, [{ ...mark, start: 50, note: "Other passage" }]).source?.note,
+    ).toBeUndefined();
+    expect(replyWithCurrentNote(saved, []).source?.note).toBeUndefined();
+  });
+
   it("copies only ready or persisted server-side attachment IDs", () => {
     const environmentId = EnvironmentId.make("env");
     const image = {

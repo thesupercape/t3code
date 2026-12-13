@@ -104,6 +104,14 @@ before reloading. Mobile's offline queue has separate persistence.
 }
 ```
 
+## Reply to a message or save a passage
+
+On web and desktop, choose **Reply** below your message or the assistant’s response. To quote a passage, select the text first and choose the reply arrow in the selection toolbar. **Cancel reply** removes the quote without clearing your draft. After sending, click the quote to return to the source.
+
+Choose **Bookmark** in either place, add an optional note, and choose **Save bookmark**. Click a purple mark on the left to jump back. Open **Bookmarks** at the bottom left to see all saved passages in this thread, use **Reply to bookmark**, rename a note, or remove a bookmark.
+
+Bookmarks sync through the thread’s server. The agent in this thread can read the saved notes. Replies include the matching note and up to 300 characters of the passage, with the original time in US Central time.
+
 ## Quote an assistant response
 
 - **Web and desktop**: Select text in an assistant message or an expanded proposed plan and click **Cite** in the toolbar next to the selection. Click the pencil on the chip to add or edit a comment; click the chip to jump back to the source.

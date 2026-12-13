@@ -29,6 +29,7 @@ import type {
   ResponseContextRecord,
   ReviewCommentContextRecord,
   TerminalContextRecord,
+  ThreadBookmark,
   ThreadContextRecord,
   ThreadId,
 } from "@t3tools/contracts";
@@ -400,9 +401,21 @@ function responseContextLabel(text: string): string {
   return sanitizeComposerContextLabel(text.slice(0, end), "response");
 }
 
-/** One record per response, so replying to it again reuses the same reference. */
+export function replyWithCurrentNote(
+  reply: ResponseContextRecord,
+  bookmarks: readonly ThreadBookmark[] | undefined,
+): ResponseContextRecord {
+  if (!reply.source) return reply;
+  const matching = bookmarks?.filter((mark) => mark.messageId === reply.citation.messageId);
+  const mark =
+    matching?.find((mark) => mark.start === reply.citation.start) ??
+    matching?.find((mark) => mark.start === 0);
+  return { ...reply, source: { ...reply.source, note: mark?.note } };
+}
+
+/** Replies to separate passages of one message must stay distinct when copied together. */
 export function responseContextRecord(
-  input: Pick<ResponseContextRecord, "citation" | "itemId"> & {
+  input: Pick<ResponseContextRecord, "citation" | "itemId" | "source"> & {
     readonly subagents: ReadonlyArray<{
       readonly threadId: ThreadId;
       readonly title: string;
@@ -413,10 +426,16 @@ export function responseContextRecord(
   return {
     version: 1,
     kind: "response",
-    contextId: toKindScopedComposerContextId("response", input.citation.messageId),
+    contextId: toKindScopedComposerContextId(
+      "response",
+      input.source
+        ? `${input.citation.messageId}:${input.citation.start}`
+        : input.citation.messageId,
+    ),
     label: responseContextLabel(input.citation.text),
     citation: input.citation,
-    itemId: input.itemId,
+    ...(input.itemId ? { itemId: input.itemId } : {}),
+    ...(input.source ? { source: input.source } : {}),
     ...(input.subagents.length > 0
       ? {
           subagents: input.subagents.slice(0, 20).map(({ title, ...subagent }) => ({

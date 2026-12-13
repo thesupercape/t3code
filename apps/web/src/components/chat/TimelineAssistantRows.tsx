@@ -6,21 +6,20 @@ import {
   readAloudHighlightRoot,
 } from "../../speech/readAloudHighlight";
 import { shouldPreserveAssistantLineBreaks } from "@t3tools/shared/assistantInsights";
-import { MessageId, OTIS_THREAD_ID, type TurnItemId } from "@t3tools/contracts";
+import { MessageId, OTIS_THREAD_ID, TurnItemId } from "@t3tools/contracts";
 import { canForkProjectedAssistantItem } from "@t3tools/client-runtime/state/thread-workflows";
 import { agentWorkingDirectories } from "@t3tools/client-runtime/workspace-basename-lookup";
 import { T, useGT, useMessages } from "gt-react";
 import { use, useState } from "react";
 import { type ChatMessage } from "../../types";
 import ChatMarkdown from "../ChatMarkdown";
-import { GitForkIcon, ReplyIcon } from "lucide-react";
-import { captureAssistantMessageOpening } from "~/lib/assistantTextSelection";
-import { responseContextRecord } from "~/lib/composerContextRecords";
+import { GitForkIcon } from "lucide-react";
+import { MessageActions, assistantItemTarget } from "./ThreadBookmarks";
 import { Button } from "../ui/button";
 import { ProposedPlanCard } from "./ProposedPlanCard";
 import { HtmlRenderFrame } from "./HtmlRenderFrame";
 import { McpAppFrame } from "./McpAppFrame";
-import { readResponseSubagents, useAssistantMessageText } from "../../state/entities";
+import { useAssistantMessageText } from "../../state/entities";
 import { MessageCopyButton } from "./MessageCopyButton";
 import { MessageFeedbackButtons } from "./MessageFeedbackButtons";
 import { AssistantCitationSource } from "./AssistantCitationSource";
@@ -115,6 +114,11 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
             <AssistantStatusBadge status="interrupted" />
           </div>
         ) : null}
+        {!row.showAssistantMeta && !row.assistantMetaBelow && text.trim() ? (
+          <div className="flex gap-1 opacity-0 pointer-coarse:opacity-100 focus-within:opacity-100 group-hover/assistant:opacity-100">
+            <MessageActions message={row.message} itemId={row.projectedItem?.sourceItemId} />
+          </div>
+        ) : null}
         {row.showAssistantMeta ? (
           <AssistantMessageMeta
             className="mt-1.5"
@@ -161,6 +165,7 @@ export function SentMessageTimelineRow({
           onImageExpand={ctx.onImageExpand}
         />
       </AssistantCitationSource>
+      <MessageActions message={assistantItemTarget(row)} itemId={TurnItemId.make(row.id)} />
     </div>
   );
 }
@@ -283,9 +288,7 @@ function AssistantMessageMeta({
       {projectedItem?.item.type === "assistant_message" ? (
         <AssistantForkButton projectedItem={projectedItem} />
       ) : null}
-      {!message.streaming && projectedItem ? (
-        <AssistantReplyButton message={message} itemId={projectedItem.sourceItemId} />
-      ) : null}
+      <MessageActions message={message} itemId={projectedItem?.sourceItemId} />
       {!copyStreaming && message.text?.trim() && (
         <ReadAloudButton id={`${ctx.routeThreadKey}:${message.id}`} text={message.text} />
       )}
@@ -298,55 +301,6 @@ function AssistantMessageMeta({
         </SharedTooltipTrigger>
       )}
     </div>
-  );
-}
-
-function AssistantReplyButton({ message, itemId }: { message: ChatMessage; itemId: TurnItemId }) {
-  const ctx = use(TimelineRowCtx);
-  const gt = useGT();
-  const { threadRef, onReplyToResponse } = ctx;
-  if (!threadRef || !onReplyToResponse || !message.text.trim()) return null;
-
-  const reply = () => {
-    // The meta row can sit below trailing tool rows, so the message may be virtualized away.
-    const source = [
-      ...document.querySelectorAll<HTMLElement>("[data-assistant-citation-source]"),
-    ].find(
-      (element) =>
-        element.dataset.assistantCitationSource === message.id &&
-        element.dataset.assistantCitationThread === threadRef.threadId &&
-        element.dataset.assistantCitationEnvironment === threadRef.environmentId,
-    );
-    const opening = captureAssistantMessageOpening(source ?? null, message.text);
-    if (!opening) return;
-    onReplyToResponse(
-      responseContextRecord({
-        citation: { version: 1, ...threadRef, messageId: message.id, ...opening },
-        itemId,
-        subagents: readResponseSubagents(threadRef, itemId),
-      }),
-    );
-  };
-
-  return (
-    <SharedTooltipTrigger
-      render={
-        <Button
-          type="button"
-          size="xs"
-          variant="ghost-muted"
-          onClick={reply}
-          aria-label={gt`Reply to this response`}
-        />
-      }
-      label={
-        <>
-          <T>Reply to this response</T>
-        </>
-      }
-    >
-      <ReplyIcon className="size-3" />
-    </SharedTooltipTrigger>
   );
 }
 
@@ -404,6 +358,7 @@ export function ProposedPlanTimelineRow({
           listRef: ctx.listRef,
         }}
       />
+      <MessageActions message={assistantItemTarget(row)} itemId={TurnItemId.make(row.id)} />
     </div>
   );
 }

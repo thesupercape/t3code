@@ -23,12 +23,15 @@ import {
 } from "~/lib/selectionActions";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import { primaryServerKeybindingsAtom } from "~/state/server";
+import { SelectionActions } from "./ThreadBookmarks";
+import type { MessagesTimelineRow } from "./MessagesTimeline.logic";
 import { Button } from "../ui/button";
 import { usePortalContainer } from "../ui/portal-container";
 import { BackgroundThreadContext, HiddenThreadContext } from "./backgroundThread";
 
 export function AssistantSelectionToolbar({
   viewport,
+  rows,
   threadRef,
   onCite,
   getShortcutContext,
@@ -36,6 +39,7 @@ export function AssistantSelectionToolbar({
   readFromHere,
 }: {
   viewport: HTMLElement | null;
+  rows?: readonly MessagesTimelineRow[];
   threadRef: ScopedThreadRef;
   onCite?: (citation: AssistantCitation, sourceAnchor: AssistantCitationSourceAnchor) => boolean;
   getShortcutContext?: ((target?: EventTarget | null) => ShortcutMatchContext) | undefined;
@@ -277,6 +281,16 @@ export function AssistantSelectionToolbar({
             ? gt`Shorten selection`
             : gt({ context: "verb, button that quotes the selected text" })`Cite`}
         </Button>
+      ) : null}
+      {rows ? (
+        <SelectionActions
+          rows={rows}
+          citation={selection.citation}
+          dismiss={() => {
+            view.getSelection()?.removeAllRanges();
+            dismiss();
+          }}
+        />
       ) : null}
       {onAskInSideChat ? (
         <Button type="button" size="sm" variant="ghost" disabled={tooLong} onClick={askInSideChat}>
