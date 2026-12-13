@@ -2577,7 +2577,7 @@ it.effect("emits run_interrupt_result when superseded attempt still has a hard-s
         runId: ids.runId,
         signal: "interrupt-request",
       });
-    }).pipe(Effect.provide(IdAllocator.layer), Effect.provide(NodeCrypto.layer));
+    }).pipe(Effect.provide(IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layer))));
     assert.equal(written[0]?.parentItemId, expectedRequestId);
   }),
 );
