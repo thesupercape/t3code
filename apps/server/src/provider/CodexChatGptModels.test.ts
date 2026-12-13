@@ -78,18 +78,26 @@ it.effect(
         ],
       );
       assert.deepEqual(a[1]!.capabilities, native[0]!.capabilities);
-      assert.deepEqual(a[0]!.capabilities?.optionDescriptors, [
-        {
-          id: "reasoningEffort",
-          label: "Reasoning",
-          type: "select",
-          options: [
-            { id: "low", label: "Low", isDefault: true },
-            { id: "high", label: "High" },
-          ],
-          currentValue: "low",
-        },
-      ]);
+      const descriptors = a[0]!.capabilities?.optionDescriptors;
+      assert.equal(
+        descriptors?.find((option) => option.id === "computerControl")?.currentValue,
+        "chrome",
+      );
+      assert.deepEqual(
+        descriptors?.filter((option) => option.id === "reasoningEffort"),
+        [
+          {
+            id: "reasoningEffort",
+            label: "Reasoning",
+            type: "select",
+            options: [
+              { id: "low", label: "Low", isDefault: true },
+              { id: "high", label: "High" },
+            ],
+            currentValue: "low",
+          },
+        ],
+      );
       const b = yield* chatGptModels("account-b", native).pipe(
         Effect.provideService(HttpClient.HttpClient, http),
       );

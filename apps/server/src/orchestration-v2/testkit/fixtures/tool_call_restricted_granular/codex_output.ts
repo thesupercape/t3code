@@ -38,7 +38,8 @@ export function assertToolCallRestrictedGranularOutput(
   const approval = projection.turnItems.find((item) => item.type === "approval_request");
   assert.equal(
     approval?.prompt,
-    "1 proposed file change:\n" +
+    "add /home/replay-user/t3code/packages/effect-codex-app-server/.codex-probe-write-action.txt\n\n" +
+      "1 proposed file change:\n" +
       "ADD /home/replay-user/t3code/packages/effect-codex-app-server/.codex-probe-write-action.txt\n" +
       "\nChange 1 diff:\n" +
       "codex app-server approval fixture.\n\n",
