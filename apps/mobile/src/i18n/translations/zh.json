@@ -12441,14 +12441,38 @@
   "78b96e6088c4cb45": "从分组中移除",
   "e94e473de6830d10": "分组",
   "a65290b28738cfdc": "无法更新分组",
-  "fd27cb192580730f": [["count", "plural", { "other": [["count"], " 个会话无法更新"] }]],
+  "fd27cb192580730f": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["count"], " 个会话无法更新"]
+      }
+    ]
+  ],
   "c2cb29128044e0d2": "新建分组",
   "2cec26b48868bb17": "创建",
   "24f4b84c739c460f": ["要取消分组「", ["name"], "」吗？"],
   "3399ff8d8652ca56": "会话会留在当前列表中。",
   "4ae50f4e814f3569": "将一台机器上相关的会话与其他项目和机器的会话一起归拢在会话列表中。该机器上的智能体可以读取和更改分组。请为每台机器分别开启。长按会话可将其添加到分组，长按分组标题可重命名或取消分组。",
-  "47cd1f3aafc890ef": [["count", "plural", { "other": [["shown"], " 个会话"] }]],
-  "079c938b15263152": [["count", "plural", { "other": [["shown"], "个包含拉取请求的线程"] }]],
+  "47cd1f3aafc890ef": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["shown"], " 个会话"]
+      }
+    ]
+  ],
+  "079c938b15263152": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["shown"], "个包含拉取请求的线程"]
+      }
+    ]
+  ],
   "3e9a8eef15d24479": "显示分组中的会话。",
   "5de57696f3ecc2e5": "隐藏分组中的会话。",
   "1055bdbfa8f7525f": "同一分组的会话会列在一起，也可跨项目和机器。",
@@ -12939,7 +12963,6 @@
       }
     ]
   ],
-  "f2bd584dd919eea1": "技能和重复输入",
   "c33e2667518bac9c": "分区",
   "a14778c804935c5f": "所有分区",
   "9018db28320fe914": "无分区",
@@ -13009,5 +13032,75 @@
   ],
   "c868b348e6b2f4b0": "移出队列",
   "a8edc9a3b31cf829": "移出队列？",
-  "eaf3beb8101eccd9": "未选择任何选项"
+  "eaf3beb8101eccd9": "未选择任何选项",
+  "794c799ae95f95cd": "Unpriced",
+  "959dd05c05c898e6": "Could not read client usage.",
+  "72eb479e1711847c": ["Export CSV · ", ["month"]],
+  "c98d609b6b792cae": "Week",
+  "70626b45a7dfa95e": "Month",
+  "74cb31e5c045a10c": "Last month",
+  "7d8ffe2859155d11": "Custom",
+  "58ed033cca5d7eb0": "From",
+  "651bece0b20e1e0d": "Through",
+  "0881d693f331b4b3": "Could not export usage",
+  "0c0fc7038e41acb2": [
+    "Estimated API value at ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " standard rates. Billing is inferred from the current provider login. Actual charges may differ."
+  ],
+  "6748288358bea864": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " tokens ·",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
+  "5995a614086f3551": "1 chat",
+  "35de54f43fe453f8": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " chats"
+  ],
+  "586a42e27f9c68b2": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " partial or missing turns"
+  ],
+  "00684b5448bc3b84": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " tokens excluded from cost"
+  ],
+  "7a3e8582ea9a80ac": "From and through (YYYY-MM-DD)",
+  "19ee28684c1fef77": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " through ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " · Central time · Includes helpers"
+  ],
+  "0a57b828c886972f": "Select an environment.",
+  "c0a07a5632df9ce6": "Disconnected",
+  "fa5b5aa70d3a66eb": "Enter a valid date range.",
+  "151d877fa36fec00": "Hide client usage",
+  "7eb620a251c341a1": "Usage by client"
 }

@@ -87,9 +87,8 @@ export function MyClients({
       setFailed(!(await onChange(value)));
     } catch {
       setFailed(true);
-    } finally {
-      setPending(false);
     }
+    setPending(false);
   };
   const clientChoices = (clients: ClientRows["recent"]) => (
     <div className="today-pin-choices">

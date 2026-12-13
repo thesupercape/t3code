@@ -91,16 +91,16 @@ export function OtisButton({
       if (controller.signal.aborted) return;
       if (who === "otis" && result.available === false) {
         setOtisDestination(null);
-        return;
+      } else if (result.threadId) {
+        await onOpen(scopeThreadRef(environmentId, ThreadId.make(result.threadId)));
+      } else {
+        setError(gt`${name} could not be opened.`);
       }
-      if (!result.threadId) throw new Error(gt`${name} could not be opened.`);
-      await onOpen(scopeThreadRef(environmentId, ThreadId.make(result.threadId)));
     } catch (error) {
       if (!controller.signal.aborted)
         setError(error instanceof Error ? error.message : gt`${name} is unavailable.`);
-    } finally {
-      if (!controller.signal.aborted) setOpening(null);
     }
+    if (!controller.signal.aborted) setOpening(null);
   };
   const disabled = opening !== null || !environmentId;
   return (

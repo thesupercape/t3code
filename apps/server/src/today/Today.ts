@@ -32,7 +32,7 @@ const MILLIE = "https://millies-macbook-pro.taila26515.ts.net";
 type GatheredToday = { snapshot: TodaySnapshot; dragonWork: DragonWork };
 const todayByHome = new Map<string, { at: number; gathered: Promise<GatheredToday> }>();
 
-export function todayMachine() {
+function todayMachine() {
   const host = NodeOS.hostname().toLowerCase();
   const user = NodeOS.userInfo().username;
   if (host === "elora.local" && user === "christinesmith") return "Elora";
@@ -41,7 +41,7 @@ export function todayMachine() {
   return null;
 }
 
-export async function gatherToday(
+async function gatherToday(
   config: Pick<ServerConfig["Service"], "baseDir" | "stateDir" | "dbPath">,
   mac: "Elora" | "Millie",
   now: number,

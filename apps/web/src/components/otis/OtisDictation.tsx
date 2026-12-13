@@ -66,7 +66,7 @@ export function OtisDictation({
           onActiveChange(true);
           let lease: string | undefined;
           let microphone: ReturnType<typeof createBrowserAudio> | undefined;
-          try {
+          const capture = async () => {
             let text = await device.capture(controller.signal);
             if (controller.signal.aborted) return;
             if (text === null) {
@@ -96,25 +96,27 @@ export function OtisDictation({
               text = result.text ?? "";
             }
             if (!controller.signal.aborted && text?.trim()) onText(text.trim());
+          };
+          try {
+            await capture();
           } catch (error) {
             if (!controller.signal.aborted)
               setError(error instanceof Error ? error.message : gt`Dictation failed.`);
-          } finally {
-            microphone?.close();
-            if (audio.current === microphone) audio.current = null;
-            if (lease)
-              await requestSpeech(
-                environmentId,
-                { action: "release", sessionId: lease },
-                AbortSignal.timeout(30000),
-              ).catch(() => {});
-            if (abort.current === controller) {
-              preparing.current = false;
-              onActiveChange(false);
-              if (!controller.signal.aborted) {
-                setRecording(false);
-                setTranscribing(false);
-              }
+          }
+          microphone?.close();
+          if (audio.current === microphone) audio.current = null;
+          if (lease)
+            await requestSpeech(
+              environmentId,
+              { action: "release", sessionId: lease },
+              AbortSignal.timeout(30000),
+            ).catch(() => {});
+          if (abort.current === controller) {
+            preparing.current = false;
+            onActiveChange(false);
+            if (!controller.signal.aborted) {
+              setRecording(false);
+              setTranscribing(false);
             }
           }
         }}

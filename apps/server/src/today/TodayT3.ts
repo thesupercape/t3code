@@ -151,7 +151,7 @@ SELECT json_object(
 `;
 }
 
-export const EASTERN = "America/New_York";
+const EASTERN = "America/New_York";
 const localDay = new Intl.DateTimeFormat("en-CA", { timeZone: EASTERN });
 
 export function easternDay(at: number | Date) {
@@ -417,7 +417,7 @@ export const emptyEntry = {
   url: null,
 } as const;
 
-export function chatTarget(mac: Mac, threadId: string, messageId: string | null) {
+function chatTarget(mac: Mac, threadId: string, messageId: string | null) {
   return { environmentId: mac.environmentId, webOrigin: mac.webOrigin, threadId, messageId };
 }
 

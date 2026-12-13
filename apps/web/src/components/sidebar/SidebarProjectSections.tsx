@@ -523,14 +523,15 @@ export function SidebarProjectSections(props: SidebarProjectSectionsProps) {
             ((thread: EnvironmentThreadShell) => thread.settledOverride === "settled");
           const settled = group.threads.filter(isSettled);
           const active = group.threads.filter((thread) => !isSettled(thread));
-          const sectionRows = section
-            ? drafts.length > 0
+          const ordered =
+            section && drafts.length > 0
               ? sortSectionThreads(section, [...active, ...drafts])
-              : active
-            : [
-                ...active.filter((thread) => byThread.has(thread)),
-                ...active.filter((thread) => !byThread.has(thread)),
-              ];
+              : active;
+          const isWaiting = (row: EnvironmentThreadShell | SectionDraft) =>
+            !("draftId" in row) && byThread.has(row);
+          const sectionRows = waitingBySection.has(group.id)
+            ? [...ordered.filter(isWaiting), ...ordered.filter((row) => !isWaiting(row))]
+            : ordered;
           const reveal = revealed?.id === parent ? revealed : null;
           const revealChild = children.some(
             (child) => projectSectionDropId(projectRef, child.id) === revealed?.id,

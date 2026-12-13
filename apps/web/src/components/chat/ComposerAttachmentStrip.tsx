@@ -18,7 +18,7 @@ import {
   PlayIcon,
   XIcon,
 } from "lucide-react";
-import { type ComponentProps, type Ref, useLayoutEffect, useRef } from "react";
+import { type ComponentProps, useLayoutEffect, useRef } from "react";
 
 import {
   type ComposerFileAttachment,
@@ -743,30 +743,6 @@ export function ComposerQueuedAttachmentRow({
         </div>
       ))}
     </div>
-  );
-}
-
-// Kept outside the composer footer: on mobile the picker blurs the editor and the
-// footer unmounts, and a detached input never delivers its change event.
-export function ComposerAttachInput({
-  ref,
-  onPickFiles,
-}: {
-  readonly ref: Ref<HTMLInputElement>;
-  readonly onPickFiles: (files: File[]) => void;
-}) {
-  return (
-    <input
-      ref={ref}
-      type="file"
-      multiple
-      className="hidden"
-      onChange={(event) => {
-        const files = Array.from(event.currentTarget.files ?? []);
-        event.currentTarget.value = "";
-        onPickFiles(files);
-      }}
-    />
   );
 }
 

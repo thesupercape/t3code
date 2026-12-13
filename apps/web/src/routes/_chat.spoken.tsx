@@ -77,15 +77,12 @@ function EnvironmentRoom({ environmentId }: { environmentId: EnvironmentId }) {
       disabled={!allowed || !view.data?.writable || busy}
       send={async (action) => {
         setBusy(true);
-        try {
-          const result = await command({
-            environmentId,
-            input: { ...action, request_id: randomUUID() },
-          });
-          setError(result._tag !== "Success" || !result.value);
-        } finally {
-          setBusy(false);
-        }
+        const result = await command({
+          environmentId,
+          input: { ...action, request_id: randomUUID() },
+        });
+        setError(result._tag !== "Success" || !result.value);
+        setBusy(false);
       }}
     />
   );

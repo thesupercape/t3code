@@ -5,6 +5,7 @@ import type {
 } from "@t3tools/client-runtime/state/models";
 import { groupBy } from "effect/Array";
 import { useState } from "react";
+import { T, useGT } from "gt-react";
 import { Link } from "@tanstack/react-router";
 import { PauseIcon, PlayIcon, RepeatIcon, SkipForwardIcon } from "lucide-react";
 import type { WaitingOnYouEntry } from "../sidebar/waitingOnYou.logic";
@@ -26,6 +27,8 @@ export function SpokenPage(props: {
   insetTitle?: boolean;
   error?: string | undefined;
 }) {
+  const gt = useGT();
+  const labels = { Today: gt`Today`, Waiting: gt`Waiting`, "All saved": gt`All saved` };
   const [filter, setFilter] = useState<SpokenFilter>("Today");
   const { room, send, disabled } = props;
   const resume = room.paused || room.hold || !room.speaking;
@@ -54,7 +57,7 @@ export function SpokenPage(props: {
         <h1
           className={`mr-auto text-xl font-semibold ${props.insetTitle ? "pl-(--workspace-titlebar-control-size)" : ""}`}
         >
-          Spoken
+          <T>Spoken</T>
         </h1>
         <Button
           variant="outline"
@@ -63,7 +66,7 @@ export function SpokenPage(props: {
           aria-pressed={room.speaking}
           onClick={() => send({ action: "speaking", value: !room.speaking })}
         >
-          {room.speaking ? "Speaking on" : "Speaking off"}
+          {room.speaking ? gt`Speaking on` : gt`Speaking off`}
           <span
             aria-hidden="true"
             className={`flex h-3 w-5 items-center rounded-full bg-muted-foreground/30 px-0.5 ${room.speaking ? "justify-end text-success" : "text-muted-foreground"}`}
@@ -78,7 +81,7 @@ export function SpokenPage(props: {
           aria-pressed={room.hold}
           onClick={() => send({ action: "hold", value: !room.hold })}
         >
-          {room.hold ? "Release hold" : "Hold"}
+          {room.hold ? gt`Release hold` : gt`Hold`}
           <span
             aria-hidden="true"
             className={`flex h-3 w-5 items-center rounded-full bg-muted-foreground/30 px-0.5 ${room.hold ? "justify-end text-success" : "text-muted-foreground"}`}
@@ -96,8 +99,7 @@ export function SpokenPage(props: {
             onClick={() => setFilter(name)}
             className="min-h-11 border-b-2 border-transparent text-muted-foreground aria-pressed:border-current aria-pressed:text-foreground"
           >
-            {name}
-            {name === "Waiting" && ` ${count}`}
+            {name === "Waiting" ? gt`Waiting ${{ count }}` : labels[name]}
           </button>
         ))}
         <button
@@ -106,13 +108,13 @@ export function SpokenPage(props: {
           disabled={disabled}
           onClick={() => send({ action: "today" })}
         >
-          Replay today
+          <T>Replay today</T>
         </button>
       </nav>
       <div className="min-h-0 flex-1 overflow-auto px-3 py-2 sm:px-6">
         {count > 0 && (
           <h2 className="mt-3 text-xs font-semibold uppercase tracking-wide text-warning-foreground">
-            Needs you
+            <T>Needs you</T>
           </h2>
         )}
         {Array.from(
@@ -134,16 +136,16 @@ export function SpokenPage(props: {
             <strong className="block">{sectionName}</strong>
             {thread.title} ·
             {kind === "approval"
-              ? "Wants your OK"
+              ? gt`Wants your OK`
               : thread.source.pendingRuntimeRequest?.text
-                ? "Asks"
-                : "Asks you a question"}{" "}
+                ? gt`Asks`
+                : gt`Asks you a question`}{" "}
             {thread.source.pendingRuntimeRequest?.text}
           </Link>
         ))}
         {sections.size > 0 && (
           <h2 className="mt-5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-            {filter}
+            {labels[filter]}
           </h2>
         )}
         {Array.from(sections, ([section, cards]) => (
@@ -154,12 +156,12 @@ export function SpokenPage(props: {
         ))}
         {!sections.size && !count && (
           <p className="p-3 text-muted-foreground">
-            {filter === "Waiting" ? "Nothing waiting" : "No spoken lines"}
+            {filter === "Waiting" ? gt`Nothing waiting` : gt`No spoken lines`}
           </p>
         )}
         {props.earlier && (
           <Button variant="ghost" onClick={props.earlier}>
-            Show earlier messages
+            <T>Show earlier messages</T>
           </Button>
         )}
       </div>
@@ -175,11 +177,11 @@ export function SpokenPage(props: {
         <Button
           variant="ghost"
           disabled={disabled}
-          aria-label="Repeat this message"
+          aria-label={gt`Repeat this message`}
           onClick={() => send({ action: "repeat" })}
         >
           <RepeatIcon />
-          Repeat
+          <T>Repeat</T>
         </Button>
         <Button
           variant="ghost"
@@ -187,26 +189,24 @@ export function SpokenPage(props: {
           onClick={() => send({ action: resume ? "resume" : "pause" })}
         >
           {resume ? <PlayIcon /> : <PauseIcon />}
-          {resume ? "Resume" : "Pause"}
+          {resume ? gt`Resume` : gt`Pause`}
         </Button>
         <Button
           variant="ghost"
           disabled={disabled}
-          aria-label="Skip this message"
+          aria-label={gt`Skip this message`}
           onClick={() => send({ action: "skip" })}
         >
           <SkipForwardIcon />
-          Skip
+          <T>Skip</T>
         </Button>
         {room.paused && (
           <span className="text-xs text-muted-foreground">
-            Paused ·{" "}
-            {room.pending ?? room.messages.filter((line) => line.state === "pending").length} not
-            played yet
+            {gt`Paused · ${{ count: room.pending ?? room.messages.filter((line) => line.state === "pending").length }} not played yet`}
           </span>
         )}
         <span className="ml-auto text-xs text-muted-foreground">
-          {room.sink === "phone" ? "On your phone" : "At your desk"}
+          {room.sink === "phone" ? gt`On your phone` : gt`At your desk`}
         </span>
       </footer>
     </section>

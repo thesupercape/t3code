@@ -404,8 +404,8 @@ export function BookmarkRail({
   // Leave room for each touch target, including two passages from the same turn.
   const gap = Math.min(24, height / Math.max(1, marks.length - 1));
   const positions: number[] = [];
-  for (const [index, { turn }] of ordered.entries()) {
-    const desired = (resolveTimelineMinimapTopPercent(turn, items.length) / 100) * height;
+  for (const [index, entry] of ordered.entries()) {
+    const desired = (resolveTimelineMinimapTopPercent(entry.turn, items.length) / 100) * height;
     const minimum = (positions.at(-1) ?? -gap) + gap;
     const maximum = height - (marks.length - index - 1) * gap;
     positions.push(Math.min(Math.max(desired, minimum), maximum));

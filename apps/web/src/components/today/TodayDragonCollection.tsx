@@ -101,9 +101,8 @@ export function TodayDragonCollection({
       setFailed(!(await onSelect(id)));
     } catch {
       setFailed(true);
-    } finally {
-      setPending(false);
     }
+    setPending(false);
   };
 
   return (
