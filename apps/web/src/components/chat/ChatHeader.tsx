@@ -1,5 +1,6 @@
 import {
   AuthOrchestrationOperateScope,
+  ORLA_THREAD_ID,
   type EnvironmentId,
   type ScopedThreadRef,
   type ThreadId,
@@ -118,9 +119,11 @@ export const ChatHeader = memo(function ChatHeader({
   const parentSection = activeProject?.sections?.find(
     (section) => section.id === activeSection?.parentSectionId,
   );
-  const connectClient = activeSection
-    ? connectClientForSection(activeProject?.sections ?? [], activeSection.id)
-    : null;
+  const isOrlaThread = activeThreadId === ORLA_THREAD_ID;
+  const connectClient =
+    !isOrlaThread && activeSection
+      ? connectClientForSection(activeProject?.sections ?? [], activeSection.id)
+      : null;
   const interfaceFont = useClientSettings((settings) => settings.fontFamilySans);
   const breadcrumbContainerRef = useRef<HTMLDivElement>(null);
   const [collapseParentTitle, setCollapseParentTitle] = useState(false);
@@ -476,7 +479,7 @@ export const ChatHeader = memo(function ChatHeader({
           </Button>
         </div>
       ) : null}
-      {connectClient || isServerThread ? (
+      {!isOrlaThread && (connectClient || isServerThread) ? (
         <div className="flex shrink-0 items-center gap-1">
           {connectClient ? <SeeInConnectButton client={connectClient} /> : null}
           {isServerThread ? (
