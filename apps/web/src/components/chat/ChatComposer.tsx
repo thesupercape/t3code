@@ -143,7 +143,7 @@ import {
 import { buildDraftThreadRouteParams, buildThreadRouteParams } from "../../threadRoutes";
 import { ComposerStashBadge } from "./ComposerStashBadge";
 import { ComposerStashMenu } from "./ComposerStashMenu";
-import { ComposerEmojiPicker } from "./ComposerEmojiPicker";
+import { ComposerEmojiAndBookmark } from "./ReadingBookmark";
 import { rememberComposerEmoji } from "./composerEmoji";
 import { useComposerTriggerState } from "./useComposerTriggerState";
 import { useComposerMenuItems } from "./useComposerMenuItems";
@@ -4485,7 +4485,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     (emoji: string) => composerEditorRef.current?.insertTextAtSelection(emoji) ?? false,
   );
   const composerEmojiButton = !isComposerCollapsedMobile && !isChoiceOnlyPendingQuestion && (
-    <ComposerEmojiPicker
+    <ComposerEmojiAndBookmark
       key={composerDraftTargetKey}
       disabled={speechInput.freezesEditor || projectSelectionRequired || activePendingIsResponding}
       onInsert={insertComposerEmoji}

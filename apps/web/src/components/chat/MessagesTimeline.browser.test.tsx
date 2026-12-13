@@ -61,6 +61,9 @@ import { environmentThreadDetails } from "../../state/threads";
 import { act, fakeTimers, render, stubGlobal } from "../../../test/render";
 import { RevertConfirmHost, openRevertConfirm } from "./ChatOverlayHosts";
 import { MessagesTimeline } from "./MessagesTimeline";
+import { ComposerEmojiAndBookmark, ReadingBookmarkProvider } from "./ReadingBookmark";
+import { readingBookmarkStorageKey } from "./readingBookmark.logic";
+import { TooltipProvider } from "../ui/tooltip";
 import { ScrollToEndButton } from "./TimelineOverlays";
 import { useTimelineFollow } from "./useTimelineFollow";
 import { resolveTimelineIsAtEnd } from "./MessagesTimeline.logic";
@@ -1196,6 +1199,197 @@ describe("MessagesTimeline messages", () => {
     expect(Math.abs(viewport.scrollTop - scrollTop)).toBeLessThanOrEqual(1);
     expect(Math.abs(header().getBoundingClientRect().top - headerTop)).toBeLessThanOrEqual(1);
   });
+});
+
+it("sets, moves, restores, and clears a reading bookmark at the exact timeline position", async () => {
+  const props = baseProps();
+  const threadKey = props.routeThreadKey;
+  const storageKey = readingBookmarkStorageKey(threadKey);
+  onTestFinished(() => localStorage.removeItem(storageKey));
+  const entries = [
+    message("Before the long reply", {}, "reading-user"),
+    message(
+      Array.from({ length: 85 }, (_, i) => `Paragraph ${i} in the long reply.`).join("\n\n"),
+      { role: "assistant" },
+      "reading-long",
+    ),
+    ...Array.from({ length: 145 }, (_, i) => message(`Later message ${i}`, {}, `later-${i}`)),
+  ];
+  const ui = (thread = threadKey, key = "first") => (
+    <ReadingBookmarkProvider key={key} threadKey={thread}>
+      <div className="h-[430px] min-h-0">
+        <MessagesTimeline
+          {...props}
+          routeThreadKey={thread}
+          liveFollowEnabled={false}
+          timelineEntries={entries}
+        />
+      </div>
+      <TooltipProvider>
+        <div className="@container/composer-surface flex items-center gap-1">
+          <ComposerEmojiAndBookmark disabled={false} onInsert={() => true} />
+        </div>
+      </TooltipProvider>
+    </ReadingBookmarkProvider>
+  );
+  await using screen = await renderElement(ui());
+  const scroll = () => props.listRef.current!.getScrollableNode()!;
+  const row = (id: string) =>
+    screen.container.querySelector<HTMLElement>(`[data-message-id="${id}"]`);
+  const line = () => screen.container.querySelector<HTMLElement>("[data-reading-bookmark-marker]");
+  const align = async (offset: number) => {
+    await vi.waitFor(() => {
+      const target = row("reading-long")!;
+      scroll().scrollTop +=
+        target.getBoundingClientRect().top - scroll().getBoundingClientRect().top + offset;
+      expect(
+        Math.abs(
+          target.getBoundingClientRect().top + offset - scroll().getBoundingClientRect().top,
+        ),
+      ).toBeLessThan(2);
+    });
+  };
+  const expectLineAtTop = () =>
+    vi.waitFor(
+      () => {
+        expect(line()?.textContent).toContain("Left off here");
+        expect(
+          Math.abs(line()!.getBoundingClientRect().top - scroll().getBoundingClientRect().top),
+        ).toBeLessThan(2);
+      },
+      { timeout: 4000 },
+    );
+
+  await vi.waitFor(() => expect(scroll().scrollTop).toBeGreaterThan(0));
+  await props.listRef.current!.scrollToIndex({ index: 1, animated: false });
+  await align(296);
+  const save = screen.button("Bookmark where you left off");
+  expect(screen.button("Emoji").nextElementSibling?.contains(save)).toBe(true);
+  await click(save);
+  expect(screen.text()).toContain("Bookmarked");
+  const initial = JSON.parse(localStorage.getItem(storageKey)!);
+  expect(initial.rowId).toBe("entry-reading-long");
+  expect(initial.offset).toBeCloseTo(296, 0);
+  expect(screen.button("Emoji").nextElementSibling?.contains(screen.button("Go to bookmark"))).toBe(
+    true,
+  );
+  await expectLineAtTop();
+
+  scroll().scrollTop = scroll().scrollHeight;
+  await vi.waitFor(() => {
+    const bookmarkLine = line();
+    expect(
+      bookmarkLine === null ||
+        bookmarkLine.getBoundingClientRect().top < scroll().getBoundingClientRect().top,
+    ).toBe(true);
+  });
+  await click(screen.button("Go to bookmark"));
+  await expectLineAtTop();
+
+  await align(605);
+  await click(screen.button("Move bookmark here"));
+  expect(JSON.parse(localStorage.getItem(storageKey)!).offset).toBeCloseTo(605, 0);
+
+  await screen.rerender(ui(`${threadKey}-other`));
+  expect(screen.buttons("Go to bookmark")).toHaveLength(0);
+  screen.container.style.width = "360px";
+  await screen.rerender(ui(threadKey, "fresh-mount"));
+  await vi.waitFor(() => expect(scroll().scrollTop).toBeGreaterThan(0));
+  const compactJump = screen.button("Go to bookmark");
+  expect(getComputedStyle(compactJump.querySelector("span")!).display).toBe("none");
+  scroll().scrollTop = scroll().scrollHeight;
+  await click(compactJump);
+  await expectLineAtTop();
+  expect(
+    line()!.getBoundingClientRect().top - row("reading-long")!.getBoundingClientRect().top,
+  ).toBeCloseTo(605, 0);
+
+  await click(screen.button("Clear bookmark"));
+  expect(localStorage.getItem(storageKey)).toBeNull();
+  expect(line()).toBeNull();
+
+  await props.listRef.current!.scrollToIndex({ index: 0, animated: false });
+  const userRow = row("reading-user")!;
+  await userEvent.hover(userRow);
+  const topAction = userRow.parentElement!.querySelector<HTMLElement>(
+    'button[aria-label="Bookmark here"]',
+  )!;
+  expect(topAction.getBoundingClientRect().top).toBe(userRow.getBoundingClientRect().top);
+  expect(
+    row("reading-long")?.parentElement?.querySelector('button[aria-label="Bookmark here"]'),
+  ).not.toBeNull();
+  await click(topAction);
+  expect(JSON.parse(localStorage.getItem(storageKey)!)).toMatchObject({
+    rowId: "entry-reading-user",
+    offset: 0,
+  });
+  line()!.querySelector<HTMLButtonElement>('button[aria-label="Clear reading bookmark"]')!.focus();
+  await click(screen.button("Clear reading bookmark"));
+  expect(localStorage.getItem(storageKey)).toBeNull();
+  expect(screen.buttons("Bookmark where you left off")).toHaveLength(1);
+});
+
+it("loads the saved reading bookmark's history before jumping", async () => {
+  const props = baseProps();
+  const threadKey = props.routeThreadKey;
+  const key = readingBookmarkStorageKey(threadKey);
+  const saved = message("A reply in older history", { role: "assistant" }, "older-reply");
+  const current = message("Recent message", {}, "recent");
+  localStorage.setItem(
+    key,
+    JSON.stringify({
+      rowId: saved.id,
+      entryId: saved.id,
+      offset: 0,
+      scrollTop: 0,
+    }),
+  );
+  onTestFinished(() => localStorage.removeItem(key));
+
+  const loadEarlier = vi.fn();
+  function Timeline() {
+    const [entries, setEntries] = useState([current]);
+    return (
+      <ReadingBookmarkProvider threadKey={threadKey}>
+        <div className="h-80">
+          <MessagesTimeline
+            {...props}
+            timelineEntries={entries}
+            contentInsetEndAdjustment={400}
+            liveFollowEnabled={false}
+            historyControls={{
+              hasMoreHistory: true,
+              loading: false,
+              error: null,
+              onLoadEarlier: async (entryId) => {
+                loadEarlier(entryId);
+                setEntries([saved, current]);
+              },
+            }}
+          />
+        </div>
+        <TooltipProvider>
+          <ComposerEmojiAndBookmark disabled={false} onInsert={() => true} />
+        </TooltipProvider>
+      </ReadingBookmarkProvider>
+    );
+  }
+
+  await using screen = await renderElement(<Timeline />);
+  expect(screen.container.querySelector("[data-reading-bookmark-marker]")).toBeNull();
+  await click(screen.button("Go to bookmark"));
+  expect(loadEarlier).toHaveBeenCalledExactlyOnceWith(saved.id);
+  await vi.waitFor(
+    () => {
+      const marker = screen.container.querySelector("[data-reading-bookmark-marker]");
+      const viewport = props.listRef.current!.getScrollableNode()!;
+      expect(marker?.textContent).toContain("Left off here");
+      expect(
+        Math.abs(marker!.getBoundingClientRect().top - viewport.getBoundingClientRect().top),
+      ).toBeLessThan(2);
+    },
+    { timeout: 4000 },
+  );
 });
 
 it("opens a message outside the rendered window and consumes the link", async () => {

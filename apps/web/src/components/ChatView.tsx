@@ -50,6 +50,7 @@ import { type TerminalLaunchContext, useChatTerminalActions } from "./chat/useCh
 import { useComposerSend } from "./chat/useComposerSend";
 import { useComposerResume } from "./chat/useComposerResume";
 import { ThreadFind, ThreadFindCanvas } from "./chat/ThreadFindProvider";
+import { ReadingBookmarkProvider } from "./chat/ReadingBookmark";
 import { closeThreadFindIn, openThreadFind, useThreadFindOpen } from "./chat/threadFindStore";
 import { THREAD_FIND_BAR_RESERVED_HEIGHT } from "./chat/ThreadFindBar";
 import { useUsageLimitRecoveryBannerItem } from "./chat/UsageLimitRecoveryBanner";
@@ -747,8 +748,8 @@ export default function ChatView(props: ChatViewProps) {
       loading: serverThreadHistory.loading,
       error: serverThreadHistory.error,
       gaps: historyGaps,
-      onLoadEarlier: (throughEntryId, runId) => {
-        void loadEarlierThreadHistory({
+      onLoadEarlier: (throughEntryId, runId) =>
+        loadEarlierThreadHistory({
           environmentId: routeThreadDetailRef.environmentId,
           input: {
             threadId: routeThreadDetailRef.threadId,
@@ -756,8 +757,7 @@ export default function ChatView(props: ChatViewProps) {
             ...(throughEntryId === undefined ? {} : { throughEntryId, detach: true }),
             ...(runId === undefined ? {} : { runId }),
           },
-        });
-      },
+        }),
       onLoadGap: (gapSeamItemId) =>
         loadEarlierThreadHistory({
           environmentId: routeThreadDetailRef.environmentId,
@@ -4878,7 +4878,11 @@ export default function ChatView(props: ChatViewProps) {
       checkpoints={serverProjection?.checkpoints}
       checkpointScopes={serverProjection?.checkpointScopes}
     >
-      <OtisChromeHost value={otisHost}>{content}</OtisChromeHost>
+      <OtisChromeHost value={otisHost}>
+        <ReadingBookmarkProvider threadKey={displayedTimelineKey}>
+          {content}
+        </ReadingBookmarkProvider>
+      </OtisChromeHost>
     </FileMetadataThreadProvider>
   );
 }

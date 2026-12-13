@@ -60,6 +60,7 @@ import {
   useLayoutEffect,
   useEffect,
   useEffectEvent,
+  useImperativeHandle,
   useRef,
   useState,
   type ReactNode,
@@ -126,6 +127,8 @@ import { TimelineSystemDivider } from "./TimelineSystemDivider";
 
 import { forwardWheelToTimeline } from "./timelineMinimapWheel";
 import { BookmarkRail, ThreadBookmarks } from "./ThreadBookmarks";
+import { ReadingBookmarkContext, ReadingBookmarkRow } from "./ReadingBookmark";
+import { captureReadingBookmark, type ReadingBookmark } from "./readingBookmark.logic";
 import { TimelineMinimap } from "./TimelineMinimap";
 import {
   type TimelineRowSharedState,
@@ -250,7 +253,10 @@ export interface MessagesTimelineHistoryControls {
   readonly hasMoreHistory: boolean;
   readonly loading: boolean;
   readonly error: string | null;
-  readonly onLoadEarlier: (throughEntryId?: string, runId?: RunId | null) => void;
+  readonly onLoadEarlier: (
+    throughEntryId?: string,
+    runId?: RunId | null,
+  ) => Promise<unknown> | void;
   readonly gaps?: ReadonlyArray<ThreadHistoryGapSeam>;
   readonly onLoadGap?: (seamItemId: string) => Promise<unknown>;
 }
@@ -493,6 +499,26 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const contentInsetEndAdjustment =
     previewEndInset == null ? composerInsetEnd : Math.max(composerInsetEnd, previewEndInset);
   const listIdentityKey = displayThreadKey ?? routeThreadKey;
+  const readingBookmark = use(ReadingBookmarkContext);
+  const readingTimeline =
+    readingBookmark?.threadKey === listIdentityKey ? readingBookmark.timeline : null;
+  const [bookmarkJump, setBookmarkJump] = useState<{
+    threadKey: string;
+    spot: ReadingBookmark;
+    id: symbol;
+    loading: boolean;
+  } | null>(null);
+  const savedReadingSpot = readingBookmark?.bookmark;
+  const pendingBookmarkJump =
+    savedReadingSpot &&
+    bookmarkJump?.threadKey === listIdentityKey &&
+    bookmarkJump.spot.rowId === savedReadingSpot.rowId &&
+    bookmarkJump.spot.offset === savedReadingSpot.offset &&
+    bookmarkJump.spot.scrollTop === savedReadingSpot.scrollTop
+      ? bookmarkJump
+      : null;
+  const [expandedBookmarkJump, setExpandedBookmarkJump] = useState<symbol | null>(null);
+  const completedBookmarkJump = useRef<symbol | null>(null);
   // LegendList keys its WeakMap size cache by keyExtractor; a per-mount instance lets
   // unmounted timelines and their detached DOM be collected.
   const [keyExtractor] = useState(createTimelineKeyExtractor);
@@ -715,6 +741,30 @@ const ConversationTimeline = memo(function ConversationTimeline({
       );
     }
   }
+  const bookmarkEntry =
+    pendingBookmarkJump && expandedBookmarkJump !== pendingBookmarkJump.id
+      ? timelineEntries.find((entry) => entry.id === pendingBookmarkJump.spot.entryId)
+      : undefined;
+  if (bookmarkEntry) {
+    setExpandedBookmarkJump(pendingBookmarkJump?.id ?? null);
+    const runId = (
+      findFoldRunIds ??
+      timelineTurnFoldRunIdsByEntryId({
+        timelineEntries,
+        latestRun,
+        runningRunId,
+        isWorking,
+        runlessWorkActive,
+        toolCallVisibility,
+        revealedMessageId,
+      })
+    ).get(bookmarkEntry.id);
+    if (runId) setExpandedRunIds((previous) => new Set(previous).add(runId));
+    if (bookmarkEntry.attempt?.status === "superseded") {
+      const attemptId = bookmarkEntry.attempt.id;
+      setExpandedAttemptIds((previous) => new Set(previous).add(attemptId));
+    }
+  }
   const visibleExpandedRunIds =
     !activeFindRunId || paintedExpandedRunIds.has(activeFindRunId)
       ? paintedExpandedRunIds
@@ -849,6 +899,87 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const listOpenedOn = nextOpening.mounted ? nextOpening.identity : null;
   const viewportRef = useRef<TimelineViewport | null>(null);
   const navigateTimeline = () => viewportRef.current?.navigate({ releasesFollow: true });
+  const bookmarkNavigation = useRef(0);
+  const isCurrentReadingJump = useStableCallback(
+    (navigation: number, threadKey: string) =>
+      bookmarkNavigation.current === navigation && listIdentityKey === threadKey,
+  );
+  const scrollToReadingBookmark = useStableCallback((spot: ReadingBookmark, index: number) => {
+    const list = listRef.current;
+    const viewport = list?.getScrollableNode();
+    if (!list || !viewport) return;
+    navigateTimeline();
+    const navigation = ++bookmarkNavigation.current;
+    if (index < 0) {
+      void list.scrollToOffset({ offset: spot.scrollTop, animated: !prefersReducedMotion });
+      return;
+    }
+    void list
+      .scrollToIndex({ index, viewOffset: -spot.offset, animated: !prefersReducedMotion })
+      .then(() => {
+        if (!isCurrentReadingJump(navigation, listIdentityKey)) return;
+        const row = viewport.querySelector(
+          `[data-timeline-row-id="${CSS.escape(spot.rowId ?? "")}"]`,
+        );
+        const marker = row?.parentElement?.querySelector<HTMLElement>(
+          "[data-reading-bookmark-marker]",
+        );
+        if (!marker) return;
+        // The measured DOM includes history seams and the marker's clamp if a row shrank.
+        viewport.scrollTop +=
+          marker.getBoundingClientRect().top -
+          viewport.getBoundingClientRect().top -
+          viewport.clientTop;
+        if (!prefersReducedMotion) {
+          marker.animate([{ opacity: 0.45 }, { opacity: 1 }], {
+            duration: 650,
+            iterations: 2,
+            direction: "alternate-reverse",
+          });
+        }
+      });
+  });
+  useImperativeHandle(readingTimeline, () => ({
+    capture: (rowId) => {
+      const viewport = listRef.current?.getScrollableNode();
+      if (!viewport || rows.length === 0) return null;
+      return captureReadingBookmark(viewport, rowId, (id) => {
+        const row = rows.find((candidate) => candidate.id === id);
+        return row?.kind === "assistant-meta" ? row.message.id : id;
+      });
+    },
+    jump: (spot) => {
+      const index = rows.findIndex((row) => row.id === spot.rowId);
+      if (index >= 0 || spot.entryId === null) {
+        setBookmarkJump(null);
+        scrollToReadingBookmark(spot, index);
+        return;
+      }
+      const id = Symbol();
+      const needsHistory =
+        historyControls !== undefined &&
+        !timelineEntries.some((entry) => entry.id === spot.entryId);
+      setBookmarkJump({ threadKey: listIdentityKey, spot, id, loading: needsHistory });
+      if (needsHistory) {
+        const finish = () => {
+          setBookmarkJump((current) =>
+            current?.id === id ? { ...current, loading: false } : current,
+          );
+        };
+        void Promise.resolve(historyControls.onLoadEarlier(spot.entryId)).then(finish, finish);
+      }
+    },
+  }));
+  const bookmarkJumpIndex = pendingBookmarkJump
+    ? rows.findIndex((row) => row.id === pendingBookmarkJump.spot.rowId)
+    : -1;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Waits for virtualized rows revealed by a fold or a history load.
+  useLayoutEffect(() => {
+    if (!pendingBookmarkJump || completedBookmarkJump.current === pendingBookmarkJump.id) return;
+    if (pendingBookmarkJump.loading && bookmarkJumpIndex < 0) return;
+    completedBookmarkJump.current = pendingBookmarkJump.id;
+    scrollToReadingBookmark(pendingBookmarkJump.spot, bookmarkJumpIndex);
+  }, [pendingBookmarkJump, bookmarkJumpIndex, scrollToReadingBookmark]);
   const restoreReady = restoringThreadPosition && rows.length > 0;
   // Z: syncs LegendList's scroll position with which thread it shows. The list
   // is not keyed per thread and reports no "new data" event, and the restore
@@ -1659,9 +1790,19 @@ const ConversationTimeline = memo(function ConversationTimeline({
         <div
           ref={observeLaneWidth}
           // An HTML preview can run wider than this lane, which stays the chat column's width.
-          className={cn("chat-content-lane", item.kind !== "html-render" && "overflow-x-clip")}
+          className={cn(
+            "chat-content-lane",
+            item.kind !== "html-render" && "overflow-x-clip",
+            readingTimeline && "group/reading-row relative",
+          )}
           data-timeline-root="true"
         >
+          {readingTimeline ? (
+            <ReadingBookmarkRow
+              rowId={item.id}
+              canBookmark={isMessageRow(item) || item.kind === "sent-message"}
+            />
+          ) : null}
           <AudioPreviewUnmountContext value={onAudioUnmount}>
             <TimelineRowContent row={item} />
           </AudioPreviewUnmountContext>
