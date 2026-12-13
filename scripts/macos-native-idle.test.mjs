@@ -1,7 +1,8 @@
-import * as NodeTest from "node:test";
 import * as NodeAssert from "node:assert/strict";
 import * as NodeEvents from "node:events";
 import * as native from "./macos-native-idle.mjs";
+
+const NodeTest = process.env.VITEST ? await import("vite-plus/test") : await import("node:test");
 const { proveNativeIdle, sourceKinds } = native;
 
 const bindings = [{ thread_id: "t3", native_id: "native" }];

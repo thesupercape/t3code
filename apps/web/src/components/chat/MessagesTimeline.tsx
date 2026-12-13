@@ -1753,7 +1753,6 @@ const ConversationTimeline = memo(function ConversationTimeline({
             data-thread-find-highlights={findActive ? "" : undefined}
           >
             <ThreadBookmarks
-              key={routeThreadKey}
               thread={citationThreadRef}
               composerInset={minimapHasPersistentGutter ? 0 : composerInsetEnd}
               reply={canOperateThread ? onReplyToResponse : undefined}

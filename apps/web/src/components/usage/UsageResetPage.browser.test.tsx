@@ -221,7 +221,7 @@ describe("Limits page", () => {
     }));
     // The modal and links are mocked; no router timers are needed here.
     await using _screen = await render(<UsageResetPage />, { router: false });
-    await act(async () => vi.advanceTimersByTimeAsync(60_000));
+    await act(() => vi.advanceTimersByTime(60_000));
     expect(historyRefresh).toHaveBeenCalledTimes(1);
     expect(costRefresh).toHaveBeenCalledTimes(1);
     expect(costRefresh.mock.lastCall?.[0].quotaIntervals).toEqual([
@@ -280,10 +280,10 @@ describe("Limits page", () => {
     // The modal and links are mocked; no router timers are needed here.
     await using _screen = await render(<UsageResetPage />, { router: false });
     try {
-      await act(async () => vi.advanceTimersByTimeAsync(60_000));
+      await act(() => vi.advanceTimersByTime(60_000));
       expect(historyRefresh).toHaveBeenCalledTimes(1);
       expect(costRefresh).toHaveBeenCalledTimes(1);
-      await act(async () => vi.advanceTimersByTimeAsync(60_000));
+      await act(() => vi.advanceTimersByTime(60_000));
       expect(historyRefresh).toHaveBeenCalledTimes(2);
       expect(costRefresh).toHaveBeenCalledTimes(1);
       await act(async () => finishFirstCostScan([]));
@@ -379,7 +379,7 @@ describe("Limits page", () => {
     const container = screen.container;
     expect(container.textContent).toContain("Reading saved limits");
     expect(container.textContent).not.toContain("Not recorded");
-    await act(async () => vi.advanceTimersByTimeAsync(15_000));
+    await act(() => vi.advanceTimersByTime(15_000));
     expect(container.textContent).toContain("Saved readings are taking longer than expected");
     expect(container.textContent).not.toContain("Reading saved limits");
   });

@@ -1,15 +1,26 @@
 import * as NodeAssert from "node:assert/strict";
-import * as NodeTest from "node:test";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { runAcceptanceWithDeadline } from "./otis-call-deadline.mjs";
 
+const NodeTest = process.env.VITEST ? await import("vite-plus/test") : await import("node:test");
+
+function timeoutClock(context) {
+  if (context.mock) {
+    context.mock.timers.enable({ apis: ["setTimeout"] });
+    return (ms) => context.mock.timers.tick(ms);
+  }
+  NodeTest.vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  context.onTestFinished(() => NodeTest.vi.useRealTimers());
+  return (ms) => NodeTest.vi.advanceTimersByTime(ms);
+}
+
 for (const atDeadline of [false, true]) {
   NodeTest.test(
     `captures failure evidence before close with ${atDeadline ? "stuck cleanup" : "an ordinary failure"}`,
     async (context) => {
-      context.mock.timers.enable({ apis: ["setTimeout"] });
+      const tick = timeoutClock(context);
       const output = await NodeFSP.mkdtemp(
         NodePath.join(NodeOS.tmpdir(), "t3-call-screenshot-synthetic-"),
       );
@@ -41,7 +52,7 @@ for (const atDeadline of [false, true]) {
           },
         });
         await Promise.resolve();
-        if (atDeadline) context.mock.timers.tick(50);
+        if (atDeadline) tick(50);
         NodeAssert.equal(await running, false);
         NodeAssert.deepEqual(order, ["saved", "closed"]);
         NodeAssert.equal(
@@ -58,7 +69,7 @@ for (const atDeadline of [false, true]) {
 NodeTest.test(
   "bounds a stuck screenshot without losing the partial report or close request",
   async (context) => {
-    context.mock.timers.enable({ apis: ["setTimeout"] });
+    const tick = timeoutClock(context);
     const output = await NodeFSP.mkdtemp(
       NodePath.join(NodeOS.tmpdir(), "t3-call-screenshot-synthetic-"),
     );
@@ -86,7 +97,7 @@ NodeTest.test(
         },
       });
       await started;
-      context.mock.timers.tick(100);
+      tick(100);
       NodeAssert.equal(await running, false);
       NodeAssert.equal(closed, true);
       const saved = JSON.parse(
@@ -102,7 +113,7 @@ NodeTest.test(
 
 for (const stage of ["browser setup", "operator heard acknowledgment", "evidence cleanup"]) {
   NodeTest.test(`deadline saves a partial report during stuck ${stage}`, async (context) => {
-    context.mock.timers.enable({ apis: ["setTimeout"] });
+    const tick = timeoutClock(context);
     const output = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-call-deadline-"));
     try {
       const report = { stages: { operatorResult: 123 }, waitingFor: stage };
@@ -123,7 +134,7 @@ for (const stage of ["browser setup", "operator heard acknowledgment", "evidence
         close: () => new Promise(() => {}),
       });
       await Promise.resolve();
-      context.mock.timers.tick(50);
+      tick(50);
       NodeAssert.equal(await running, false);
       const saved = JSON.parse(
         await NodeFSP.readFile(NodePath.join(output, "report.json"), "utf8"),

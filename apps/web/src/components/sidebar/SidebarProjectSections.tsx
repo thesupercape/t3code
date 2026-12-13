@@ -529,9 +529,12 @@ export function SidebarProjectSections(props: SidebarProjectSectionsProps) {
               : active;
           const isWaiting = (row: EnvironmentThreadShell | SectionDraft) =>
             !("draftId" in row) && byThread.has(row);
-          const sectionRows = waitingBySection.has(group.id)
-            ? [...ordered.filter(isWaiting), ...ordered.filter((row) => !isWaiting(row))]
-            : ordered;
+          const hasSavedOrder =
+            section?.threadOrder !== undefined || section?.nativeSource !== undefined;
+          const sectionRows =
+            !hasSavedOrder && waitingBySection.has(group.id)
+              ? [...ordered.filter(isWaiting), ...ordered.filter((row) => !isWaiting(row))]
+              : ordered;
           const reveal = revealed?.id === parent ? revealed : null;
           const revealChild = children.some(
             (child) => projectSectionDropId(projectRef, child.id) === revealed?.id,

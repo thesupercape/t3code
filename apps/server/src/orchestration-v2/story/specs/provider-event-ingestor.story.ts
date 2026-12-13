@@ -98,7 +98,7 @@ describe("Spec: Provider Event Ingestion", () => {
   });
 
   it.effect(
-    "updates a native workflow member's title and model without recreating the saved thread",
+    "updates a native workflow member's model without renaming or recreating the saved thread",
     () => {
       const parent = Thread.ref("workflow-metadata-parent");
       const coordinator = Thread.ref("workflow-metadata-coordinator");
@@ -122,12 +122,15 @@ describe("Spec: Provider Event Ingestion", () => {
         ),
         // The user archives the member while the workflow still reports it.
         Story.when(Thread.archive(member)),
+        // Provider refreshes cannot rename saved chats, so a title alone emits no event.
         Story.emit(
-          Provider.nativeGrandchild(parent, {
-            parent: coordinator,
-            child: member,
-            title: "Review checkout",
-          }),
+          Provider.noWait(
+            Provider.nativeGrandchild(parent, {
+              parent: coordinator,
+              child: member,
+              title: "Review checkout",
+            }),
+          ),
         ),
         Story.emit(
           Provider.nativeGrandchild(parent, {
@@ -149,7 +152,7 @@ describe("Spec: Provider Event Ingestion", () => {
           ),
         ),
         Story.projection(member, (p) => {
-          assert.equal(p.thread.title, "Review checkout");
+          assert.equal(p.thread.title, "Inspect checkout");
           assert.equal(p.thread.modelSelection.model, "gpt-6.1-sol");
           assert.isNotNull(p.thread.archivedAt);
           assert.equal(p.thread.lineage.parentThreadId, coordinator);
@@ -159,7 +162,7 @@ describe("Spec: Provider Event Ingestion", () => {
             events
               .map((event) => event.type)
               .filter((type) => type === "thread.created" || type === "thread.metadata-updated"),
-            ["thread.created", "thread.metadata-updated", "thread.metadata-updated"],
+            ["thread.created", "thread.metadata-updated"],
           ),
         ),
         Story.emit(Provider.nativeChild(parent, { child: coordinator, status: "completed" })),

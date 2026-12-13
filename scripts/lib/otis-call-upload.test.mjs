@@ -1,6 +1,7 @@
-import * as NodeTest from "node:test";
 import * as NodeAssert from "node:assert/strict";
 import * as NodeChildProcess from "node:child_process";
+
+const NodeTest = process.env.VITEST ? await import("vite-plus/test") : await import("node:test");
 
 NodeTest.test(
   "long recording crosses the real client encoder and server upload with a small stack",

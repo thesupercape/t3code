@@ -1,5 +1,4 @@
 import * as NodeAssert from "node:assert/strict";
-import * as NodeTest from "node:test";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -18,6 +17,8 @@ import {
   verifyCallDelivery,
 } from "./otis-call-evidence.mjs";
 import * as NodeCrypto from "node:crypto";
+
+const NodeTest = process.env.VITEST ? await import("vite-plus/test") : await import("node:test");
 
 NodeTest.test(
   "counts the delivered utterance independently of internal announcement turns",

@@ -1,4 +1,12 @@
-import { createContext, use, useState, type ReactNode } from "react";
+import {
+  createContext,
+  use,
+  useImperativeHandle,
+  useRef,
+  useState,
+  type ReactNode,
+  type Ref,
+} from "react";
 import {
   MessageId,
   TurnItemId,
@@ -8,6 +16,7 @@ import {
   type ScopedThreadRef,
   type ThreadBookmark,
 } from "@t3tools/contracts";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { replySourceLabel } from "@t3tools/shared/composerContextReferences";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import { useNavigate } from "@tanstack/react-router";
@@ -35,12 +44,13 @@ import type { TimelineMinimapItem } from "./timelineMinimapItems";
 type Target = Pick<ChatMessage, "id" | "createdAt" | "text" | "runId" | "role">;
 type Reply = (response: ResponseContextRecord) => boolean;
 
-const BookmarkContext = createContext<{
+type BookmarkEditor = (mark: ThreadBookmark) => void;
+type BookmarkState = {
   thread: ScopedThreadRef;
   marks: readonly ThreadBookmark[];
   reply: Reply;
-  edit: (mark: ThreadBookmark) => void;
-} | null>(null);
+};
+const BookmarkContext = createContext<(BookmarkState & { edit: BookmarkEditor }) | null>(null);
 
 function bookmarkCitation(thread: ScopedThreadRef, mark: ThreadBookmark): AssistantCitation {
   const { messageId, start, text, prefix, suffix } = mark;
@@ -203,6 +213,41 @@ export function ThreadBookmarks({
   children: ReactNode;
 }) {
   const projection = useQuietThreadProjection(thread);
+  const editor = useRef<BookmarkEditor>(null);
+  const value: BookmarkState | null =
+    thread && reply
+      ? {
+          thread,
+          reply,
+          marks: projection?.projection.thread.bookmarks ?? [],
+        }
+      : null;
+  // Only the editor resets on navigation. LegendList keeps its viewport across thread changes.
+  return (
+    <BookmarkContext value={value && { ...value, edit: (mark) => editor.current?.(mark) }}>
+      {children}
+      {value && (
+        <BookmarkMenu
+          key={scopedThreadKey(value.thread)}
+          ref={editor}
+          state={value}
+          composerInset={composerInset}
+        />
+      )}
+    </BookmarkContext>
+  );
+}
+
+function BookmarkMenu({
+  ref,
+  state,
+  composerInset,
+}: {
+  ref: Ref<BookmarkEditor>;
+  state: BookmarkState;
+  composerInset: number;
+}) {
+  const { thread, marks, reply } = state;
   const [editing, edit] = useState<ThreadBookmark | null>(null);
   const [open, setOpen] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -212,8 +257,14 @@ export function ThreadBookmarks({
     threadEnvironment.updateMetadata,
     gt`Could not update bookmark`,
   );
-  if (!thread || !reply) return children;
-  const marks = projection?.projection.thread.bookmarks ?? [];
+  useImperativeHandle(
+    ref,
+    () => (mark: ThreadBookmark) => {
+      edit(mark);
+      setOpen(true);
+    },
+    [],
+  );
   const close = () => {
     edit(null);
     setOpen(false);
@@ -232,147 +283,134 @@ export function ThreadBookmarks({
     openAssistantCitation(navigate, bookmarkCitation(thread, mark), readThreadShell(thread));
   };
   return (
-    <BookmarkContext
-      value={{
-        thread,
-        marks,
-        reply,
-        edit: (mark) => {
-          edit(mark);
-          setOpen(true);
-        },
-      }}
-    >
-      {children}
-      <div className="absolute left-1 z-40" style={{ bottom: Math.max(12, composerInset + 4) }}>
-        <Popover open={open} onOpenChange={(value) => (value ? setOpen(true) : close())}>
-          <PopoverTrigger
-            render={
-              <Button
-                type="button"
-                size="icon-sm"
-                variant="ghost-muted"
-                title={gt`Bookmarks`}
-                aria-label={gt`Bookmarks`}
+    <div className="absolute left-1 z-40" style={{ bottom: Math.max(12, composerInset + 4) }}>
+      <Popover open={open} onOpenChange={(value) => (value ? setOpen(true) : close())}>
+        <PopoverTrigger
+          render={
+            <Button
+              type="button"
+              size="icon-sm"
+              variant="ghost-muted"
+              title={gt`Bookmarks`}
+              aria-label={gt`Bookmarks`}
+            />
+          }
+        >
+          <BookmarkIcon className={marks.length ? "fill-orla text-orla" : undefined} />
+        </PopoverTrigger>
+        <PopoverPopup width="md" side="top" align="start" padding="compact">
+          <PopoverTitle>{editing ? gt`Bookmark` : gt`Bookmarks`}</PopoverTitle>
+          {editing ? (
+            <form
+              key={editing.messageId + ":" + editing.start}
+              className="mt-2 grid gap-2"
+              onSubmit={(event) => {
+                event.preventDefault();
+                const note = String(new FormData(event.currentTarget).get("note") ?? "").trim();
+                void change({ save: { ...editing, note } });
+              }}
+            >
+              <span className="line-clamp-2 text-xs text-muted-foreground">{editing.text}</span>
+              <Input
+                name="note"
+                autoFocus
+                maxLength={200}
+                defaultValue={editing.note ?? ""}
+                placeholder={gt`Optional note`}
+                aria-label={gt`Optional note`}
               />
-            }
-          >
-            <BookmarkIcon className={marks.length ? "fill-orla text-orla" : undefined} />
-          </PopoverTrigger>
-          <PopoverPopup width="md" side="top" align="start" padding="compact">
-            <PopoverTitle>{editing ? gt`Bookmark` : gt`Bookmarks`}</PopoverTitle>
-            {editing ? (
-              <form
-                key={editing.messageId + ":" + editing.start}
-                className="mt-2 grid gap-2"
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  const note = String(new FormData(event.currentTarget).get("note") ?? "").trim();
-                  void change({ save: { ...editing, note } });
-                }}
-              >
-                <span className="line-clamp-2 text-xs text-muted-foreground">{editing.text}</span>
-                <Input
-                  name="note"
-                  autoFocus
-                  maxLength={200}
-                  defaultValue={editing.note ?? ""}
-                  placeholder={gt`Optional note`}
-                  aria-label={gt`Optional note`}
-                />
-                <div className="flex justify-end gap-1">
+              <div className="flex justify-end gap-1">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={close}
+                >{gt`Cancel`}</Button>
+                <Button type="submit" size="sm" disabled={saving}>{gt`Save bookmark`}</Button>
+              </div>
+            </form>
+          ) : (
+            <div className="mt-2 max-h-[50dvh] overflow-y-auto">
+              {!marks.length && (
+                <p className="py-2 text-sm text-muted-foreground">{gt`No bookmarks in this thread yet.`}</p>
+              )}
+              {marks.map((mark) => (
+                <div
+                  key={mark.messageId + ":" + mark.start}
+                  className="flex items-center gap-1 border-t border-border py-1"
+                >
+                  <button
+                    type="button"
+                    className="min-w-0 flex-1 cursor-pointer rounded-md px-1 py-1 text-left hover:bg-muted"
+                    onClick={() => jump(mark)}
+                  >
+                    <span className="block truncate text-sm font-medium">
+                      {mark.note || mark.text}
+                    </span>
+                    {mark.note && (
+                      <span className="block truncate text-xs text-muted-foreground">
+                        {mark.text}
+                      </span>
+                    )}
+                    <span className="block truncate text-xs text-muted-foreground">
+                      {replySourceLabel(mark)}
+                    </span>
+                  </button>
                   <Button
                     type="button"
-                    variant="ghost"
-                    size="sm"
-                    onClick={close}
-                  >{gt`Cancel`}</Button>
-                  <Button type="submit" size="sm" disabled={saving}>{gt`Save bookmark`}</Button>
-                </div>
-              </form>
-            ) : (
-              <div className="mt-2 max-h-[50dvh] overflow-y-auto">
-                {!marks.length && (
-                  <p className="py-2 text-sm text-muted-foreground">{gt`No bookmarks in this thread yet.`}</p>
-                )}
-                {marks.map((mark) => (
-                  <div
-                    key={mark.messageId + ":" + mark.start}
-                    className="flex items-center gap-1 border-t border-border py-1"
-                  >
-                    <button
-                      type="button"
-                      className="min-w-0 flex-1 cursor-pointer rounded-md px-1 py-1 text-left hover:bg-muted"
-                      onClick={() => jump(mark)}
-                    >
-                      <span className="block truncate text-sm font-medium">
-                        {mark.note || mark.text}
-                      </span>
-                      {mark.note && (
-                        <span className="block truncate text-xs text-muted-foreground">
-                          {mark.text}
-                        </span>
-                      )}
-                      <span className="block truncate text-xs text-muted-foreground">
-                        {replySourceLabel(mark)}
-                      </span>
-                    </button>
-                    <Button
-                      type="button"
-                      size="icon-xs"
-                      variant="ghost-muted"
-                      aria-label={gt`Reply to bookmark`}
-                      title={gt`Reply to bookmark`}
-                      onClick={() => {
-                        if (
-                          reply(
-                            responseContextRecord({
-                              citation: bookmarkCitation(thread, mark),
-                              source: {
-                                role: mark.role,
-                                turnId: mark.turnId,
-                                createdAt: mark.createdAt,
-                              },
-                              subagents: [],
-                            }),
-                          )
+                    size="icon-xs"
+                    variant="ghost-muted"
+                    aria-label={gt`Reply to bookmark`}
+                    title={gt`Reply to bookmark`}
+                    onClick={() => {
+                      if (
+                        reply(
+                          responseContextRecord({
+                            citation: bookmarkCitation(thread, mark),
+                            source: {
+                              role: mark.role,
+                              turnId: mark.turnId,
+                              createdAt: mark.createdAt,
+                            },
+                            subagents: [],
+                          }),
                         )
-                          close();
-                      }}
-                    >
-                      <ReplyIcon />
-                    </Button>
-                    <Button
-                      type="button"
-                      size="icon-xs"
-                      variant="ghost-muted"
-                      aria-label={gt`Rename bookmark`}
-                      title={gt`Rename bookmark`}
-                      onClick={() => edit(mark)}
-                    >
-                      <PencilIcon />
-                    </Button>
-                    <Button
-                      type="button"
-                      disabled={saving}
-                      size="icon-xs"
-                      variant="ghost-muted"
-                      aria-label={gt`Remove bookmark`}
-                      title={gt`Remove bookmark`}
-                      onClick={() =>
-                        void change({ remove: { messageId: mark.messageId, start: mark.start } })
-                      }
-                    >
-                      <Trash2Icon />
-                    </Button>
-                  </div>
-                ))}
-              </div>
-            )}
-          </PopoverPopup>
-        </Popover>
-      </div>
-    </BookmarkContext>
+                      )
+                        close();
+                    }}
+                  >
+                    <ReplyIcon />
+                  </Button>
+                  <Button
+                    type="button"
+                    size="icon-xs"
+                    variant="ghost-muted"
+                    aria-label={gt`Rename bookmark`}
+                    title={gt`Rename bookmark`}
+                    onClick={() => edit(mark)}
+                  >
+                    <PencilIcon />
+                  </Button>
+                  <Button
+                    type="button"
+                    disabled={saving}
+                    size="icon-xs"
+                    variant="ghost-muted"
+                    aria-label={gt`Remove bookmark`}
+                    title={gt`Remove bookmark`}
+                    onClick={() =>
+                      void change({ remove: { messageId: mark.messageId, start: mark.start } })
+                    }
+                  >
+                    <Trash2Icon />
+                  </Button>
+                </div>
+              ))}
+            </div>
+          )}
+        </PopoverPopup>
+      </Popover>
+    </div>
   );
 }
 
