@@ -741,12 +741,14 @@ describe("AcpRegistrySupport", () => {
       const source = `${cacheDir}/source`;
       yield* fileSystem.makeDirectory(source);
       yield* fileSystem.writeFileString(`${source}/agent`, "#!/bin/sh\necho managed\n");
-      // 5,000 long names list past the generic 1 MiB command output cap.
-      const entries = `${source}/entries`;
-      yield* fileSystem.makeDirectory(entries);
+      // 1,600 nested long names (~710 bytes each, well under macOS 1024 PATH_MAX) list past
+      // the generic 1 MiB command output cap with 3x fewer APFS files than 5,000 flat entries.
+      const nestedSegment = "d".repeat(160);
+      const entries = `${source}/entries/${nestedSegment}/${nestedSegment}/${nestedSegment}`;
+      yield* fileSystem.makeDirectory(entries, { recursive: true });
       yield* Effect.forEach(
-        Array.from({ length: 5_000 }, (_, index) => index),
-        (index) => fileSystem.writeFileString(`${entries}/${index}-${"e".repeat(240)}`, ""),
+        Array.from({ length: 1_600 }, (_, index) => index),
+        (index) => fileSystem.writeFileString(`${entries}/${index}-${"e".repeat(210)}`, ""),
         { concurrency: 16 },
       );
       const archivePath = `${cacheDir}/agent.tar.gz`;

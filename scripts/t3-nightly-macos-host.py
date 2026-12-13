@@ -287,7 +287,8 @@ def quiet(host):
             raise QuietHold("speech playback is in progress")
     with read_database(Path(host["baseDir"]) / "userdata/statev2.sqlite") as db:
         db.execute("BEGIN")
-        terminal = "('completed','interrupted','failed','cancelled','rolled_back')"
+        # Held and queued runs persist in SQLite and never block an install.
+        terminal = "('completed','interrupted','failed','cancelled','rolled_back','queued')"
         runs = db.execute(f"""SELECT count(*) FROM orchestration_v2_projection_runs
             WHERE status IS NULL OR status NOT IN {terminal}""").fetchone()[0]
         turns = db.execute(f"""SELECT count(*) FROM orchestration_v2_projection_provider_turns t

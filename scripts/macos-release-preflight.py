@@ -255,46 +255,68 @@ def read_environment_id(home):
     return env_file.read_text().strip() if env_file.is_file() else None
 
 
+def _validate_receipt(saved, candidate_sha, source_home, environment_id, mode, ttl_seconds):
+    if not isinstance(saved, dict) or saved.get('healthy') is not True:
+        return False
+    if saved.get('candidateSha256') != candidate_sha:
+        return False
+    if saved.get('sourceHome') != str(source_home):
+        return False
+    if environment_id and saved.get('environmentId') != environment_id:
+        return False
+    if saved.get('mode') != mode:
+        return False
+    checked_at = saved.get('checkedAtEpoch')
+    if not isinstance(checked_at, (int, float)) or time.time() - checked_at > ttl_seconds:
+        return False
+    return True
+
+
+def load_receipt_file(receipt_path, candidate_sha, source_home, environment_id, mode, ttl_seconds):
+    if not receipt_path:
+        return None
+    path = Path(receipt_path)
+    if not path.is_file() or path.is_symlink():
+        return None
+    try:
+        saved = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return None
+    if not _validate_receipt(saved, candidate_sha, source_home, environment_id, mode, ttl_seconds):
+        return None
+    return saved, path
+
+
 def load_cached_receipt(cache_dir, candidate_sha, source_home, environment_id, mode, ttl_seconds):
     if not cache_dir:
         return None
-    cache_path = Path(cache_dir) / f'{candidate_sha}.json'
-    if not cache_path.is_file() or cache_path.is_symlink():
-        return None
-    try:
-        saved = json.loads(cache_path.read_text())
-    except (OSError, ValueError):
-        return None
-    if not isinstance(saved, dict) or saved.get('healthy') is not True:
-        return None
-    if saved.get('candidateSha256') != candidate_sha:
-        return None
-    if saved.get('sourceHome') != str(source_home):
-        return None
-    if environment_id and saved.get('environmentId') != environment_id:
-        return None
-    if saved.get('mode') != mode:
-        return None
-    checked_at = saved.get('checkedAtEpoch')
-    if not isinstance(checked_at, (int, float)) or time.time() - checked_at > ttl_seconds:
-        return None
-    return saved, cache_path
+    return load_receipt_file(
+        Path(cache_dir) / f'{candidate_sha}.json',
+        candidate_sha,
+        source_home,
+        environment_id,
+        mode,
+        ttl_seconds,
+    )
 
 
-def save_cached_receipt(cache_dir, candidate_sha, receipt):
-    if not cache_dir:
-        return
-    cache_dir = Path(cache_dir)
-    cache_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
-    cache_path = cache_dir / f'{candidate_sha}.json'
-    tmp = cache_dir / f'.{candidate_sha}.{os.getpid()}.tmp'
+def save_receipt_file(path, receipt):
+    path = Path(path)
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    tmp = path.with_name(f'.{path.name}.{os.getpid()}.tmp')
     with tmp.open('w') as handle:
         json.dump(receipt, handle, indent=2)
         handle.write('\n')
         handle.flush()
         os.fsync(handle.fileno())
     tmp.chmod(0o600)
-    tmp.replace(cache_path)
+    tmp.replace(path)
+
+
+def save_cached_receipt(cache_dir, candidate_sha, receipt):
+    if not cache_dir:
+        return
+    save_receipt_file(Path(cache_dir) / f'{candidate_sha}.json', receipt)
 
 
 def preflight(
@@ -310,6 +332,9 @@ def preflight(
     cache_ttl_seconds=DEFAULT_CACHE_TTL_SECONDS,
     keep_home=False,
     snapshot_method='auto',
+    receipt_file=None,
+    write_receipt=None,
+    cache_only=False,
 ):
     home, output = home.resolve(), output.resolve()
     app = app.resolve() if app else None
@@ -321,6 +346,21 @@ def preflight(
     effective_mode = mode if app else 'headless'
 
     cached = load_cached_receipt(cache_dir, candidate_sha, home, environment_id, effective_mode, cache_ttl_seconds)
+    if cached is None:
+        receipt_candidates = []
+        if receipt_file:
+            receipt_candidates.append(Path(receipt_file))
+        if app is not None:
+            receipt_candidates.extend([
+                app.parent / 'preflight-receipt.json',
+                app.parent.parent / 'preflight-receipt.json',
+            ])
+        for candidate_receipt in receipt_candidates:
+            cached = load_receipt_file(
+                candidate_receipt, candidate_sha, home, environment_id, effective_mode, cache_ttl_seconds
+            )
+            if cached is not None:
+                break
     if cached is not None:
         saved, cache_path = cached
         output.mkdir(mode=0o700, parents=True)
@@ -331,8 +371,14 @@ def preflight(
         (output / 'desktop.log').write_text(
             f"preflight receipt reused from {cache_path} for candidate {candidate_sha}\n"
         )
+        if write_receipt:
+            save_receipt_file(write_receipt, receipt)
         print(json.dumps(receipt))
         return receipt
+    if cache_only:
+        raise RuntimeError(
+            'build-time preflight receipt missing or stale; run build-time preflight before installing'
+        )
 
     output.mkdir(mode=0o700, parents=True)
     isolated = output / 'home'
@@ -449,6 +495,8 @@ def preflight(
             shutil.rmtree(isolated, ignore_errors=True)
     if receipt['healthy']:
         save_cached_receipt(cache_dir, candidate_sha, receipt)
+        if write_receipt:
+            save_receipt_file(write_receipt, receipt)
     print(json.dumps(receipt))
     if not receipt['healthy']:
         raise RuntimeError('candidate failed copied-state desktop preflight; live app unchanged')
@@ -467,6 +515,9 @@ if __name__ == '__main__':
     parser.add_argument('--wait-seconds', type=int, default=200)
     parser.add_argument('--cache-dir', type=Path)
     parser.add_argument('--cache-ttl-seconds', type=int, default=DEFAULT_CACHE_TTL_SECONDS)
+    parser.add_argument('--receipt-file', type=Path)
+    parser.add_argument('--write-receipt', type=Path)
+    parser.add_argument('--cache-only', action='store_true')
     parser.add_argument('--keep-home', action='store_true')
     parser.add_argument('--snapshot-method', choices=['auto', 'apfs', 'vacuum'], default='auto')
     args = parser.parse_args()
@@ -484,4 +535,7 @@ if __name__ == '__main__':
         cache_ttl_seconds=args.cache_ttl_seconds,
         keep_home=args.keep_home,
         snapshot_method=args.snapshot_method,
+        receipt_file=args.receipt_file,
+        write_receipt=args.write_receipt,
+        cache_only=args.cache_only,
     )

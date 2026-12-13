@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - verifies a real shell dry-run and filesystem no-write contract.
+// oxlint-disable effecttsgo/node-builtin-import -- verifies a real shell dry-run and filesystem no-write contract.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
@@ -227,7 +227,7 @@ describe("launch-t3-code-macos", () => {
     (status) => {
       assert.equal(
         snapshotState({ status, activeRunId: null, pendingRuntimeRequest: null }),
-        ["completed", "failed"].includes(status)
+        ["completed", "failed", "queued"].includes(status)
           ? "synthetic||idle"
           : "synthetic||busy:active run or pending request",
       );

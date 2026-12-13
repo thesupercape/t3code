@@ -121,7 +121,13 @@ const namesUnitTest = namedTestFiles?.some((file) => !/\.browser\.test\.tsx?$/.t
 
 // Hash checkout paths to ports 20000-23999; Vitest's fixed port collides under inherited strictPort.
 // Stay below ephemeral ranges: Windows reserves Hyper-V/WSL blocks there and EACCES is not skipped.
-const browserTestApiPort = 20_000 + ((Hash.string(import.meta.dirname) >>> 0) % 4_000);
+const explicitBrowserTestApiPort = Number(process.env.T3_WEB_BROWSER_PORT ?? "");
+const browserTestApiPort =
+  Number.isInteger(explicitBrowserTestApiPort) &&
+  explicitBrowserTestApiPort >= 1024 &&
+  explicitBrowserTestApiPort <= 65_535
+    ? explicitBrowserTestApiPort
+    : 20_000 + ((Hash.string(import.meta.dirname) >>> 0) % 4_000);
 
 const browserTestProject = {
   extends: true,

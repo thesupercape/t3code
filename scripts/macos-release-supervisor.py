@@ -167,7 +167,12 @@ def recover_running(config, captured, rt, root):
         result = dict(threadId=row['threadId'], runId=row['runId'], title=row['title'], owner=row['owner'])
         try:
             check_stops(Path(config['stopDirectory']), config['automationId'])
-            if row['threadId'] == config['threadId']:
+            if config.get('resumeInterrupted') is True and row.get('status') == 'queued':
+                result.update(status='skipped', reason='Queued or held message survives restart without resumption')
+                write_once(receipt_path, result)
+                results.append(result)
+                continue
+            if config.get('threadId') and row['threadId'] == config['threadId']:
                 raise ReleaseHeld('Owning thread uses its existing stable continuation identity')
             detail = rt._detail(row['threadId'])
             existing = [run for run in detail['runs'] if run.get('restartContinuationOfRunId') == row['runId']]
@@ -192,11 +197,12 @@ def recover_running(config, captured, rt, root):
                 if message.get('role') == 'user' and message['id'] not in row.get('userMessageIds', []):
                     if not message.get('createdAt') or dt.datetime.fromisoformat(message['createdAt'].replace('Z', '+00:00')) >= cancelled:
                         raise ReleaseHeld('Human message after cancellation; leave the thread alone')
-            fence_path = rt.state_dir.parent / 'runtime/update-checkpoint.json'
-            fence = json.loads(fence_path.read_text())
-            if (fence.get('version') != 1 or row['runId'] in fence.get('heldRunIds', [])
-                    or row['runId'] not in fence.get('authorizedRunIds', [])):
-                raise ReleaseHeld('Source checkpoint is held or not authorized; reconcile before continuing')
+            if config.get('resumeInterrupted') is not True:
+                fence_path = rt.state_dir.parent / 'runtime/update-checkpoint.json'
+                fence = json.loads(fence_path.read_text())
+                if (fence.get('version') != 1 or row['runId'] in fence.get('heldRunIds', [])
+                        or row['runId'] not in fence.get('authorizedRunIds', [])):
+                    raise ReleaseHeld('Source checkpoint is held or not authorized; reconcile before continuing')
             owner = row.get('owner')
             if isinstance(owner, dict) and source.get('providerInstanceId') != owner.get('providerInstanceId'):
                 raise ReleaseHeld('Captured source account changed')

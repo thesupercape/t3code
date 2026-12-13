@@ -60,12 +60,20 @@ LIVE_DOWNTIME_BUDGET="${T3CODE_LIVE_DOWNTIME_BUDGET:-240}"
 EXPLICIT_DOWNTIME_BUDGET=0
 DRY_RUN=0; DRY_RUN_UNTIL_STOP=0; ALLOW_BUSY_DRY_RUN=0; PREPARE_ONLY=0; BUILD_ONLY=0; SKIP_BUILD=0; SKIP_CHECKS=0
 NO_PREFLIGHT_CACHE=0
+PREFLIGHT_CACHE_DIR="${T3CODE_PREFLIGHT_CACHE_DIR:-}"
+REQUIRE_PREFLIGHT_CACHE="${T3CODE_REQUIRE_PREFLIGHT_CACHE:-0}"
+SKIP_PREFLIGHT="${T3CODE_SKIP_PREFLIGHT:-0}"
+MAX_IDLE_WAIT_SECONDS="${T3CODE_MAX_IDLE_WAIT_SECONDS:-60}"
+IDLE_POLL_SECONDS="${T3CODE_IDLE_POLL_SECONDS:-5}"
+STRICT_IDLE="${T3CODE_STRICT_IDLE:-0}"
+PROCEEDED_WITH_ACTIVE_TURNS=0
 PACKAGE_TARGET="dmg"
 HEADLESS_ROLLBACK=0
 RUN_ID=""; RUN_DIR=""; LOG_PATH=/dev/null; STATE_PATH=""; STAGED_APP=""; PREVIOUS_APP=""
 EXPECTED_ENVIRONMENT_ID=""
 VP_PATH=""; NIGHTLY_CHECKER=""; declare -a OWNED_PIDS=()
 STORAGE_HELPER="$(dirname -- "${BASH_SOURCE[0]}")/macos-storage.py"
+IDLE_STATUS_HELPER="$(dirname -- "${BASH_SOURCE[0]}")/macos-idle-status.py"
 release_recovery() {
   /usr/bin/python3 "$ROOT/scripts/macos-release-supervisor.py" "$@"
 }
@@ -130,6 +138,12 @@ Usage: launch-t3-code-macos.sh --expected-commit <full-sha> --backup-root <dir> 
   --port <number>           Server loopback port (default: 3773).
   --wait-seconds <15..600>  Health timeout (default: 200).
   --downtime-budget <60..600> Live stop-to-healthy deadline in seconds (default: 240).
+  --max-idle-wait <0..3600> Max seconds to wait for running turns before proceeding (default: 60).
+  --poll-interval <1..60>   Seconds between idle wait checks (default: 5).
+  --strict-idle             Refuse instead of proceeding after --max-idle-wait expires.
+  --preflight-cache-dir <d> Shared preflight receipt cache directory.
+  --require-preflight-cache Fail fast at install time if build-time preflight receipt is missing.
+  --skip-preflight          With --build-only, skip build-time copied-database preflight.
   --no-preflight-cache      Force a fresh preflight instead of reusing a verified receipt.
   --skip-build              Use existing desktop/server bundles.
   --headless-rollback       Recover the old backend without opening its desktop.
@@ -150,6 +164,12 @@ while [[ "$#" -gt 0 ]]; do
     --build-only) BUILD_ONLY=1; shift;; --skip-build) SKIP_BUILD=1; shift;;
     --skip-checks) SKIP_CHECKS=1; shift;;
     --no-preflight-cache) NO_PREFLIGHT_CACHE=1; shift;;
+    --preflight-cache-dir) PREFLIGHT_CACHE_DIR="$(need "$1" "${2:-}")"; shift 2;;
+    --require-preflight-cache) REQUIRE_PREFLIGHT_CACHE=1; shift;;
+    --skip-preflight) SKIP_PREFLIGHT=1; shift;;
+    --max-idle-wait) MAX_IDLE_WAIT_SECONDS="$(need "$1" "${2:-}")"; shift 2;;
+    --poll-interval) IDLE_POLL_SECONDS="$(need "$1" "${2:-}")"; shift 2;;
+    --strict-idle) STRICT_IDLE=1; shift;;
     --target) PACKAGE_TARGET="$(need "$1" "${2:-}")"; shift 2;;
     --nightly-checker) NIGHTLY_CHECKER="$(need "$1" "${2:-}")"; shift 2;;
     --headless-rollback) HEADLESS_ROLLBACK=1; shift;;
@@ -174,6 +194,8 @@ done
 [[ "$SERVER_PORT" =~ ^[1-9][0-9]{0,4}$ ]] && (( SERVER_PORT <= 65535 )) || fail "invalid --port"
 [[ "$WAIT_SECONDS" =~ ^[0-9]+$ ]] && (( WAIT_SECONDS >= 15 && WAIT_SECONDS <= 600 )) || fail "invalid --wait-seconds"
 [[ "$LIVE_DOWNTIME_BUDGET" =~ ^[0-9]+$ ]] && (( LIVE_DOWNTIME_BUDGET >= 60 && LIVE_DOWNTIME_BUDGET <= 600 )) || fail "invalid --downtime-budget"
+[[ "$MAX_IDLE_WAIT_SECONDS" =~ ^[0-9]+$ ]] && (( MAX_IDLE_WAIT_SECONDS <= 3600 )) || fail "invalid --max-idle-wait"
+[[ "$IDLE_POLL_SECONDS" =~ ^[0-9]+$ ]] && (( IDLE_POLL_SECONDS >= 1 && IDLE_POLL_SECONDS <= 60 )) || fail "invalid --poll-interval"
 if [[ "$EXPLICIT_DOWNTIME_BUDGET" -eq 0 && "$LIVE_DOWNTIME_BUDGET" -lt $((WAIT_SECONDS + 40)) ]]; then
   LIVE_DOWNTIME_BUDGET=$((WAIT_SECONDS + 40))
   (( LIVE_DOWNTIME_BUDGET <= 600 )) || LIVE_DOWNTIME_BUDGET=600
@@ -427,7 +449,8 @@ sqlite_idle_gate() {
   if [[ -e "$current" || -L "$current" ]]; then
     real_file "$current" "current SQLite database"
     require_sqlite_columns "$current" orchestration_v2_projection_runs status
-    v2_busy="$(sqlite_count "$current" "SELECT COUNT(*) FROM orchestration_v2_projection_runs WHERE status IS NULL OR status NOT IN ('completed','interrupted','failed','cancelled','rolled_back');")"
+    # Held and queued runs are persisted in SQLite and never block an install.
+    v2_busy="$(sqlite_count "$current" "SELECT COUNT(*) FROM orchestration_v2_projection_runs WHERE status IS NULL OR status NOT IN ('completed','interrupted','failed','cancelled','rolled_back','queued');")"
     [[ "$v2_busy" == 0 ]] || fail "T3 has active or unknown current orchestration runs; refusing to restart"
     v2_req_table="$(sqlite_count "$current" "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='orchestration_v2_projection_runtime_requests';")"
     if [[ "$v2_req_table" != 0 ]]; then
@@ -438,7 +461,7 @@ sqlite_idle_gate() {
   v2_present="$(sqlite_count "$T3_HOME/userdata/state.sqlite" "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='orchestration_v2_projection_runs';")"
   if [[ "$v2_present" != 0 ]]; then
     require_sqlite_columns "$T3_HOME/userdata/state.sqlite" orchestration_v2_projection_runs status
-    v2_busy="$(sqlite_count "$T3_HOME/userdata/state.sqlite" "SELECT COUNT(*) FROM orchestration_v2_projection_runs WHERE status IS NULL OR status NOT IN ('completed','interrupted','failed','cancelled','rolled_back');")"
+    v2_busy="$(sqlite_count "$T3_HOME/userdata/state.sqlite" "SELECT COUNT(*) FROM orchestration_v2_projection_runs WHERE status IS NULL OR status NOT IN ('completed','interrupted','failed','cancelled','rolled_back','queued');")"
     [[ "$v2_busy" == 0 ]] || fail "T3 has active or unknown current orchestration runs; refusing to restart"
   fi
   local db="$T3_HOME/userdata/state.sqlite" busy_sessions pending_approvals pending_inputs unknown_sessions unknown_approvals invalid_inputs
@@ -491,9 +514,9 @@ agent_snapshot() {
         if (!thread || typeof thread !== "object") process.exit(2);
         if ("activeRunId" in thread) {
           if (!["preparing", "queued", "starting", "running", "waiting", "idle", "completed", "failed", "interrupted", "cancelled", "rolled_back"].includes(thread.status)) process.exit(2);
-          // A question answered by a new message survives restart; a live request needs its process.
-          if (["preparing", "queued", "starting", "running", "waiting"].includes(thread.status) ||
-              thread.activeRunId !== null ||
+          // Held/queued messages and message-answered questions survive restart; only active live runs or blocking requests wait.
+          if (["preparing", "starting", "running", "waiting"].includes(thread.status) ||
+              (thread.activeRunId !== null && thread.status !== "queued") ||
               (thread.pendingRuntimeRequest !== null && thread.pendingRuntimeRequest.blocking !== false)) state = "busy:active run or pending request";
           continue;
         }
@@ -534,16 +557,52 @@ idle_gate() {
     /usr/bin/python3 "$T3CODE_PRESTOP_GUARD" --gate-only || fail "Current turn or pending fingerprint blocks restart"
     return 0
   fi
-  local snapshot_status current="$T3_HOME/userdata/statev2.sqlite" busy
+  local snapshot_status=0 current="$T3_HOME/userdata/statev2.sqlite" busy wait_started=$SECONDS waited=0 status_line=""
   local idle_mode="${T3CODE_IDLE_GATE_MODE:-sqlite}"
+  local max_wait="${MAX_IDLE_WAIT_SECONDS:-60}" poll_interval="${IDLE_POLL_SECONDS:-5}"
   while :; do
     if [[ "${T3CODE_WAIT_FOR_IDLE:-0}" == 1 && -f "$current" ]]; then
-      busy="$(sqlite_count "$current" "SELECT (EXISTS (SELECT 1 FROM orchestration_v2_projection_runs WHERE status IS NULL OR status NOT IN ('completed','interrupted','failed','cancelled','rolled_back'))) OR (EXISTS (SELECT 1 FROM orchestration_v2_projection_runtime_requests WHERE status='pending' AND json_extract(payload_json,'$.responseCapability.type') IS NOT 'message'));")"
-      if [[ "$busy" != 0 ]]; then sleep 20; continue; fi
+      busy="$(sqlite_count "$current" "SELECT (EXISTS (SELECT 1 FROM orchestration_v2_projection_runs WHERE status IS NULL OR status NOT IN ('completed','interrupted','failed','cancelled','rolled_back','queued'))) OR (EXISTS (SELECT 1 FROM orchestration_v2_projection_runtime_requests WHERE status='pending' AND json_extract(payload_json,'$.responseCapability.type') IS NOT 'message'));")"
+      if [[ "$busy" != 0 ]]; then
+        waited=$((SECONDS - wait_started))
+        if [[ -f "$IDLE_STATUS_HELPER" ]]; then
+          status_line="$(/usr/bin/python3 "$IDLE_STATUS_HELPER" --home "$T3_HOME" --waited "$waited" --max-wait "$max_wait" 2>/dev/null || true)"
+          [[ -z "$status_line" ]] || plan "Waiting for running turn(s): $status_line"
+        else
+          plan "Waiting for running turn(s): wait ${waited}s/${max_wait}s"
+        fi
+        if [[ "${STRICT_IDLE:-0}" != 1 && "$waited" -ge "$max_wait" ]]; then
+          PROCEEDED_WITH_ACTIVE_TURNS=1
+          if [[ -f "$IDLE_STATUS_HELPER" && -n "${RUN_DIR:-}" && -d "${RUN_DIR:-}" ]]; then
+            /usr/bin/python3 "$IDLE_STATUS_HELPER" --home "$T3_HOME" --write-json "$RUN_DIR/interrupted-turns-before.json" >/dev/null 2>&1 || true
+          fi
+          plan "Idle wait limit (${max_wait}s) reached; capturing active turns and proceeding with install."
+          return 0
+        fi
+        local remaining=$((max_wait - waited))
+        local nap="$poll_interval"
+        if [[ "${STRICT_IDLE:-0}" != 1 && "$remaining" -gt 0 && "$remaining" -lt "$nap" ]]; then
+          nap="$remaining"
+        fi
+        sleep "$nap"
+        continue
+      fi
     fi
     if [[ "$idle_mode" == snapshot ]]; then
       if agent_snapshot; then sqlite_idle_gate; return 0; else snapshot_status=$?; fi
-      if [[ "$snapshot_status" == 1 && "${T3CODE_WAIT_FOR_IDLE:-0}" == 1 ]]; then sleep 20; continue; fi
+      if [[ "$snapshot_status" == 1 && "${T3CODE_WAIT_FOR_IDLE:-0}" == 1 ]]; then
+        waited=$((SECONDS - wait_started))
+        if [[ "${STRICT_IDLE:-0}" != 1 && "$waited" -ge "$max_wait" ]]; then
+          PROCEEDED_WITH_ACTIVE_TURNS=1
+          if [[ -f "$IDLE_STATUS_HELPER" && -n "${RUN_DIR:-}" && -d "${RUN_DIR:-}" ]]; then
+            /usr/bin/python3 "$IDLE_STATUS_HELPER" --home "$T3_HOME" --write-json "$RUN_DIR/interrupted-turns-before.json" >/dev/null 2>&1 || true
+          fi
+          plan "Idle wait limit (${max_wait}s) reached; capturing active turns and proceeding with install."
+          return 0
+        fi
+        sleep "$poll_interval"
+        continue
+      fi
       break
     else
       sqlite_idle_gate
@@ -663,7 +722,7 @@ launch_verify() {
   if [[ -n "${T3_LOCAL_ACTIVITY_DIR:-}" ]]; then
     set -- --env "T3_LOCAL_ACTIVITY_DIR=$T3_LOCAL_ACTIVITY_DIR"
   fi
-  env -u ELECTRON_RUN_AS_NODE -u NODE_OPTIONS -u T3CODE_BOOTSTRAP_FD -u T3CODE_DESKTOP_BOOTSTRAP_FD -u T3CODE_PARENT_PID -u VITE_DEV_SERVER_URL -u VITE_HTTP_URL -u VITE_WS_URL -u T3_LOCAL_ACTIVITY_DIR -u T3CODE_PREPARED_APP -u T3CODE_POSTINSTALL_GUARD -u T3CODE_PRESTOP_GUARD -u T3CODE_DEPLOY_CODE_ONLY -u T3CODE_GUARD_MANIFEST -u T3CODE_RELEASE_RECOVERY_MANIFEST -u T3CODE_IDLE_GATE_MODE -u T3CODE_LIVE_DOWNTIME_BUDGET -u T3CODE_PRESERVE_PENDING_REQUESTS -u T3CODE_WAIT_FOR_IDLE open -g -n -a "$APP_PATH" --env "T3CODE_HOME=$T3_HOME" --env "T3CODE_PORT=$SERVER_PORT" --env "T3CODE_BACKGROUND_LAUNCH=1" "$@" --stdout "$log" --stderr "$log" || { printf 'LaunchServices could not open %s\n' "$APP_PATH" >&2; return 1; }
+  env -u ELECTRON_RUN_AS_NODE -u NODE_OPTIONS -u T3CODE_BOOTSTRAP_FD -u T3CODE_DESKTOP_BOOTSTRAP_FD -u T3CODE_PARENT_PID -u VITE_DEV_SERVER_URL -u VITE_HTTP_URL -u VITE_WS_URL -u T3_LOCAL_ACTIVITY_DIR -u T3CODE_PREPARED_APP -u T3CODE_POSTINSTALL_GUARD -u T3CODE_PRESTOP_GUARD -u T3CODE_DEPLOY_CODE_ONLY -u T3CODE_GUARD_MANIFEST -u T3CODE_RELEASE_RECOVERY_MANIFEST -u T3CODE_IDLE_GATE_MODE -u T3CODE_LIVE_DOWNTIME_BUDGET -u T3CODE_PRESERVE_PENDING_REQUESTS -u T3CODE_WAIT_FOR_IDLE -u T3CODE_MAX_IDLE_WAIT_SECONDS -u T3CODE_IDLE_POLL_SECONDS -u T3CODE_STRICT_IDLE -u T3CODE_PREFLIGHT_CACHE_DIR -u T3CODE_REQUIRE_PREFLIGHT_CACHE -u T3CODE_SKIP_PREFLIGHT open -g -n -a "$APP_PATH" --env "T3CODE_HOME=$T3_HOME" --env "T3CODE_PORT=$SERVER_PORT" --env "T3CODE_BACKGROUND_LAUNCH=1" "$@" --stdout "$log" --stderr "$log" || { printf 'LaunchServices could not open %s\n' "$APP_PATH" >&2; return 1; }
   local started=$SECONDS
   local deadline=$((SECONDS + limit))
   if (( LIVE_HEALTH_DEADLINE > 0 && LIVE_HEALTH_DEADLINE < deadline )); then deadline="$LIVE_HEALTH_DEADLINE"; fi
@@ -756,7 +815,14 @@ deploy() {
     --wait-seconds "$WAIT_SECONDS"
   )
   if [[ "$NO_PREFLIGHT_CACHE" -eq 0 ]]; then
-    preflight_args+=(--cache-dir "$BACKUP_ROOT/.preflight-cache")
+    if [[ -n "$PREFLIGHT_CACHE_DIR" ]]; then
+      preflight_args+=(--cache-dir "$PREFLIGHT_CACHE_DIR")
+    else
+      preflight_args+=(--cache-dir "$BACKUP_ROOT/.preflight-cache")
+    fi
+    if [[ "$REQUIRE_PREFLIGHT_CACHE" -eq 1 ]]; then
+      preflight_args+=(--cache-only)
+    fi
   fi
   /usr/bin/python3 "${preflight_args[@]}" || fail "candidate preflight failed; live app unchanged"
   # Prepare immutable bundle bytes while the old app still serves requests. The
@@ -780,7 +846,13 @@ deploy() {
     plan "dry-run-until-stop complete: preflight, staging, idle gate, and app backup verified; live T3 untouched"
     return 0
   fi
-  idle_gate; backup_app; idle_gate
+  idle_gate; backup_app
+  if [[ "$PROCEEDED_WITH_ACTIVE_TURNS" -eq 0 ]]; then
+    idle_gate
+  fi
+  if [[ "$PROCEEDED_WITH_ACTIVE_TURNS" -eq 1 && -f "$IDLE_STATUS_HELPER" ]]; then
+    /usr/bin/python3 "$IDLE_STATUS_HELPER" --home "$T3_HOME" --write-json "$RUN_DIR/interrupted-turns-before.json" >/dev/null 2>&1 || true
+  fi
   trap deployment_exit EXIT
   storage startup "$T3_HOME/userdata" >>"$LOG_PATH" 2>&1 || fail "first-launch database copy would cross the space floor"
   if [[ -n "${T3CODE_GUARD_MANIFEST:-}" ]]; then
@@ -811,6 +883,26 @@ deploy() {
   storage retire "$RUN_DIR" "$PREVIOUS_APP" --app "$APP_PATH" --skip-verify >>"$LOG_PATH" 2>&1 || fail "accepted rollback retirement failed; current rollback retained"
   rm -f "$STATE_PATH"; printf 'deployment ready: %s\nbackup: %s\nprevious app retained: %s\n' "$APP_PATH" "$RUN_DIR" "$PREVIOUS_APP"
 }
+run_build_preflight() {
+  if [[ "$DRY_RUN" -eq 1 || "$SKIP_PREFLIGHT" -eq 1 ]]; then return 0; fi
+  if [[ ! -f "$T3_HOME/userdata/statev2.sqlite" && ! -f "$T3_HOME/userdata/state.sqlite" ]]; then
+    plan "Skipping build-time copied-database preflight (no T3 database in $T3_HOME/userdata)."
+    return 0
+  fi
+  local preflight_script="$ROOT/scripts/macos-release-preflight.py"
+  [[ -f "$preflight_script" ]] || preflight_script="$SOURCE_ROOT/scripts/macos-release-preflight.py"
+  local cache_dir="${PREFLIGHT_CACHE_DIR:-$BACKUP_ROOT/.preflight-cache}"
+  local -a preflight_args=(
+    "$preflight_script" --app "$STAGED_APP" --home "$T3_HOME"
+    --output "$RUN_DIR/build-preflight" --mode "${T3CODE_PREFLIGHT_MODE:-headless}"
+    --wait-seconds "$WAIT_SECONDS" --write-receipt "$ARTIFACT_DIR/preflight-receipt.json"
+  )
+  if [[ "$NO_PREFLIGHT_CACHE" -eq 0 ]]; then
+    preflight_args+=(--cache-dir "$cache_dir")
+  fi
+  plan "Running build-time copied-database preflight for $STAGED_APP."
+  /usr/bin/python3 "${preflight_args[@]}" || fail "build-time candidate preflight failed; live app unchanged"
+}
 main() {
   validate
   ensure_tool_path
@@ -822,7 +914,11 @@ main() {
   fi
   dirs; [[ "$DRY_RUN" -eq 0 && "$DRY_RUN_UNTIL_STOP" -eq 0 && "$PREPARE_ONLY" -eq 0 && "$BUILD_ONLY" -eq 0 ]] && recover; prepare
   [[ "$PREPARE_ONLY" -eq 1 ]] && { printf 'prepared: app and live data unchanged\n'; return; }; package_app
-  [[ "$BUILD_ONLY" -eq 1 ]] && { printf 'built: macOS %s artifact in %s; app and live data unchanged\n' "$ARCH" "$ARTIFACT_DIR"; return; }
+  if [[ "$BUILD_ONLY" -eq 1 ]]; then
+    run_build_preflight
+    printf 'built: macOS %s artifact in %s; app and live data unchanged\n' "$ARCH" "$ARTIFACT_DIR"
+    return
+  fi
   [[ "$DRY_RUN" -eq 1 ]] && { printf 'dry run complete: no files, processes, app/data, launchd, or Tailscale state changed\n'; return; }; deploy
 }
 main "$@"

@@ -221,20 +221,28 @@ def check_live_health(port=3773, expected_env_id=None):
 def inspect_t3_runs(base_dir):
     db_path = Path(base_dir) / "userdata/statev2.sqlite"
     if not db_path.is_file():
-        return {"running": 0, "queued": 0, "otherNonTerminal": 0}
+        return {"running": 0, "queued": 0, "held": 0, "otherNonTerminal": 0}
     try:
         uri = db_path.resolve().as_uri() + "?mode=ro"
         with sqlite3.connect(uri, uri=True) as db:
+            db.execute("PRAGMA query_only=ON")
             db.execute("BEGIN")
             rows = db.execute(
                 f"SELECT coalesce(status, 'null'), count(*) FROM orchestration_v2_projection_runs "
                 f"WHERE status IS NULL OR status NOT IN {TERMINAL_RUN_STATUSES!r} GROUP BY status"
             ).fetchall()
+            held = 0
+            cols = {r[1] for r in db.execute("PRAGMA table_info(orchestration_v2_projection_runs)")}
+            if "payload_json" in cols:
+                held = db.execute(
+                    "SELECT count(*) FROM orchestration_v2_projection_runs "
+                    "WHERE status='queued' AND json_extract(payload_json, '$.queueHeld')=1"
+                ).fetchone()[0]
         counts = dict(rows)
         running = sum(v for k, v in counts.items() if k in ("running", "starting", "preparing", "waiting"))
         queued = counts.get("queued", 0)
         other = sum(v for k, v in counts.items() if k not in ("running", "starting", "preparing", "waiting", "queued"))
-        return {"running": running, "queued": queued, "otherNonTerminal": other, "byStatus": counts}
+        return {"running": running, "queued": queued, "held": held, "otherNonTerminal": other, "byStatus": counts}
     except sqlite3.Error as error:
         return {"error": str(error)}
 
@@ -483,9 +491,10 @@ def cmd_build(args, config):
     build_id = f"{datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%d-%H%M%S')}-{target_sha[:12]}"
     artifact_dir = base_home / "builds" / build_id
     artifact_dir.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    preflight_cache_dir = Path(elora["backupRoot"]) / ".preflight-cache"
     steps.append(
         run_step(
-            "build, package (dir) & sign",
+            "build, package (dir), sign & preflight",
             [
                 "/bin/bash",
                 str(worktree / "scripts/launch-t3-code-macos.sh"),
@@ -496,6 +505,8 @@ def cmd_build(args, config):
                 "--expected-branch", "HEAD",
                 "--expected-commit", target_sha,
                 "--backup-root", str(base_home / "runs/build-logs"),
+                "--preflight-cache-dir", str(preflight_cache_dir),
+                "--t3-home", elora["baseDir"],
                 "--artifact-dir", str(artifact_dir),
                 "--arch", "arm64",
             ],
@@ -518,10 +529,12 @@ def cmd_build(args, config):
     if not embedded or not target_sha.startswith(embedded):
         raise RuntimeError(f"staged app commit {embedded} does not match {target_sha}")
 
+    preflight_receipt_path = artifact_dir / "preflight-receipt.json"
     receipt = {
         "commit": target_sha,
         "app": str(staged_app),
         "appAsarSha256": sha256_file(staged_app / ASAR_REL),
+        "preflightReceipt": str(preflight_receipt_path) if preflight_receipt_path.is_file() else None,
         "reusedResourceMonitor": reuse_rm,
         "builtAt": utc_now(),
         "elapsedSeconds": round(time.monotonic() - started, 2),
