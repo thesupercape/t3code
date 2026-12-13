@@ -197,9 +197,8 @@ const layerProviderTurnControlServiceProvided = ProviderTurnControlService.layer
   ),
 );
 const layerRuntimeRequestServiceProvided = RuntimeRequestService.layer.pipe(
-  Layer.provide(
-    Layer.mergeAll(ProjectionStore.layer, layerProviderSessionManagerProvided, ProjectStore.layer),
-  ),
+  Layer.provide(layerProviderSessionManagerProvided),
+  Layer.provide(Layer.merge(ProjectionStore.layer, ProjectStore.layer)),
 );
 const layerCheckpointRollbackServiceProvided = CheckpointRollbackService.layer.pipe(
   Layer.provide(
