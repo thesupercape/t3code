@@ -1,3 +1,4 @@
+import { findProviderHandoffAtRewindBoundary } from "@t3tools/contracts";
 import type {
   CheckpointId,
   CheckpointRef,
@@ -17,14 +18,20 @@ import {
 
 export function findRevertCheckpoint(
   projection:
-    | Pick<OrchestrationV2ThreadProjection, "checkpoints" | "checkpointScopes">
+    | (Pick<OrchestrationV2ThreadProjection, "checkpoints" | "checkpointScopes"> &
+        Partial<
+          Pick<
+            OrchestrationV2ThreadProjection,
+            "thread" | "providerThreads" | "runs" | "contextHandoffs"
+          >
+        >)
     | null
     | undefined,
   turnCount: number | undefined,
 ) {
   if (projection == null || turnCount === undefined) return undefined;
   const repositories = repositoryCheckpointScopeIds(projection.checkpointScopes);
-  return projection.checkpoints.findLast(
+  const match = projection.checkpoints.findLast(
     (checkpoint) =>
       !repositories.has(checkpoint.scopeId) &&
       checkpoint.status !== "stale" &&
@@ -33,6 +40,21 @@ export function findRevertCheckpoint(
           checkpoint.ordinalWithinScope === turnCount &&
           (turnCount === 0 || checkpoint.conversationOnly === true))),
   );
+  if (!match?.runId || !projection.contextHandoffs?.length) return match;
+  const provider = projection.providerThreads?.find(
+    (entry) =>
+      entry.id === projection.thread?.activeProviderThreadId &&
+      entry.firstRunOrdinal === turnCount + 1,
+  );
+  if (!provider) return match;
+  const source = projection.runs?.find(
+    (run) => run.id === match.runId && run.checkpointId === match.id,
+  );
+  // A captured failed turn belongs to the previous provider. Only the inline conversation can rewind.
+  return findProviderHandoffAtRewindBoundary(provider, source, projection.contextHandoffs)?.delivery
+    ?.status === "inline"
+    ? { ...match, conversationOnly: true as const }
+    : match;
 }
 
 export interface ThreadCheckpointSummary {

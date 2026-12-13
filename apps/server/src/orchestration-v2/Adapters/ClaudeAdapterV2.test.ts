@@ -5284,6 +5284,8 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           assert.deepStrictEqual((yield* opened()).env, {
             PATH: "/usr/bin",
             CLAUDE_CODE_ENABLE_CFC: "1",
+            T3CODE_ENVIRONMENT_ID: "environment-claude-chrome",
+            T3CODE_PROVIDER_INSTANCE_ID: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
           });
           assert.deepStrictEqual(sharedEnvironment, { PATH: "/usr/bin" });
           assert.isUndefined((yield* opened({ browserAccess: false })).env?.CLAUDE_CODE_ENABLE_CFC);

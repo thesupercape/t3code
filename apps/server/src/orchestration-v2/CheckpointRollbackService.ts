@@ -248,12 +248,13 @@ export const layer: Layer.Layer<
 
       const intermediateBaseline = isIntermediateCheckpointBaseline(checkpoint);
       const rewindHandoff = context.rewindHandoff;
-      if (intermediateBaseline && (restoreFiles || rewindHandoff?.delivery?.status !== "inline")) {
+      const rewindToStart = intermediateBaseline || rewindHandoff !== undefined;
+      if (rewindToStart && (restoreFiles || rewindHandoff?.delivery?.status !== "inline")) {
         return yield* invalidTarget();
       }
       const targetOrdinal = checkpoint.appRunOrdinal ?? checkpoint.ordinalWithinScope;
       let rollbackTarget: ProviderAdapter.ProviderAdapterV2RollbackTarget;
-      if (targetOrdinal === 0 || intermediateBaseline) {
+      if (targetOrdinal === 0 || rewindToStart) {
         rollbackTarget = {
           type: "thread_start",
           checkpointId: checkpoint.id,
@@ -544,9 +545,7 @@ export const layer: Layer.Layer<
                 ...snapshot.providerThread,
                 // Usage measured before the rewind counts discarded turns; the kept turns' reports remain.
                 contextUsage: null,
-                ...(intermediateBaseline
-                  ? { firstRunOrdinal: providerThread.firstRunOrdinal }
-                  : {}),
+                ...(rewindToStart ? { firstRunOrdinal: providerThread.firstRunOrdinal } : {}),
                 lastRunOrdinal: targetOrdinal === 0 ? null : targetOrdinal,
                 updatedAt: now,
               },

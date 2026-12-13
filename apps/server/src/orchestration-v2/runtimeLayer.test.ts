@@ -975,6 +975,7 @@ it.layer(layerProjectDeletionTest)("project deletion during thread commands", (i
             type: "thread.metadata.update",
             commandId: updateCommandId,
             threadId,
+            renameTitle: true,
             title: "Updated before deletion",
           })
           .pipe(Effect.forkChild({ startImmediately: true }));
@@ -2962,6 +2963,7 @@ it.layer(layerLegacyImportTest)("OrchestrationV2 legacy import", (it) => {
         type: "thread.metadata.update",
         commandId: CommandId.make("runtime-layer-legacy-metadata-update"),
         threadId: metadataThreadId,
+        renameTitle: true,
         title: "Updated after import",
       });
       const updatedProjection = yield* threadManagement.getThreadProjection(metadataThreadId);
@@ -3428,6 +3430,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         type: "thread.metadata.update",
         commandId: CommandId.make("runtime-layer-lifecycle-metadata"),
         threadId,
+        renameTitle: true,
         title: "Renamed lifecycle thread",
         branch: "feature/v2",
         worktreePath: "/tmp/t3-v2-worktree",

@@ -16936,13 +16936,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
       const intermediateBaseline = isIntermediateCheckpointBaseline(targetCheckpoint);
       const targetOrdinal = targetCheckpoint.appRunOrdinal ?? targetCheckpoint.ordinalWithinScope;
-      if (intermediateBaseline) {
+      const failedBoundary =
+        providerThread.firstRunOrdinal === targetOrdinal + 1 &&
+        projection.runs.some(
+          (run) =>
+            run.id === targetCheckpoint.runId &&
+            run.status === "failed" &&
+            run.checkpointId === targetCheckpoint.id &&
+            run.providerThreadId !== providerThread.id,
+        );
+      if (intermediateBaseline || failedBoundary) {
         if (command.restoreFiles !== false) {
           return yield* new OrchestratorDispatchError({
             commandId: command.commandId,
             commandType: command.type,
-            cause:
-              "The preceding run has no file checkpoint. Rewind the conversation and keep file changes.",
+            cause: failedBoundary
+              ? "Rewind the conversation and keep file changes when switching providers."
+              : "The preceding run has no file checkpoint. Rewind the conversation and keep file changes.",
           });
         }
         const { rewindHandoff } = yield* mapDispatchError(command)(
@@ -17055,7 +17065,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           });
       }
 
-      if (!intermediateBaseline && targetOrdinal > 0) {
+      if (!intermediateBaseline && !failedBoundary && targetOrdinal > 0) {
         const targetRun = projection.runs.find((run) => run.ordinal === targetOrdinal);
         const targetProviderTurn =
           targetRun === undefined ? undefined : providerTurnForRun(projection, targetRun);

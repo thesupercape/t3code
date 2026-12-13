@@ -4337,11 +4337,12 @@ describe("OrchestratorMcpService thread lookup", () => {
       const sent = yield* Ref.make(0);
       return yield* Effect.gen(function* () {
         const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
-        const read = yield* mcp.readThread(client, { threadId: bareId }).pipe(Effect.flip);
+        const localClient = { ...client, linkedEnvironments: false };
+        const read = yield* mcp.readThread(localClient, { threadId: bareId }).pipe(Effect.flip);
         const send = yield* mcp
-          .sendToThread(client, { threadId: bareId, message: "hello" })
+          .sendToThread(localClient, { threadId: bareId, message: "hello" })
           .pipe(Effect.flip);
-        const wait = yield* mcp.waitForThread(client, { threadId: bareId }).pipe(Effect.flip);
+        const wait = yield* mcp.waitForThread(localClient, { threadId: bareId }).pipe(Effect.flip);
         return { read, send, wait, sends: yield* Ref.get(sent) };
       }).pipe(Effect.provide(service(shells, sent)));
     });

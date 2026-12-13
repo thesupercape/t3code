@@ -3181,14 +3181,15 @@ const make = Effect.gen(function* () {
         interactionMode: limits.interactionMode,
         providers: providers.flatMap((provider) => {
           // Snapshots list instances any project enables; delegate_task checks the caller's project.
+          const enabled = enabledForCaller(provider);
           const constraints = providerConstraints(
-            enabledForCaller(provider) ? provider : { ...provider, enabled: false },
+            enabled ? provider : { ...provider, enabled: false },
             orchestrationCapableInstanceIds.has(provider.instanceId),
           );
           if (
             !legacyPeer &&
             !input.includeUnavailable &&
-            (!enabledForCaller ||
+            (!enabled ||
               !provider.enabled ||
               (provider.models.length === 0 && constraints.length > 0))
           )

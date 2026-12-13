@@ -748,7 +748,8 @@ describe("orchestration v2 provider switching", () => {
             before.runs.map((run) => run.status),
             ["failed", "completed", "completed"],
           );
-          assert.isNull(before.runs[0]!.checkpointId);
+          const predecessor = before.runs[0]!;
+          assert.equal(predecessor.checkpointId === null, scenario.failOpenSession);
           assert.equal(
             before.providerTurns.some(
               (turn) => turn.providerThreadId === before.runs[0]!.providerThreadId,
@@ -758,13 +759,16 @@ describe("orchestration v2 provider switching", () => {
           const [handoff] = before.contextHandoffs;
           assert.equal(handoff?.targetRunId, before.runs[1]!.id);
           assert.equal(handoff?.delivery?.status, "inline");
-          const checkpoint = before.checkpoints.find(
-            (record) => record.appRunOrdinal === null && record.ordinalWithinScope === 1,
+          const checkpoint = before.checkpoints.find((record) =>
+            scenario.failOpenSession
+              ? record.appRunOrdinal === null && record.ordinalWithinScope === 1
+              : record.id === predecessor.checkpointId,
           )!;
-          assert.isTrue(
+          assert.equal(
             projectThreadProjectionForWire(before).checkpoints.find(
               (record) => record.id === checkpoint.id,
-            )?.conversationOnly,
+            )?.conversationOnly === true,
+            scenario.failOpenSession,
           );
           const rollback = (restoreFiles: boolean) =>
             orchestrator.dispatch({
@@ -779,7 +783,10 @@ describe("orchestration v2 provider switching", () => {
           const file = (yield* Path.Path).join(cwd, "README.md");
           yield* fs.writeFileString(file, "keep workspace edits");
           const denied = yield* Effect.flip(rollback(true));
-          assert.include(userFacingDispatchErrorMessage(denied), "no file checkpoint");
+          assert.include(
+            userFacingDispatchErrorMessage(denied),
+            scenario.failOpenSession ? "no file checkpoint" : "keep file changes",
+          );
           yield* rollback(false);
           yield* orchestrator.streamStoredEvents.pipe(
             Stream.filter(
