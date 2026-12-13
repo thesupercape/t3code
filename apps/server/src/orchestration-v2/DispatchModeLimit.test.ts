@@ -79,6 +79,7 @@ it.layer(layerTest)("DispatchModeLimit", (it) => {
         commandId: CommandId.make("rename"),
         threadId,
         title: "After",
+        renameTitle: true,
       } as const;
       const refused = yield* orchestrator
         .dispatch(rename)
@@ -267,6 +268,7 @@ it.layer(layerWithCeiling)("runtime mode ceiling", (it) => {
           commandId: CommandId.make("rename:ceiling-mcp"),
           threadId: raisedThreadId,
           title: "After",
+          renameTitle: true,
         })
         .pipe(Effect.provideService(DispatchModeLimit, fullAccessCaller), Effect.flip);
       assert.equal(rename._tag, "OrchestratorThreadAboveModeLimitError");
@@ -298,6 +300,7 @@ it.layer(layerWithCeiling)("runtime mode ceiling", (it) => {
         commandId: CommandId.make("rename:ceiling-raised"),
         threadId,
         title: "After",
+        renameTitle: true,
       });
       yield* orchestrator.dispatch({
         type: "thread.runtime-mode.set",

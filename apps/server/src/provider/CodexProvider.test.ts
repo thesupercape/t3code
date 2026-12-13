@@ -379,7 +379,8 @@ it.each(["gpt-6-astra", "gpt-5.6-terra", "openai.gpt-6-astra"])(
 
 it("keeps Sol as the discovered default when the catalog defaults to Astra", () => {
   const models = applyPreferredCodexDefaultModel([
-    { slug: "gpt-6-astra", name: "Astra", isCustom: false, isDefault: true, capabilities: null },
+    { slug: "gpt-6.3-astra", name: "Astra", isCustom: false, isDefault: true, capabilities: null },
+    { slug: "gpt-6-astra", name: "Older Astra", isCustom: false, capabilities: null },
     { slug: "gpt-6-luna", name: "Luna", isCustom: false, capabilities: null },
     { slug: "gpt-6.1-sol", name: "Older Sol", isCustom: false, capabilities: null },
     { slug: "gpt-6.2-sol", name: "Sol", isCustom: false, capabilities: null },
@@ -390,7 +391,7 @@ it("keeps Sol as the discovered default when the catalog defaults to Astra", () 
   );
   assert.deepStrictEqual(
     models.map((model) => model.slug),
-    ["gpt-6-astra", "gpt-6-luna", "gpt-6.1-sol", "gpt-6.2-sol"],
+    ["gpt-6.3-astra", "gpt-6-astra", "gpt-6-luna", "gpt-6.1-sol", "gpt-6.2-sol"],
   );
 });
 
