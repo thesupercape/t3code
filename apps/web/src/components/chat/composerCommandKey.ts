@@ -44,6 +44,7 @@ export function composerCommandKeyHandler(input: {
   readonly followUpBehavior: ChatComposerProps["settings"]["followUpBehavior"];
   readonly isSoftwareKeyboardOpen: boolean;
   readonly isLiteralPendingAnswer: boolean;
+  readonly isEmojiAutocompleteLoading: boolean;
   readonly readPromptHistory: ChatComposerProps["readPromptHistory"];
   readonly canRecallPromptHistory: (targetKey: string, edge: "start" | "end") => boolean;
   readonly pendingPromptHistoryRef: RefObject<{ targetKey: string } | null>;
@@ -102,6 +103,7 @@ export function composerCommandKeyHandler(input: {
     followUpBehavior,
     isSoftwareKeyboardOpen,
     isLiteralPendingAnswer,
+    isEmojiAutocompleteLoading,
     readPromptHistory,
     canRecallPromptHistory,
     pendingPromptHistoryRef,
@@ -282,9 +284,15 @@ export function composerCommandKeyHandler(input: {
         nudgeComposerMenuHighlight(key);
         return true;
       }
-      if ((key === "Enter" || key === "Tab") && selectedItem) {
-        onSelectComposerItem(selectedItem);
-        return true;
+      if (key === "Enter" || key === "Tab") {
+        if (trigger.kind === "emoji") {
+          if (event.isComposing || event.keyCode === 229) return false;
+          if (isEmojiAutocompleteLoading) return true;
+        }
+        if (selectedItem) {
+          onSelectComposerItem(selectedItem);
+          return true;
+        }
       }
     }
     const acceptedSuggestion = promptSuggestionToAccept(promptSuggestion, promptRef.current);

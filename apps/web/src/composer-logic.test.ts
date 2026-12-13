@@ -215,6 +215,7 @@ describe("detectComposerTrigger", () => {
       ["#123", "pull-request", "123"],
       ["$review", "skill", "review"],
       ["/model", "slash-command", "model"],
+      [":smile", "emoji", "smile"],
     ]) {
       const prefix = `日本語${space}`;
       const text = `${prefix}${token}`;
@@ -232,6 +233,15 @@ describe("detectComposerTrigger", () => {
     ["/etc/hosts", "/etc/hosts".length],
   ])("keeps the path in %j out of the slash menu", (text, cursor) => {
     expect(detectComposerTrigger(text, cursor)).toBeNull();
+  });
+
+  it("replaces the whole emoji shortcode when the cursor is inside it", () => {
+    expect(detectComposerTrigger("Hi :smile: again", "Hi :smi".length)).toEqual({
+      kind: "emoji",
+      query: "smi",
+      rangeStart: "Hi ".length,
+      rangeEnd: "Hi :smile:".length,
+    });
   });
 
   it.each(["Use "])("detects inline slash skills after %j", (prefix) => {

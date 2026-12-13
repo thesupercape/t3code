@@ -3448,7 +3448,10 @@ describe("orchestration v2 provider switching", () => {
     }),
   );
 
-  it.live.each([{ name: "a slash command", text: "/implement do X", verbatim: true }] as const)(
+  it.live.each([
+    { name: "a slash command", text: "/implement do X", verbatim: true },
+    { name: "Unicode emoji", text: "Looks good 😄 👍🏽 👩‍💻 🇺🇸", verbatim: false },
+  ] as const)(
     "a switched ACP provider gets $name with the handoff where the command allows it",
     ({ text: firstMessage, verbatim }) =>
       Effect.scoped(

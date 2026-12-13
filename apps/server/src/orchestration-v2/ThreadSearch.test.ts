@@ -252,7 +252,7 @@ it.layer(layerTest)("ThreadSearch", (it) => {
         thread(both, project),
         message(both, "both-assistant", "assistant", "needle from the answer", { minute: 3 }),
         message(both, "both-user-old", "user", "older needle question", { minute: 1 }),
-        message(both, "both-user-new", "user", "newer needle question", { minute: 2 }),
+        message(both, "both-user-new", "user", "newer needle question 😄 👩‍💻", { minute: 2 }),
         thread(assistantOnly, project),
         message(assistantOnly, "assistant-only", "assistant", "needle in an answer"),
         message(assistantOnly, "assistant-streaming", "user", "needle still typing", {
@@ -275,7 +275,7 @@ it.layer(layerTest)("ThreadSearch", (it) => {
           .toSorted(([left], [right]) => String(left).localeCompare(String(right))),
         [
           [assistantOnly, "assistant", "needle in an answer", "assistant-only"],
-          [both, "user", "newer needle question", "both-user-new"],
+          [both, "user", "newer needle question 😄 👩‍💻", "both-user-new"],
         ],
       );
       assert.lengthOf((yield* search.search({ query: "needle", limit: 1 })).matches, 1);

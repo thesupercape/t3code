@@ -18,7 +18,7 @@ import { closeHistory } from "@tiptap/pm/history";
 import { TextSelection } from "@tiptap/pm/state";
 import { createElement, createRef, useEffect, useState } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { act, fakeTimers, render } from "../../test/render";
@@ -31,6 +31,8 @@ import {
   type ComposerPromptEditorHandle,
   type ComposerPromptEditorProps,
 } from "./ComposerPromptEditorTiptap";
+import { ComposerEmojiPicker } from "./chat/ComposerEmojiPicker";
+import { RECENT_COMPOSER_EMOJIS_KEY } from "./chat/composerEmoji";
 
 vi.mock(import("../state/server"), async (original) => {
   const { Atom } = await import("effect/reactivity");
@@ -577,6 +579,46 @@ describe("Markdown markers around styled text", () => {
     expect(textWithMark(editor, "italic")).toEqual(["b"]);
     expect(serializeEditorDoc(editor.state.doc).value).toBe(value);
   });
+});
+
+it("inserts a searched emoji at the caret, restores focus, and remembers it", async () => {
+  const editorRef = createRef<ComposerPromptEditorHandle>();
+  const oldRecent = localStorage.getItem(RECENT_COMPOSER_EMOJIS_KEY);
+  localStorage.removeItem(RECENT_COMPOSER_EMOJIS_KEY);
+  using _storage = {
+    [Symbol.dispose]: () => {
+      if (oldRecent === null) localStorage.removeItem(RECENT_COMPOSER_EMOJIS_KEY);
+      else localStorage.setItem(RECENT_COMPOSER_EMOJIS_KEY, oldRecent);
+    },
+  };
+  await using screen = await render(
+    <>
+      <Composer editorRef={editorRef} value="Hi friend" richTextEnabled skills={[]} />
+      <ComposerEmojiPicker
+        disabled={false}
+        onInsert={(emoji) => editorRef.current?.insertTextAtSelection(emoji) ?? false}
+      />
+    </>,
+  );
+  const editor = editorIn(screen.container);
+  await focusAt(editor, "Hi ".length + 1);
+  await screen.getByRole("button", { name: "Emoji", exact: true }).click();
+  const picker = page.getByRole("dialog", { name: "Emoji" });
+  await picker.getByRole("searchbox", { name: "Search emoji" }).fill("thumbs up");
+  await picker.getByRole("button", { name: "thumbs up", exact: true }).click();
+  await vi.waitFor(() => {
+    expect(serializeEditorDoc(editor.state.doc).value).toBe("Hi 👍friend");
+    expect(document.activeElement).toBe(editor.view.dom);
+  });
+  await screen.getByRole("button", { name: "Emoji", exact: true }).click();
+  await expect
+    .element(
+      picker.getByRole("region", { name: "Recent" }).getByRole("button", {
+        name: "thumbs up",
+        exact: true,
+      }),
+    )
+    .toBeVisible();
 });
 
 const file = {
