@@ -1,9 +1,4 @@
-// @effect-diagnostics globalDate:off
-/**
- * Folds parsed records into `(day, hourStart?, provider, model)` buckets. Pure;
- * raw `Date` construction is allowed only for `Intl.DateTimeFormat` zone days.
- * @module usageAggregation
- */
+// oxlint-disable effecttsgo/global-date -- pure aggregation that formats record timestamps with Date and Intl; it never reads the current time
 import type {
   UsageBucket,
   UsageCategoryCost,

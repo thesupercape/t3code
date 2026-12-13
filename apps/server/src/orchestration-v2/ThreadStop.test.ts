@@ -94,7 +94,7 @@ const layerTest = ThreadManagementService.layer.pipe(
         {
           databaseLayer: layerDatabase,
           runEffectWorker: false,
-          settingsOverrides: {
+          settings: {
             providerInstances: {
               [instanceId]: { driver: "codex", enabled: true },
               [bankCodex]: { driver: "codex", enabled: true },

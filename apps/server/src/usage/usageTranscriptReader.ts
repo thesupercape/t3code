@@ -1,10 +1,5 @@
-// @effect-diagnostics nodeBuiltinImport:off
-// @effect-diagnostics globalDate:off - the inventory sweep interval is wall-clock, like file mtimes.
-/**
- * Raw `node:fs` streaming for transcript scans: `readline` over a read stream is
- * about 10x cheaper than Effect streams for ~1.4 GB cold windows.
- * @module usageTranscriptReader
- */
+// oxlint-disable effecttsgo/node-builtin-import -- node:fs buffer streaming over ~1.4 GB of transcripts is ~10x cheaper than materializing files
+// Cold windows span ~1.4 GB/1,500 files; node:fs buffer streaming is ~10x cheaper than materializing files.
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
