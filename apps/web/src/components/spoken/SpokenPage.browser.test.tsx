@@ -12,7 +12,7 @@ const now = Date.UTC(2026, 10, 22, 16, 42) / 1000;
 function sample() {
   const environmentId = EnvironmentId.make("desk");
   const projectId = ProjectId.make("workroom");
-  const sections = ["HT ITA IT Ally", "New Hope Ministries"].map((name, i) => ({
+  const sections = ["Maple Studio", "Orbit Studio"].map((name, i) => ({
     id: i ? "tax" : "bank",
     name,
     collapsed: false,
@@ -62,10 +62,17 @@ function sample() {
       id: String(i),
       arrived: now - i * 1800,
       ...(i === 4 ? { sources: ["5", "6"] } : {}),
+      kind: i === 0 ? "needs_action" : "answer",
+      chat_alert:
+        i === 0
+          ? {
+              title: "Review",
+              full_text:
+                "Inspect [the report](https://example.test/report) and [notes](/Users/sample/notes.md).",
+            }
+          : null,
       text: copy[i % copy.length]!,
-      speech_label: ["HT ITA IT Ally", "RH NHM New Hope Ministries", "RSQ BSL Blue Siteworks"][
-        i % 3
-      ],
+      speech_label: ["Maple Studio", "Orbit Studio", "Cedar Studio"][i % 3],
       state: i === 2 ? "pending" : i === 3 ? "skipped" : "completed",
       chat_url: i === 0 ? "t3code://threads/desk/bank?message=bank-update" : null,
       chat_web_url: i === 1 ? "https://remote.example/threads/remote/close?message=done" : null,
@@ -82,9 +89,15 @@ it("shows spoken order, exact chat links, waiting chats without audio and Deck c
   );
   const first = screen.container.querySelector("article")!;
   expect(first.textContent).toContain("Playing now");
-  expect(first.querySelector("a")?.getAttribute("href")).toBe("/desk/bank?message=bank-update");
-  await expect.element(screen.getByText("Not played yet")).toBeVisible();
+  expect(first.querySelector('a[href^="/desk/"]')?.getAttribute("href")).toBe(
+    "/desk/bank?message=bank-update",
+  );
+  await expect.element(screen.getByRole("img", { name: "Unplayed" }).first()).toBeVisible();
   await expect.element(screen.getByText("Skipped", { exact: true })).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "Read all" }));
+  expect(first.querySelector('a[href="https://example.test/report"]')).not.toBeNull();
+  expect(first.querySelector('a[href^="/Users/"]')).toBeNull();
+  await userEvent.click(screen.getByRole("button", { name: "Show less" }));
   for (const [label, body] of [
     ["Speaking on", { action: "speaking", value: false }],
     ["Hold", { action: "hold", value: true }],
@@ -96,17 +109,17 @@ it("shows spoken order, exact chat links, waiting chats without audio and Deck c
     await userEvent.click(screen.getByRole("button", { name: label, exact: true }));
     expect(send).toHaveBeenLastCalledWith(body);
   }
-  await userEvent.click(screen.getByRole("button", { name: "Play HT ITA IT Ally" }).first());
+  await userEvent.click(screen.getByRole("button", { name: "Play Thread" }).first());
   expect(send).toHaveBeenLastCalledWith({ action: "play", id: "0" });
   expect(screen.container.querySelectorAll("article").length).toBeLessThan(40);
   await userEvent.click(screen.getByRole("button", { name: "All saved" }));
   expect(screen.container.querySelectorAll("article")).toHaveLength(40);
-  expect(screen.container.querySelectorAll("article")[1]?.querySelector("a")?.href).toBe(
-    "https://remote.example/threads/remote/close?message=done",
-  );
+  expect(
+    screen.container.querySelector<HTMLAnchorElement>('a[href^="https://remote.example"]')?.href,
+  ).toBe("https://remote.example/threads/remote/close?message=done");
   await userEvent.click(screen.getByRole("button", { name: "Waiting 2" }));
   await expect
-    .element(screen.getByRole("link", { name: "New Hope Ministries Asks you a question" }))
+    .element(screen.getByRole("link", { name: /Orbit Studio.*Asks you a question/ }))
     .toBeVisible();
   await screen.rerender(
     <SpokenPage
@@ -125,7 +138,7 @@ it("shows spoken order, exact chat links, waiting chats without audio and Deck c
     await userEvent.click(screen.getByRole("button", { name: label, exact: true }));
     expect(send).toHaveBeenLastCalledWith(body);
   }
-  await userEvent.click(screen.getByRole("link").first());
+  await userEvent.click(screen.getByRole("link", { name: "Open chat ›" }).first());
   await vi.waitFor(() =>
     expect(screen.router?.history.location.href).toBe("/desk/bank?message=bank-update"),
   );

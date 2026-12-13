@@ -1,30 +1,23 @@
-import type { SpokenCommand, SpokenLine, SpokenRoom } from "@t3tools/contracts";
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
+import type { SpokenCommand, SpokenRoom } from "@t3tools/contracts";
+import type {
+  EnvironmentProject,
+  EnvironmentThreadShell,
+} from "@t3tools/client-runtime/state/models";
+import { groupBy } from "effect/Array";
 import { useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { PauseIcon, PlayIcon, RepeatIcon, SkipForwardIcon } from "lucide-react";
 import type { WaitingOnYouEntry } from "../sidebar/waitingOnYou.logic";
 import { Button } from "../ui/button";
 
+import { spokenCards, type SpokenFilter } from "./spoken.logic";
+import { SpokenCard } from "./SpokenCard";
+
 type WithoutRequest<T> = T extends unknown ? Omit<T, "request_id"> : never;
 type Action = WithoutRequest<SpokenCommand>;
-const day = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" });
-const clock = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
-
-function destination(line: SpokenLine, threads: ReadonlyMap<string, EnvironmentThreadShell>) {
-  const url = line.chat_url && URL.canParse(line.chat_url) ? new URL(line.chat_url) : null;
-
-  const thread =
-    url?.protocol === "t3code:" && url.host === "threads" ? threads.get(url.pathname) : undefined;
-  const message = url?.searchParams.get("message") || line.message_id;
-  const href = [line.chat_web_url, line.chat_url].find(
-    (value) => value && /^(https?:\/\/|t3code:\/\/threads\/)/i.test(value),
-  );
-  return { thread, message, href };
-}
-
 export function SpokenPage(props: {
   room: SpokenRoom;
+  projects?: readonly EnvironmentProject[];
   waiting: readonly WaitingOnYouEntry[];
   threads: readonly EnvironmentThreadShell[];
   disabled: boolean;
@@ -33,108 +26,30 @@ export function SpokenPage(props: {
   insetTitle?: boolean;
   error?: string | undefined;
 }) {
-  const [filter, setFilter] = useState("Today");
+  const [filter, setFilter] = useState<SpokenFilter>("Today");
   const { room, send, disabled } = props;
   const resume = room.paused || room.hold || !room.speaking;
-  const seen = new Set<EnvironmentThreadShell>();
-  const threads = new Map(
-    props.threads.map((t) => [
-      `/${encodeURIComponent(t.environmentId)}/${encodeURIComponent(t.id)}`,
-      t,
-    ]),
+  const { needs, sections, missing, byLine, count } = spokenCards(
+    room,
+    props.threads,
+    props.projects ?? [],
+    props.waiting,
+    filter,
   );
-  const rows = room.messages
-    .toSorted((a, b) => b.arrived - a.arrived)
-    .flatMap((line) => {
-      const { thread, message, href } = destination(line, threads);
-      const waiting = props.waiting.find(
-        (entry) =>
-          entry.thread.id === thread?.id && entry.thread.environmentId === thread.environmentId,
-      );
-      if (waiting) seen.add(waiting.thread);
-      if (
-        (filter === "Waiting" && !waiting) ||
-        (filter === "Today" &&
-          (day.format(line.arrived * 1000) !== day.format(room.server_at * 1000) ||
-            (line.state === "superseded" && line.covered_by)))
-      )
-        return [];
-      const playing = !resume && room.lease?.id === line.id && !room.lease.pending_start;
-      const state = playing
-        ? "Playing now"
-        : line.state === "pending"
-          ? "Not played yet"
-          : line.state === "skipped"
-            ? "Skipped"
-            : null;
-      // oxlint-disable-next-line t3code/no-rpc-permission-bypass -- Deck's client field is the bookkeeping client name.
-      const { speech_label, client: clientLabel } = line;
-      const content = (
-        <>
-          <time className="text-xs text-muted-foreground sm:w-16 sm:shrink-0">
-            {clock.format(line.arrived * 1000)}
-          </time>
-          <span className="min-w-0">
-            <strong className="block font-semibold">{speech_label || clientLabel}</strong>
-            <span className="block wrap-anywhere">{line.text}</span>
-            {(state || waiting) && (
-              <small className="mt-1 block text-xs text-muted-foreground">
-                <span className={playing ? "text-success" : undefined}>{state}</span>
-                {state && waiting && " · "}
-                {waiting && (
-                  <span
-                    className={
-                      waiting.kind === "approval"
-                        ? "text-warning-foreground"
-                        : "text-info-foreground"
-                    }
-                  >
-                    {waiting.kind === "approval" ? "Wants your OK" : "Asks you"}
-                  </span>
-                )}
-              </small>
-            )}
-          </span>
-        </>
-      );
-      const layout = "flex min-w-0 flex-1 flex-col gap-1 sm:flex-row sm:gap-3";
-      return [
-        <article
-          key={line.id}
-          className={`flex items-start gap-3 rounded-lg border-t px-2 py-3 ${playing ? "bg-muted" : ""}`}
-        >
-          <button
-            type="button"
-            disabled={disabled}
-            onClick={() => send({ action: "play", id: line.id })}
-            aria-label={`Play ${line.speech_label || "message"}`}
-            className={`grid size-11 shrink-0 place-items-center rounded-full border hover:bg-muted sm:size-9 ${playing ? "border-success text-success" : ""}`}
-          >
-            <PlayIcon className="size-3.5 fill-current" />
-          </button>
-          {thread ? (
-            <Link
-              className={layout}
-              to="/$environmentId/$threadId"
-              params={{ environmentId: thread.environmentId, threadId: thread.id }}
-              search={message ? { message } : {}}
-            >
-              {content}
-            </Link>
-          ) : href ? (
-            <a className={layout} href={href}>
-              {content}
-            </a>
-          ) : (
-            <div className={layout}>{content}</div>
-          )}
-        </article>,
-      ];
-    });
-  const missing =
-    filter === "Waiting" ? props.waiting.filter((entry) => !seen.has(entry.thread)) : [];
+  const renderCard = (card: (typeof needs)[number], openAsk = false) => (
+    <SpokenCard
+      key={card.face.line.id}
+      item={card.face}
+      earlier={card.earlier}
+      byLine={byLine}
+      room={room}
+      disabled={disabled}
+      play={(id) => send({ action: "play", id })}
+      openAsk={openAsk}
+    />
+  );
   return (
-    <section className="flex h-dvh min-w-0 flex-1 flex-col bg-background text-base text-foreground">
+    <section className="mx-auto flex h-dvh w-full max-w-[860px] min-w-0 flex-1 flex-col bg-background text-base text-foreground">
       <header className="flex items-center gap-2 px-3 pt-4 sm:px-6">
         <h1
           className={`mr-auto text-xl font-semibold ${props.insetTitle ? "pl-(--workspace-titlebar-control-size)" : ""}`}
@@ -173,7 +88,7 @@ export function SpokenPage(props: {
         </Button>
       </header>
       <nav className="mx-3 mt-2 flex items-center gap-4 border-b text-sm sm:mx-6">
-        {["Today", "Waiting", "All saved"].map((name) => (
+        {(["Today", "Waiting", "All saved"] as const).map((name) => (
           <button
             key={name}
             type="button"
@@ -182,7 +97,7 @@ export function SpokenPage(props: {
             className="min-h-11 border-b-2 border-transparent text-muted-foreground aria-pressed:border-current aria-pressed:text-foreground"
           >
             {name}
-            {name === "Waiting" && ` ${props.waiting.length}`}
+            {name === "Waiting" && ` ${count}`}
           </button>
         ))}
         <button
@@ -195,7 +110,20 @@ export function SpokenPage(props: {
         </button>
       </nav>
       <div className="min-h-0 flex-1 overflow-auto px-3 py-2 sm:px-6">
-        {rows}
+        {count > 0 && (
+          <h2 className="mt-3 text-xs font-semibold uppercase tracking-wide text-warning-foreground">
+            Needs you
+          </h2>
+        )}
+        {Array.from(
+          Object.entries(groupBy(needs, (card) => card.face.section)),
+          ([name, cards]) => (
+            <section key={name}>
+              <h3 className="mt-3 text-sm font-semibold">{name}</h3>
+              {cards.map((card) => renderCard(card, true))}
+            </section>
+          ),
+        )}
         {missing.map(({ thread, sectionName, kind }) => (
           <Link
             key={thread.environmentId + thread.id}
@@ -204,6 +132,7 @@ export function SpokenPage(props: {
             params={{ environmentId: thread.environmentId, threadId: thread.id }}
           >
             <strong className="block">{sectionName}</strong>
+            {thread.title} ·
             {kind === "approval"
               ? "Wants your OK"
               : thread.source.pendingRuntimeRequest?.text
@@ -212,7 +141,18 @@ export function SpokenPage(props: {
             {thread.source.pendingRuntimeRequest?.text}
           </Link>
         ))}
-        {!rows.length && !missing.length && (
+        {sections.size > 0 && (
+          <h2 className="mt-5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+            {filter}
+          </h2>
+        )}
+        {Array.from(sections, ([section, cards]) => (
+          <section key={section}>
+            <h3 className="mt-4 text-sm font-semibold">{section}</h3>
+            {cards.map((card) => renderCard(card))}
+          </section>
+        ))}
+        {!sections.size && !count && (
           <p className="p-3 text-muted-foreground">
             {filter === "Waiting" ? "Nothing waiting" : "No spoken lines"}
           </p>
@@ -229,7 +169,7 @@ export function SpokenPage(props: {
         </p>
       )}
       <footer
-        className="flex items-center gap-1 border-t bg-sidebar px-2 pt-2 sm:px-5"
+        className="flex flex-wrap items-center gap-1 border-t bg-sidebar px-2 pt-2 sm:px-5"
         style={{ paddingBottom: "max(0.5rem, env(safe-area-inset-bottom))" }}
       >
         <Button
@@ -258,6 +198,13 @@ export function SpokenPage(props: {
           <SkipForwardIcon />
           Skip
         </Button>
+        {room.paused && (
+          <span className="text-xs text-muted-foreground">
+            Paused ·{" "}
+            {room.pending ?? room.messages.filter((line) => line.state === "pending").length} not
+            played yet
+          </span>
+        )}
         <span className="ml-auto text-xs text-muted-foreground">
           {room.sink === "phone" ? "On your phone" : "At your desk"}
         </span>

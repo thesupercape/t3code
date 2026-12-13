@@ -4,7 +4,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import type { EnvironmentId, SpokenLine } from "@t3tools/contracts";
 import { SpokenPage } from "../components/spoken/SpokenPage";
 import { SidebarInset, useSidebarVisibility } from "../components/ui/sidebar";
-import { useQuietThreadShells } from "../state/entities";
+import { useProjects, useQuietThreadShells } from "../state/entities";
 import { usePrimaryEnvironmentId } from "../state/environments";
 import { useEnvironmentQuery } from "../state/query";
 import { spokenCommand, spokenView, useSpokenWaiting } from "../state/spoken";
@@ -23,6 +23,7 @@ function SpokenRoute() {
 }
 
 function EnvironmentRoom({ environmentId }: { environmentId: EnvironmentId }) {
+  const projects = useProjects();
   const threads = useQuietThreadShells();
   const waiting = useSpokenWaiting((state) => state.entries);
   const visibleSidebar = useSidebarVisibility();
@@ -54,6 +55,7 @@ function EnvironmentRoom({ environmentId }: { environmentId: EnvironmentId }) {
   const messages = new Map([...saved, ...room.messages].map((line) => [line.id, line]));
   return (
     <SpokenPage
+      projects={projects}
       waiting={waiting}
       threads={threads}
       room={{ ...room, messages: [...messages.values()] }}

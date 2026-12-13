@@ -11,11 +11,26 @@ export const SpokenLine = Schema.Struct({
   message_id: optionalText,
   chat_url: optionalText,
   chat_web_url: optionalText,
+  chat_alert: Schema.optional(
+    Schema.NullOr(Schema.Struct({ title: optionalText, full_text: optionalText })),
+  ),
+  detail: optionalText,
+  kind: optionalText,
+  speech_resolved_at: Schema.optional(Schema.NullOr(Schema.Finite)),
+  agent: optionalText,
+  speaker: optionalText,
+  speech_chat: optionalText,
+  speech_words: optionalText,
+  sources: Schema.optional(Schema.NullOr(Schema.Array(Schema.String))),
+  written_summary: Schema.optional(
+    Schema.NullOr(Schema.Array(Schema.Struct({ id: Schema.String, text: Schema.String }))),
+  ),
   state: Schema.String,
   covered_by: optionalText,
 });
 export type SpokenLine = typeof SpokenLine.Type;
 export const SpokenRoom = Schema.Struct({
+  pending: Schema.optional(Schema.Finite),
   paused: Schema.Boolean,
   speaking: Schema.Boolean,
   hold: Schema.Boolean,
