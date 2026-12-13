@@ -9,6 +9,8 @@ export { connectClientForSection, type ConnectClient };
  * matches those against its own client list, so there is no second list here.
  */
 export const CONNECT_ORIGIN = "https://elora-1.taila26515.ts.net:3463";
+/** Direct local link to RSQ Connect's Review Open Items screen. */
+export const CONNECT_REVIEW_OPEN_ITEMS_URL = "http://127.0.0.1:3462/#review-open-items";
 /** Elora's T3 on the tailnet, used when this window runs from the desktop's loopback server. */
 const ELORA_T3_ORIGIN = "https://elora-1.taila26515.ts.net:3774";
 

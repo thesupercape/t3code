@@ -3,6 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   CONNECT_ORIGIN,
+  CONNECT_REVIEW_OPEN_ITEMS_URL,
   chatUrlForConnect,
   connectClientDisplayName,
   connectClientForSection,
@@ -23,6 +24,12 @@ const hashParams = (url: string) => {
   const [base, hash] = url.split("#from-t3?");
   return { base, params: Object.fromEntries(new URLSearchParams(hash)) };
 };
+
+describe("CONNECT_REVIEW_OPEN_ITEMS_URL", () => {
+  it("points directly to local RSQ Connect Review Open Items", () => {
+    expect(CONNECT_REVIEW_OPEN_ITEMS_URL).toBe("http://127.0.0.1:3462/#review-open-items");
+  });
+});
 
 describe("connectClientForSection", () => {
   it("reads the firm code and client name from a client section", () => {

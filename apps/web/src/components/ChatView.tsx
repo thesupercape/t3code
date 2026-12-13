@@ -1,5 +1,7 @@
 import { RunRecoveryStatus } from "./chat/RunRecoveryStatus";
-import { OTIS_THREAD_ID } from "@t3tools/contracts";
+import { ORLA_THREAD_ID, OTIS_THREAD_ID } from "@t3tools/contracts";
+import { OrlaClientRail } from "./orla/OrlaClientRail";
+import { shouldInsertAskOrlaPrompt } from "./orla/orlaClientRail.logic";
 import { OtisChromeHost } from "./otis/OtisChromeHost";
 import { otisEnabled } from "./otis/otisEnabled";
 import "./otis/otis.css";
@@ -2271,6 +2273,25 @@ export default function ChatView(props: ChatViewProps) {
     scheduleComposerFocusStable();
   };
   const insertArtifactTemplateStable = useStableCallback(insertArtifactTemplate);
+  const askOrlaAboutClient = (starter: string) => {
+    const composer = composerRef.current;
+    if (!composer) return;
+
+    const currentDraft = composer.getSendContext().prompt;
+    if (
+      shouldInsertAskOrlaPrompt(currentDraft, starter) &&
+      !composer.insertTextAtEnd(starter, { ensureLeadingBoundary: true })
+    ) {
+      toastManager.add({
+        type: "error",
+        title: gt`Unable to add to chat`,
+        description: gt`The composer is busy; try again once it is ready.`,
+      });
+      return;
+    }
+    scheduleComposerFocusStable();
+  };
+  const askOrlaAboutClientStable = useStableCallback(askOrlaAboutClient);
   const sendAppMessage = async (text: string) => {
     if (!isServerThread || activeThreadId === null) {
       throw new Error(gt`Messages from apps need a started thread.`);
@@ -4729,6 +4750,13 @@ export default function ChatView(props: ChatViewProps) {
               </>
             )}
           </ThreadFindCanvas>
+          {!embedded && !poppedOut && activeThread.id === ORLA_THREAD_ID ? (
+            <OrlaClientRail
+              environmentId={activeThread.environmentId}
+              rightPanelOpen={rightPanelOpen}
+              onAskOrla={askOrlaAboutClientStable}
+            />
+          ) : null}
         </div>
 
         {embedded ? null : (

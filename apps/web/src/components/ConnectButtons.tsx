@@ -4,6 +4,7 @@ import * as Schema from "effect/Schema";
 import {
   CONNECT_LISTS,
   CONNECT_LIST_PICKS_KEY,
+  CONNECT_REVIEW_OPEN_ITEMS_URL,
   chatUrlForConnect,
   connectClientDisplayName,
   connectListFor,
@@ -17,6 +18,7 @@ import {
 } from "~/connectLinks";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { readLocalApi } from "~/localApi";
+import { cn } from "~/lib/utils";
 import { Button } from "./ui/button";
 import { Menu, MenuPopup, MenuRadioGroup, MenuRadioItem, MenuTrigger } from "./ui/menu";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
@@ -34,7 +36,7 @@ function useConnectList(
   ] as const;
 }
 
-async function openConnect(url: string): Promise<boolean> {
+export async function openConnect(url: string): Promise<boolean> {
   try {
     const api = readLocalApi();
     if (api) {
@@ -244,6 +246,83 @@ export function SendToConnectButton({
     >
       <ListPlusIcon aria-hidden />
       <span className="hidden sm:inline">Add task in Connect</span>
+    </SharedTooltipTrigger>
+  );
+}
+
+/** Direct link to RSQ Connect's Review Open Items list, opening in Christine's browser. */
+export function ReviewOpenItemsConnectLink({
+  variant = "header",
+  className,
+}: {
+  readonly variant?: "header" | "rail" | "drawer";
+  readonly className?: string;
+}) {
+  const handleClick = (event: React.MouseEvent<HTMLAnchorElement>) => {
+    const api = readLocalApi();
+    if (!api) return;
+    event.preventDefault();
+    void openConnect(CONNECT_REVIEW_OPEN_ITEMS_URL);
+  };
+
+  const tooltip = (
+    <span className="block max-w-72 py-1 text-sm leading-snug whitespace-normal">
+      Opens RSQ Connect&rsquo;s Review Open Items list in your browser.
+    </span>
+  );
+
+  if (variant === "header") {
+    return (
+      <SharedTooltipTrigger
+        side="bottom"
+        align="end"
+        label={tooltip}
+        render={
+          <a
+            href={CONNECT_REVIEW_OPEN_ITEMS_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            data-connect-review-open-items="header"
+            aria-label="Review Open Items in Connect"
+            onClick={handleClick}
+            className={cn(
+              "inline-flex h-6 shrink-0 items-center gap-1.5 rounded-md border border-orla/30 bg-orla/10 px-2 text-xs font-medium text-orla-ink no-underline transition-colors hover:border-orla/50 hover:bg-orla/18 focus-visible:ring-2 focus-visible:ring-orla/60 focus-visible:outline-none focus-visible:ring-inset dark:border-orla/35 dark:bg-orla/15 dark:text-orla-glow dark:hover:bg-orla/25",
+              className,
+            )}
+          />
+        }
+      >
+        <ExternalLinkIcon className="size-3.5 shrink-0" aria-hidden />
+        <span className="hidden sm:inline">Review Open Items</span>
+      </SharedTooltipTrigger>
+    );
+  }
+
+  return (
+    <SharedTooltipTrigger
+      side="bottom"
+      align="end"
+      label={tooltip}
+      render={
+        <a
+          href={CONNECT_REVIEW_OPEN_ITEMS_URL}
+          target="_blank"
+          rel="noopener noreferrer"
+          data-connect-review-open-items={variant}
+          aria-label="Review Open Items in Connect"
+          onClick={handleClick}
+          className={cn(
+            "inline-flex items-center justify-between gap-2 rounded-lg border border-orla/30 bg-orla/10 px-2.5 py-1.5 text-xs font-medium text-orla-ink no-underline transition-colors hover:border-orla/50 hover:bg-orla/18 focus-visible:ring-2 focus-visible:ring-orla/60 focus-visible:outline-none focus-visible:ring-inset dark:border-orla/35 dark:bg-orla/15 dark:text-orla-glow dark:hover:bg-orla/25",
+            variant === "rail" ? "w-full" : "shrink-0",
+            className,
+          )}
+        />
+      }
+    >
+      <span className="truncate">
+        {variant === "rail" ? "Review Open Items (Connect)" : "Review Open Items"}
+      </span>
+      <ExternalLinkIcon className="size-3.5 shrink-0 opacity-85" aria-hidden />
     </SharedTooltipTrigger>
   );
 }

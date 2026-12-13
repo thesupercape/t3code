@@ -3,6 +3,7 @@ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { selectActiveRightPanelSurface, useRightPanelStore } from "../../rightPanelStore";
+import { CONNECT_REVIEW_OPEN_ITEMS_URL } from "../../connectLinks";
 import "../../index.css";
 
 const persisted = vi.hoisted(() => ({ title: "" }));
@@ -150,7 +151,7 @@ it.each(["blur", "Enter"] as const)(
   },
 );
 
-it("hides Add task in Connect on Orla's chat while keeping it on client chats", async () => {
+it("hides Add task in Connect on Orla's chat and shows Review Open Items link only on Orla", async () => {
   const environmentId = EnvironmentId.make("environment");
   await using screen = await render(
     <ChatHeader
@@ -168,6 +169,9 @@ it("hides Add task in Connect on Orla's chat while keeping it on client chats", 
   await expect
     .element(screen.getByRole("button", { name: /Add task in Connect/i }))
     .not.toBeInTheDocument();
+  const reviewLink = screen.getByRole("link", { name: "Review Open Items in Connect" });
+  await expect.element(reviewLink).toBeInTheDocument();
+  await expect.element(reviewLink).toHaveAttribute("href", CONNECT_REVIEW_OPEN_ITEMS_URL);
 
   await screen.rerender(
     <ChatHeader
@@ -185,4 +189,7 @@ it("hides Add task in Connect on Orla's chat while keeping it on client chats", 
   await expect
     .element(screen.getByRole("button", { name: "Add task in Connect" }))
     .toBeInTheDocument();
+  await expect
+    .element(screen.getByRole("link", { name: "Review Open Items in Connect" }))
+    .not.toBeInTheDocument();
 });

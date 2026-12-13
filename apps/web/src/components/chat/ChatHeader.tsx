@@ -54,7 +54,11 @@ import { AgentBrowserBadge } from "../AgentBrowserBadge";
 import { GuestShareIndicator } from "./GuestShareControls";
 import { useRightPanelStore } from "../../rightPanelStore";
 import { connectClientForSection } from "../../connectLinks";
-import { SeeInConnectButton, SendToConnectButton } from "../ConnectButtons";
+import {
+  ReviewOpenItemsConnectLink,
+  SeeInConnectButton,
+  SendToConnectButton,
+} from "../ConnectButtons";
 import { contextMenuSourceOf } from "~/contextMenuSource";
 import {
   resolveProjectDisplayTitle,
@@ -498,6 +502,11 @@ export const ChatHeader = memo(function ChatHeader({
               {activeSection.name}
             </span>
           </Button>
+        </div>
+      ) : null}
+      {isOrlaThread ? (
+        <div className="flex shrink-0 items-center gap-1">
+          <ReviewOpenItemsConnectLink variant="header" />
         </div>
       ) : null}
       {!isOrlaThread && (connectClient || isServerThread) ? (
