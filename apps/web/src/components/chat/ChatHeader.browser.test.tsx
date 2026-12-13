@@ -1,4 +1,4 @@
-import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ORLA_THREAD_ID, ProjectId, ThreadId } from "@t3tools/contracts";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -149,3 +149,40 @@ it.each(["blur", "Enter"] as const)(
     expect(persisted.title).toBe("My edited title");
   },
 );
+
+it("hides Add task in Connect on Orla's chat while keeping it on client chats", async () => {
+  const environmentId = EnvironmentId.make("environment");
+  await using screen = await render(
+    <ChatHeader
+      activeThreadEnvironmentId={environmentId}
+      activeThreadId={ThreadId.make(ORLA_THREAD_ID)}
+      activeThreadTitle="Orla"
+      isServerThread
+      activeProject={null}
+      parentThreadLink={null}
+      onOpenThread={() => {}}
+      rightPanelOpen={false}
+      onNewThreadInProject={() => {}}
+    />,
+  );
+  await expect
+    .element(screen.getByRole("button", { name: /Add task in Connect/i }))
+    .not.toBeInTheDocument();
+
+  await screen.rerender(
+    <ChatHeader
+      activeThreadEnvironmentId={environmentId}
+      activeThreadId={ThreadId.make("client-thread")}
+      activeThreadTitle="IT Ally monthly review"
+      isServerThread
+      activeProject={null}
+      parentThreadLink={null}
+      onOpenThread={() => {}}
+      rightPanelOpen={false}
+      onNewThreadInProject={() => {}}
+    />,
+  );
+  await expect
+    .element(screen.getByRole("button", { name: "Add task in Connect" }))
+    .toBeInTheDocument();
+});
