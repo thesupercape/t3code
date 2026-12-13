@@ -369,9 +369,22 @@ def cached_pnpm_dir():
     m = re.match(r"^pnpm@(\d+\.\d+\.\d+(?:-[\w.-]+)?)", pkg.get("packageManager", ""))
     if not m:
         return None
-    root = Path.home() / ".vite-plus/package_manager/pnpm" / m.group(1) / "pnpm"
+    ver = m.group(1)
+    root = Path.home() / ".vite-plus/package_manager/pnpm" / ver / "pnpm"
     for cand in (root / "bin", root):
-        if (cand / "pnpm").is_file() and os.access(cand / "pnpm", os.X_OK):
+        pnpm_exe = cand / "pnpm"
+        if pnpm_exe.is_file() and os.access(pnpm_exe, os.X_OK):
+            if pnpm_exe.read_bytes()[:2] == b"# ":
+                shim_dir = Path.home() / ".cache/t3code-pnpm-shims" / ver
+                shim_dir.mkdir(parents=True, exist_ok=True)
+                shim = shim_dir / "pnpm"
+                native = cand / "pnpm-native"
+                if native.is_file() and os.access(native, os.X_OK):
+                    shim.write_text(f'#!/bin/sh\nexec "{native}" "$@"\n')
+                else:
+                    shim.write_text(f'#!/bin/sh\nexec /bin/sh "{pnpm_exe}" "$@"\n')
+                shim.chmod(0o755)
+                return str(shim_dir)
             return str(cand)
     return None
 

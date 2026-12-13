@@ -113,6 +113,14 @@ class ReleaseEloraTests(unittest.TestCase):
             (repo / "package.json").write_text(json.dumps({"packageManager": "pnpm@12.26.0"}))
             self.assertEqual(rel.cached_pnpm_bin(vp, repo), str(pnpm_dir))
 
+            # Shebang-less pnpm 12 wrapper must be wrapped in a posix_spawn-safe shim.
+            pnpm_exe.write_text("# shebang-less pnpm 12 wrapper\nexit 0\n")
+            with patch.object(Path, "home", return_value=root):
+                shimmed_dir = rel.cached_pnpm_bin(vp, repo)
+            self.assertNotEqual(shimmed_dir, str(pnpm_dir))
+            shimmed_exe = Path(shimmed_dir) / "pnpm"
+            self.assertTrue(shimmed_exe.read_text().startswith("#!/bin/sh\n"))
+
     def test_rollback_verifies_checksum_signature_and_swaps_atomically(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()

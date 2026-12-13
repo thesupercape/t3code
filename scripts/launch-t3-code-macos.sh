@@ -5,7 +5,7 @@ set -euo pipefail
 IFS=$'\n\t'
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 ensure_tool_path() {
-  local dir pm_ver
+  local dir pm_ver pnpm_exe shim_dir shim_path header
   for dir in "$HOME/.vite-plus/bin" "$HOME/.local/bin" "$HOME/.cargo/bin" "/opt/homebrew/bin"; do
     if [[ -d "$dir" && ":$PATH:" != *":$dir:"* ]]; then
       PATH="$dir:$PATH"
@@ -24,8 +24,25 @@ ensure_tool_path() {
     pm_ver="$(sed -nE 's/.*"packageManager"[[:space:]]*:[[:space:]]*"pnpm@([0-9]+\.[0-9]+\.[0-9]+[^"+]*).*/\1/p' "$pkg_root/package.json" | head -n 1)"
     if [[ -n "$pm_ver" ]]; then
       for dir in "$HOME/.vite-plus/package_manager/pnpm/$pm_ver/pnpm/bin" "$HOME/.vite-plus/package_manager/pnpm/$pm_ver/pnpm"; do
-        if [[ -x "$dir/pnpm" && ":$PATH:" != *":$dir:"* ]]; then
-          PATH="$dir:$PATH"
+        pnpm_exe="$dir/pnpm"
+        if [[ -x "$pnpm_exe" ]]; then
+          # pnpm 12's cached wrapper omits #!, causing posix_spawn ENOEXEC in vp and electron-builder on macOS.
+          header="$(LC_ALL=C head -c 2 "$pnpm_exe" 2>/dev/null || true)"
+          if [[ "${DRY_RUN:-0}" -eq 0 && "$header" == "# " ]]; then
+            shim_dir="$HOME/.cache/t3code-pnpm-shims/$pm_ver"
+            shim_path="$shim_dir/pnpm"
+            mkdir -p "$shim_dir"
+            if [[ -x "$dir/pnpm-native" ]]; then
+              printf '#!/bin/sh\nexec "%s" "$@"\n' "$dir/pnpm-native" >"$shim_path"
+            else
+              printf '#!/bin/sh\nexec /bin/sh "%s" "$@"\n' "$pnpm_exe" >"$shim_path"
+            fi
+            chmod 755 "$shim_path"
+            dir="$shim_dir"
+          fi
+          if [[ ":$PATH:" != *":$dir:"* ]]; then
+            PATH="$dir:$PATH"
+          fi
           break
         fi
       done
@@ -33,7 +50,6 @@ ensure_tool_path() {
   fi
   export PATH
 }
-ensure_tool_path
 SOURCE_ROOT="$ROOT"; APP_PATH="/Applications/T3 Code (Alpha).app"
 T3_HOME="${T3CODE_HOME:-$HOME/.t3}"
 APP_SUPPORT_PATH="${T3CODE_APP_SUPPORT:-$HOME/Library/Application Support/t3code}"
@@ -797,6 +813,7 @@ deploy() {
 }
 main() {
   validate
+  ensure_tool_path
   if [[ "$DRY_RUN" -eq 0 && ( "$SKIP_BUILD" -eq 0 || -z "${T3CODE_PREPARED_APP:-}" ) ]]; then
     command -v vp >/dev/null || fail "vp is required (expected on PATH or in $HOME/.vite-plus/bin)"
     VP_PATH="$(command -v vp)"

@@ -82,10 +82,24 @@ def cached_pnpm_bin(vp_path, repo_dir):
     match = re.match(r"^pnpm@(\d+\.\d+\.\d+(?:-[\w.-]+)?)", pkg.get("packageManager", ""))
     if not match:
         return None
-    pkg_root = cache_root / match.group(1) / "pnpm"
+    ver = match.group(1)
+    pkg_root = cache_root / ver / "pnpm"
     for candidate in (pkg_root / "bin", pkg_root):
         pnpm_exe = candidate / "pnpm"
         if pnpm_exe.is_file() and os.access(pnpm_exe, os.X_OK):
+            # pnpm 12's wrapper omits #!, causing posix_spawn ENOEXEC in electron-builder on macOS.
+            header = pnpm_exe.read_bytes()[:2]
+            if header == b"# ":
+                shim_dir = Path.home() / ".cache/t3code-pnpm-shims" / ver
+                shim_dir.mkdir(parents=True, exist_ok=True)
+                shim = shim_dir / "pnpm"
+                native = candidate / "pnpm-native"
+                if native.is_file() and os.access(native, os.X_OK):
+                    shim.write_text(f'#!/bin/sh\nexec "{native}" "$@"\n')
+                else:
+                    shim.write_text(f'#!/bin/sh\nexec /bin/sh "{pnpm_exe}" "$@"\n')
+                shim.chmod(0o755)
+                return str(shim_dir)
             return str(candidate)
     return None
 
