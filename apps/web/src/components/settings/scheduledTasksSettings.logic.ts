@@ -6,6 +6,7 @@ import {
   MAX_WEBHOOK_DELIVERY_AGE_MINUTES,
   ProjectId,
   ScheduledTaskId,
+  type ThreadId,
   type ScheduledTask,
   type ScheduledTaskSchedule,
   type ScheduledTaskThreadMode,

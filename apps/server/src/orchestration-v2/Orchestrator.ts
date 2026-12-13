@@ -30,7 +30,6 @@ import {
   CommandId,
   type GuestMessageId,
   isCompactionCommandMessage,
-  isDelegatedAppThread,
   isDeliveredProviderTurn,
   isDelegatedAppThread,
   isOrchestrationV2WorkActive,

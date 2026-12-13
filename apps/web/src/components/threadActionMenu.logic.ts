@@ -379,6 +379,16 @@ export function buildSidebarThreadMenuItems(
   resolve: MessageResolver = m,
 ): ReadonlyArray<ContextMenuItem<ThreadActionMenuId>> {
   const status: ReadonlyArray<ContextMenuItem<ThreadActionMenuId>> = [
+    ...(state.followUpMarked === undefined
+      ? []
+      : [
+          {
+            id: "follow-up" as const,
+            label: state.followUpMarked
+              ? resolve(msg("Clear follow-up"))
+              : resolve(msg("Mark for follow-up")),
+          },
+        ]),
     ...(state.supports.pinning
       ? [
           state.isPinned
@@ -422,6 +432,7 @@ export function buildSidebarThreadMenuItems(
       : []),
   ];
   const organize: ReadonlyArray<ContextMenuItem<ThreadActionMenuId>> = [
+    ...(state.moveToSection ? [state.moveToSection] : []),
     ...(state.grouped !== undefined
       ? [
           {

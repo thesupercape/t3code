@@ -363,7 +363,7 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
       const checkpointLayer = CheckpointService.layer.pipe(
         Layer.provide(
           Layer.mergeAll(
-            IdAllocator.layer,
+            IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layer)),
             NodeCrypto.layer,
             Layer.mock(CheckpointStore.CheckpointStore)({
               isGitRepository: () => Effect.succeed(false),

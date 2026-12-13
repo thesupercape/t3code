@@ -3,7 +3,6 @@ import * as VoiceThreadService from "../speech/VoiceThreadService.ts";
 import * as ServerConfig from "../config.ts";
 import * as ThreadMessageIntake from "./ThreadMessageIntake.ts";
 import * as ServerRuntimeStartup from "../serverRuntimeStartup.ts";
-import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import {
   AuthOrchestrationReadScope,
   AuthOrchestrationOperateScope,
@@ -18,7 +17,6 @@ import * as Effect from "effect/Effect";
 import * as DateTime from "effect/DateTime";
 import * as DocumentText from "../provider/DocumentText.ts";
 import * as Option from "effect/Option";
-import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";

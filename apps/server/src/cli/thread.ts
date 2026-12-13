@@ -1,5 +1,4 @@
 import {
-  ModelSelection,
   NonNegativeInt,
   OrchestratorMcpFailure,
   OrchestratorMcpThreadListResult,

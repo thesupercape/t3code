@@ -1889,13 +1889,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       : shelfOrderedThreadKeys;
 
   const setThreadGroups = useSetThreadGroups();
-  const logicalProjectKeys = new Map(
-    projectGroups.flatMap((project) =>
-      project.memberProjectRefs.map(
-        (ref) => [`${ref.environmentId}:${ref.projectId}`, project.projectKey] as const,
-      ),
-    ),
-  );
   const {
     outlines,
     groupOutlines,
@@ -1912,7 +1905,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     ],
     routeKey: routeRowThreadKey,
     threadKeys: allOrderedThreadKeys,
-    projects: logicalProjectKeys,
     settledThreads,
   });
   const orderedThreadKeys =
@@ -2286,7 +2278,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       return;
     }
     navigateToThread(
-      waiting ? resolveThreadOpenRoute(threadRef, waiting.thread.source) : threadRef,
+      waiting ? resolveThreadOpenRoute(threadRef, waiting.thread.source, false) : threadRef,
       undefined,
       waiting ? "waiting_group" : activitySource,
     );
@@ -3868,7 +3860,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               ...(sectionLayoutEnabled && thread.followUpAt !== undefined && canFollowUp(thread)
                 ? { followUpMarked: thread.followUpAt !== null }
                 : {}),
-              autoSettleEnabled: thread.autoSettleDisabledAt == null,
               isSnoozed,
               canSnoozeNow: canSnooze(thread, { now: new Date().toISOString() }),
               isRegeneratingTitle,
@@ -4712,7 +4703,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             waiting
                               ? (ref) =>
                                   navigateToThread(
-                                    resolveThreadOpenRoute(ref, waiting.thread.source),
+                                    resolveThreadOpenRoute(ref, waiting.thread.source, false),
                                     undefined,
                                     "waiting_group",
                                   )

@@ -184,8 +184,6 @@ const WEEKDAY_SHORT = [
   msg({ context: "two-letter Saturday" })`Sa`,
 ] as const;
 
-// Thread ids are trimmed, so the leading space keeps this from matching one.
-const NEW_THREAD_DESTINATION = " new-thread";
 const NO_SECTION_PICKER_VALUE = " no-section";
 
 const WORKSPACE_MODE_LABELS: Record<WorkspaceMode, string> = {

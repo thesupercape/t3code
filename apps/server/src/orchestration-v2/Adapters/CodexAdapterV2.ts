@@ -338,7 +338,7 @@ export function normalizeCodexThreadLoadModelSelection(selection: ModelSelection
 }
 
 // Reasoning-effort changes preserve the tokenizer and context window; other changes need fresh telemetry.
-function canReuseCodexContextUsage(previous: ModelSelection, next: ModelSelection): boolean {
+export function canReuseCodexContextUsage(previous: ModelSelection, next: ModelSelection): boolean {
   return modelSelectionsEqual(
     {
       ...previous,
@@ -8599,11 +8599,6 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             code === "other" &&
             terminal.failureMessage === "workspace routing discovery failed" &&
             context.input.message.scheduledTaskId !== undefined;
-          const maxAttempts = startup
-            ? CODEX_WORKSPACE_STARTUP_RETRY_DELAYS_MS.length
-            : lateInterrupt
-              ? 1
-              : CODEX_CAPACITY_MAX_RETRIES;
           if (
             terminal.status !== "failed" ||
             context.subagent !== null ||
@@ -8618,6 +8613,11 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             context.promptPending === false &&
             Option.isSome(decodeLateInterrupt(message));
           if (code !== "serverOverloaded" && !lateInterrupt && !startup) return false;
+          const maxAttempts = startup
+            ? CODEX_WORKSPACE_STARTUP_RETRY_DELAYS_MS.length
+            : lateInterrupt
+              ? 1
+              : CODEX_CAPACITY_MAX_RETRIES;
           const reason = startup ? "startup" : lateInterrupt ? "lateInterrupt" : "capacity";
 
           return yield* turnTerminalizationPermit.withPermits(1)(

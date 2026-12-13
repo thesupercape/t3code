@@ -32,7 +32,7 @@ it.effect("leaves old scheduled tasks unassigned without changing their run or t
       last_run_error: null,
       run_count: 0,
     })}`;
-    const before = yield* sql`SELECT * FROM scheduled_tasks`;
+    const before = yield* sql`SELECT * FROM scheduled_tasks`.unprepared;
     assert.deepStrictEqual(yield* runMigrations({ toMigrationInclusive: 89 }), [
       [89, "ScheduledTaskSection"],
     ]);

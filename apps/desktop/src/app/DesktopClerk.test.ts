@@ -557,7 +557,7 @@ it.effect.each(["startup", "early-open-url", "open-url", "second-instance"])(
       const clerk = yield* DesktopClerk.DesktopClerk;
       const links = yield* DesktopWebLinks.DesktopWebLinks;
       if (entry === "early-open-url") open();
-      yield* clerk.configure;
+      yield* clerk.configure();
       yield* links.setRendererReady(true);
       if (entry === "open-url") open();
       if (entry === "second-instance") listeners.get("second-instance")!({}, ["t3", link]);

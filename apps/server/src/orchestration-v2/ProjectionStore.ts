@@ -10987,7 +10987,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               ) AS has_actionable_proposed_plan
             FROM orchestration_v2_projection_threads t${
               // Without statistics SQLite prefers scanning another index to this range.
-              worktreePath !== undefined && insideWorktreePath
+              worktreePath !== undefined
                 ? sql` INDEXED BY orchestration_v2_projection_threads_worktree_path_key_idx`
                 : sql``
             }
@@ -11787,19 +11787,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 : { id: RunId.make(row.active_run_id), status: "running" },
             turnItems: pendingTurnItemsByThreadId.get(thread.id) ?? [],
           }),
-          activityRunStartedAt:
-            row.activity_run_started_at === null
-              ? nativeActivityStatus === null
-                ? null
-                : (nativeWork?.startedAt ?? null)
-              : DateTime.makeUnsafe(row.activity_run_started_at),
-          activityRunStatus:
-            row.activity_run_status === "preparing" ||
-            row.activity_run_status === "starting" ||
-            row.activity_run_status === "running" ||
-            row.activity_run_status === "waiting"
-              ? row.activity_run_status
-              : nativeActivityStatus,
+          ...shellActivity(row, nativeActivityStatus, nativeWork?.startedAt ?? null),
           ...threadErrorSummary(
             terminalFailureItem?.type === "error" ? terminalFailureItem.failure : null,
             row.last_error,
@@ -11826,7 +11814,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         } satisfies ShellThreadState;
       });
 
-    const shellActivity = (row: ShellThreadRow) => {
+    const shellActivity = (
+      row: ShellThreadRow,
+      nativeStatus: ShellThreadState["activityRunStatus"],
+      nativeStart: ShellThreadState["activityRunStartedAt"],
+    ) => {
       const runStatus =
         row.activity_run_status === "preparing" ||
         row.activity_run_status === "starting" ||
@@ -11839,8 +11831,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       const startedAt =
         runlessStatus === null ? row.activity_run_started_at : row.runless_work_started_at;
       return {
-        activityRunStatus: runStatus ?? runlessStatus,
-        activityRunStartedAt: startedAt === null ? null : DateTime.makeUnsafe(startedAt),
+        activityRunStatus: runStatus ?? runlessStatus ?? nativeStatus,
+        activityRunStartedAt:
+          startedAt === null
+            ? nativeStatus === null
+              ? null
+              : nativeStart
+            : DateTime.makeUnsafe(startedAt),
       };
     };
 
