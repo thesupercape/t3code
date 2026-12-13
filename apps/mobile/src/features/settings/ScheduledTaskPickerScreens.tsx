@@ -25,6 +25,7 @@ import { useDebouncedValue, usePaginatedBranches, useThreadSearch } from "../../
 import { BranchPickerScreen } from "../threads/NewTaskContextPickerScreens";
 import { ThreadSettingsPickerScreen } from "../threads/ThreadSettingsSheet";
 import { SettingsScreen } from "./components/SettingsScreen";
+import { moveDraftToThread } from "./scheduledTaskDraft";
 import { useScheduledTaskDestinationLabel, useScheduledTaskEditor } from "./scheduled-task-editor";
 
 function MissingTaskDraft() {
@@ -267,10 +268,11 @@ export function ScheduledTaskThreadPickerRouteScreen() {
             isLast={index === rows.length - 1}
             onPress={() => {
               void Haptics.selectionAsync();
-              if (item.id !== threadId) {
+              const selected = item.thread;
+              if (selected) {
                 setEditor((current) =>
                   current
-                    ? { ...current, draft: { ...current.draft, threadId: item.id } }
+                    ? { ...current, draft: moveDraftToThread(current.draft, selected) }
                     : current,
                 );
               }

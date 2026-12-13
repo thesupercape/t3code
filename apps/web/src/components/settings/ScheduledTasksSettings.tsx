@@ -2,6 +2,7 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
 import { useAtomValue } from "@effect/atom-react";
 import { connectionStatusTitle } from "@t3tools/client-runtime/connection";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { scheduledTaskDestinationRows } from "@t3tools/client-runtime/scheduled-task-destination";
 import { AsyncResult } from "effect/reactivity";
 import {
@@ -114,6 +115,7 @@ import { settingsScopeEnvironmentLabel, settingsScopeEnvironmentLabels } from ".
 import {
   WEBHOOK_SIGNATURE_DEFAULTS,
   changeDraftProject,
+  moveDraftToThread,
   scheduleDraftErrors,
   toDateTimeLocalValue,
   webhookDeliveryLabel,
@@ -1599,7 +1601,7 @@ function ScheduledTaskDestination({
   readonly threadId: ThreadId | null;
   readonly threadMode: ScheduledTaskThreadMode;
   readonly disabled: boolean;
-  readonly onSelect: (threadId: ThreadId) => void;
+  readonly onSelect: (thread: EnvironmentThreadShell) => void;
   /** Absent on servers that predate thread modes. */
   readonly onThreadModeChange: ((mode: ScheduledTaskThreadMode) => void) | undefined;
 }) {
@@ -1674,7 +1676,8 @@ function ScheduledTaskDestination({
           onOpenChange={handleOpenChange}
           value={threadId}
           onValueChange={(value) => {
-            if (value !== null && value !== threadId) onSelect(value);
+            const selected = rows.find((row) => row.id === value)?.thread;
+            if (selected) onSelect(selected);
             handleOpenChange(false);
           }}
         >
@@ -2098,7 +2101,7 @@ function ScheduledTaskEditorForm({
             threadMode={draft.threadMode}
             // Without thread modes there is no way back to a new thread each run, so stay read-only.
             disabled={saving || !connected || !offersThreadModes}
-            onSelect={(threadId) => setDraft((current) => ({ ...current, threadId }))}
+            onSelect={(selected) => setDraft((current) => moveDraftToThread(current, selected))}
             onThreadModeChange={
               offersThreadModes
                 ? (threadMode) =>

@@ -14,7 +14,11 @@ export function scheduledTaskDestinationRows(
     /** Shown for threads without a title; each client translates it. */
     readonly untitledTitle: string;
   },
-): ReadonlyArray<{ readonly id: ThreadId; readonly title: string }> {
+): ReadonlyArray<{
+  readonly id: ThreadId;
+  readonly title: string;
+  readonly thread?: EnvironmentThreadShell;
+}> {
   const others = filterSearchableThreads(threads)
     .filter(
       (thread) =>
@@ -24,7 +28,11 @@ export function scheduledTaskDestinationRows(
         threadTitleMatchesQuery(thread.title, target.query),
     )
     .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))
-    .map((thread) => ({ id: thread.id, title: thread.title.trim() || target.untitledTitle }));
+    .map((thread) => ({
+      id: thread.id,
+      title: thread.title.trim() || target.untitledTitle,
+      thread,
+    }));
   return target.current !== null && threadTitleMatchesQuery(target.current.title, target.query)
     ? [target.current, ...others]
     : others;

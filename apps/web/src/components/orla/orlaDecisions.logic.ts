@@ -75,7 +75,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 /** Deterministic lightweight hash for keying local drafts to a specific decision block. */
-export function hashOrlaDecisionCode(code: string): string {
+function hashOrlaDecisionCode(code: string): string {
   let hash = 2166136261;
   for (let i = 0; i < code.length; i += 1) {
     hash ^= code.charCodeAt(i);

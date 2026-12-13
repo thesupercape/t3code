@@ -29,7 +29,11 @@ describe("scheduledTaskDestinationRows", () => {
   it("lists the bound thread first, then matching project threads newest first", () => {
     const boundId = ThreadId.make("thread-bound");
     const threads = [
-      shell("thread-older", { title: "Café notes", updatedAt: "2026-12-09T00:00:00.000Z" }),
+      shell("thread-older", {
+        sectionId: "client-b",
+        title: "Café notes",
+        updatedAt: "2026-12-09T00:00:00.000Z",
+      }),
       shell("thread-bound", {
         title: "Release notes draft",
         updatedAt: "2026-12-01T00:00:00.000Z",
@@ -50,8 +54,12 @@ describe("scheduledTaskDestinationRows", () => {
       }),
     ).toEqual([
       { id: boundId, title: "Release notes draft" },
-      { id: ThreadId.make("thread-newer"), title: "Untitled thread" },
-      { id: ThreadId.make("thread-older"), title: "Café notes" },
+      { id: ThreadId.make("thread-newer"), title: "Untitled thread", thread: threads[2] },
+      {
+        id: ThreadId.make("thread-older"),
+        title: "Café notes",
+        thread: expect.objectContaining({ projectId: projectA, sectionId: "client-b" }),
+      },
     ]);
 
     expect(
@@ -62,6 +70,12 @@ describe("scheduledTaskDestinationRows", () => {
         query: "cafe",
         untitledTitle: "Untitled thread",
       }),
-    ).toEqual([{ id: ThreadId.make("thread-older"), title: "Café notes" }]);
+    ).toEqual([
+      {
+        id: ThreadId.make("thread-older"),
+        title: "Café notes",
+        thread: expect.objectContaining({ projectId: projectA, sectionId: "client-b" }),
+      },
+    ]);
   });
 });
