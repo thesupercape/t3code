@@ -199,7 +199,7 @@ describe("limits refresh cooldown", () => {
   it("runs a fresh check after an in-flight check when settings change", async () => {
     const id = EnvironmentId.make("limits-after-enable");
     const oldCheck = Promise.withResolvers<string>();
-    const first = refreshUsageLimits(id, () => oldCheck.promise, true);
+    const first = refreshUsageLimits(id, () => oldCheck.promise);
     const newCheck = vi.fn(async () => "new limits");
     const afterEnable = refreshUsageLimits(id, newCheck, false, true);
     expect(newCheck).not.toHaveBeenCalled();
