@@ -566,6 +566,7 @@ it.effect.each(["startup", "early-open-url", "open-url", "second-instance"])(
         link,
       ]);
     }).pipe(
+      Effect.provideService(ElectronDialog.ElectronDialog, ignoreDialog),
       Effect.provide(
         Layer.mergeAll(
           layerDesktopClerk(true, [], "darwin", undefined, undefined, listeners),
@@ -576,6 +577,7 @@ it.effect.each(["startup", "early-open-url", "open-url", "second-instance"])(
           Layer.provideMerge(
             Layer.mergeAll(
               Layer.mock(ElectronWindow.ElectronWindow, {
+                main: Effect.succeedSome(window),
                 currentMainOrFirst: Effect.succeedSome(window),
               }),
               Layer.mock(DesktopWindow.DesktopWindow, { activate: Effect.void }),
