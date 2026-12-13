@@ -620,6 +620,12 @@ export interface ProviderAdapterV2TurnInput {
     readonly updatedAt?: string;
   }>;
   readonly sectionContext?: string;
+  readonly promptHelp?: {
+    readonly evidence: (question: string) => Effect.Effect<string | undefined>;
+    readonly plain: Effect.Effect<boolean>;
+    readonly read: (file: string) => Effect.Effect<"ask" | "allow" | "once">;
+    readonly remember: (file: string) => Effect.Effect<void>;
+  };
   /** The highest stored turn ordinal of a provider thread in an app thread, or 0. */
   readonly readLatestProviderTurnOrdinal?: (input: {
     readonly threadId: ThreadId;

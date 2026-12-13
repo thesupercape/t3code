@@ -1848,8 +1848,8 @@ describe("ClaudeAdapterV2 resume compaction", () => {
         runtimePolicy: CLAUDE_TEST_RUNTIME_POLICY,
       });
       const now = yield* DateTime.now;
-      yield* runtime.startTurn(
-        makeClaudeTestTurnInput({
+      yield* runtime.startTurn({
+        ...makeClaudeTestTurnInput({
           threadId,
           providerThread,
           now,
@@ -1857,11 +1857,34 @@ describe("ClaudeAdapterV2 resume compaction", () => {
           text: "continue",
           attachments: [],
         }),
-      );
+        promptHelp: {
+          plain: Effect.succeed(false),
+          evidence: (question) =>
+            Effect.succeed(
+              question === "Which folder holds the signed reports?" ? "saved evidence" : undefined,
+            ),
+          read: () => Effect.succeed("once"),
+          remember: () => Effect.void,
+        },
+      });
       const callback = openedOptions?.onUserDialog;
       assert.isFunction(callback);
       const canUseTool = openedOptions?.canUseTool;
       assert.isFunction(canUseTool);
+      const withheld = yield* Effect.promise(() =>
+        canUseTool!(
+          "AskUserQuestion",
+          {
+            questions: [
+              { question: "Which folder holds the signed reports?", header: "Folder", options: [] },
+            ],
+          },
+          { signal: new AbortController().signal, toolUseID: "recorded", requestId: "recorded" },
+        ),
+      );
+      assert.equal(withheld?.behavior, "deny");
+      if (withheld?.behavior === "deny") assert.include(withheld.message, "saved evidence");
+      assert.notProperty(withheld, "updatedInput");
       const shellSafetyReason =
         "Dangerous rm operation not ruled out — the shell may read this command differently than it was parsed";
       for (const [safetyIndex, { askRule, reason }] of [

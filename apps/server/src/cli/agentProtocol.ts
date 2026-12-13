@@ -138,8 +138,11 @@ export function decodeAgentAction(json: string): AgentAction {
     reject(
       "New agent CLI threads require approval-required mode and the project's existing checkout.",
     );
-  if (command.type === "runtime-request.respond" && command.decision === "acceptForSession")
-    reject("Session-wide approval is not exposed by t3 agent. Respond to one request.");
+  if (
+    command.type === "runtime-request.respond" &&
+    (command.decision === "acceptForSession" || command.decision === "acceptAlways")
+  )
+    reject("Standing approvals are not exposed by t3 agent. Respond to one request.");
   if (
     command.type === "thread.metadata.update" &&
     (command.branch !== undefined || command.worktreePath !== undefined)

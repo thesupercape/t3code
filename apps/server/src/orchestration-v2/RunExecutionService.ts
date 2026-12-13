@@ -1,3 +1,4 @@
+import { plainPresentation } from "./promptHelp.ts";
 import { makeAssistantStreamingFilter } from "./assistantStreaming.ts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import {
@@ -700,6 +701,7 @@ export interface RunExecutionServiceV2StartRootRunInput {
   readonly modelSelection: ModelSelection;
   readonly runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
   readonly sectionContext?: string;
+  readonly promptHelp?: ProviderAdapter.ProviderAdapterV2TurnInput["promptHelp"];
 }
 
 type RunBaselineInput = Pick<
@@ -1841,6 +1843,28 @@ export const layer: Layer.Layer<
                 ? event.providerTurn.id
                 : undefined;
           firstRootProviderTurnId ??= rootProviderTurnId;
+          if (
+            deliveredEvent.type === "turn_item.updated" &&
+            deliveredEvent.turnItem.type === "approval_request" &&
+            deliveredEvent.turnItem.summary === undefined &&
+            input.promptHelp &&
+            (yield* input.promptHelp.plain)
+          ) {
+            const item = deliveredEvent.turnItem;
+            deliveredEvent = {
+              ...deliveredEvent,
+              turnItem: {
+                ...item,
+                ...plainPresentation(
+                  item.requestKind,
+                  item.appName ?? input.runtimePolicy.cwd,
+                  false,
+                  item.options,
+                  item.prompt,
+                ),
+              },
+            };
+          }
           const storedEvents = yield* providerEventIngestor.ingestNormalized({
             analyticsContext: nativeChildTurn
               ? {
@@ -2354,6 +2378,7 @@ export const layer: Layer.Layer<
           message: input.message,
           modelSelection: input.modelSelection,
           runtimePolicy: input.runtimePolicy,
+          ...(input.promptHelp === undefined ? {} : { promptHelp: input.promptHelp }),
           ...(input.sectionContext === undefined ? {} : { sectionContext: input.sectionContext }),
           ...(appContext.length === 0 ? {} : { appContext }),
           ...(input.readLatestProviderTurnOrdinal === undefined

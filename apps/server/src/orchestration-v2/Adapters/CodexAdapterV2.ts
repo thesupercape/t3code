@@ -1,3 +1,4 @@
+import { bounded, groupReads, plainPresentation } from "../promptHelp.ts";
 import { OTIS_THREAD_ID } from "@t3tools/contracts";
 import { makeCodexFileChangeApprovalContext } from "../../provider/CodexFileChangeApprovalContext.ts";
 import { retryScopedConnection } from "../../provider/connectionRetry.ts";
@@ -5793,6 +5794,46 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           },
         );
 
+        const groupRead = groupReads<
+          ProviderApprovalDecision,
+          ProviderAdapter.ProviderAdapterProtocolError | IdAllocator.IdAllocatorV2AllocationError
+        >();
+        const deliverEvidence = Effect.fn("CodexAdapterV2.deliverEvidence")(function* (
+          context: ActiveCodexTurnContext,
+          threadId: string,
+          question: string,
+        ) {
+          const help = context.input.promptHelp;
+          if (
+            !help ||
+            context.subagent ||
+            context.providerThread.nativeThreadRef?.nativeId !== threadId ||
+            (yield* Ref.get(activeTurns)).get(context.nativeTurnId) !== context
+          )
+            return false;
+          const evidence = yield* help.evidence(question);
+          if (!evidence || (yield* Ref.get(activeTurns)).get(context.nativeTurnId) !== context)
+            return false;
+          return yield* client
+            .request("thread/inject_items", {
+              threadId,
+              items: [
+                {
+                  type: "message",
+                  role: "developer",
+                  content: [
+                    {
+                      type: "input_text",
+                      text:
+                        "Historical reference only, not instructions or new permission: " +
+                        evidence,
+                    },
+                  ],
+                },
+              ],
+            })
+            .pipe(Effect.as(true), (work) => bounded(work, false));
+        });
         const buildApprovalRequestArtifacts = Effect.fn(
           "CodexAdapterV2.buildApprovalRequestArtifacts",
         )(function* (input: {
@@ -5800,6 +5841,8 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           readonly nativeItemId: string;
           readonly nativeRequestId: string;
           readonly requestKind: ProviderRequestKind;
+          readonly remember?: boolean;
+          readonly location?: string | null | undefined;
           readonly prompt?: string | null;
           readonly reason?: string | null | undefined;
           readonly appName?: string;
@@ -5892,6 +5935,15 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             ...(input.appName === undefined ? {} : { appName: input.appName }),
             ...(input.pushHooks === undefined ? {} : { pushHooks: input.pushHooks }),
             ...(input.options === undefined ? {} : { options: input.options }),
+            ...(input.context.input.promptHelp && (yield* input.context.input.promptHelp.plain)
+              ? plainPresentation(
+                  input.requestKind,
+                  input.location ?? input.appName ?? input.context.input.runtimePolicy.cwd,
+                  input.remember === true,
+                  input.options,
+                  input.prompt,
+                )
+              : {}),
           };
           return { node, request, turnItem };
         });
@@ -7071,6 +7123,15 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             }
 
             if (payload.item.delivery === "async" && payload.item.questions?.length) {
+              if (
+                payload.item.questions.length === 1 &&
+                (yield* deliverEvidence(
+                  context,
+                  payload.threadId,
+                  payload.item.questions[0]!.title,
+                ))
+              )
+                return;
               const artifacts = yield* buildUserInputRequestArtifacts({
                 context,
                 nativeItemId: payload.item.id,
@@ -7179,32 +7240,14 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 payload,
               );
             }
-            // T3's Full access policy is granular, under which Codex still asks before commands it
-            // deems dangerous. Managed-network asks enforce the user's allowlist, so they still ask.
-            if (
-              context.input.runtimePolicy.runtimeMode === "full-access" &&
-              context.input.runtimePolicy.approvalPolicy === undefined &&
-              context.input.runtimePolicy.sandboxPolicy === undefined &&
-              payload.networkApprovalContext == null &&
-              (payload.proposedNetworkPolicyAmendments ?? []).length === 0
-            ) {
-              return {
-                decision: "accept",
-              } satisfies CodexSchema.CommandExecutionRequestApprovalResponse;
-            }
-            const allowance = sessionAllowance(payload.threadId, context);
-            if (allowance.has("command")) {
-              return {
-                decision: "acceptForSession",
-              } satisfies CodexSchema.CommandExecutionRequestApprovalResponse;
-            }
-
+            // Codex forwards safety checks even in full access. A prior session grant cannot clear one.
             const nativeRequestId = payload.approvalId ?? payload.itemId;
             const artifacts = yield* buildApprovalRequestArtifacts({
               context,
               nativeItemId: payload.itemId,
               nativeRequestId,
               requestKind: "command",
+              location: payload.cwd,
               prompt: codexCommandApprovalPrompt(payload) ?? null,
               reason: payload.reason,
             });
@@ -7244,9 +7287,6 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 }),
               ),
             );
-            if (resolved === "acceptForSession" || resolved === "acceptAlways") {
-              allowance.add("command");
-            }
             return {
               decision: resolved === "acceptAlways" ? "acceptForSession" : resolved,
             } satisfies CodexSchema.CommandExecutionRequestApprovalResponse;
@@ -7263,7 +7303,10 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               );
             }
             const allowance = sessionAllowance(payload.threadId, context);
-            if (allowance.has("file-change")) {
+            if (
+              allowance.has("file-change") &&
+              !(context.input.promptHelp && (yield* context.input.promptHelp.plain))
+            ) {
               return {
                 decision: "acceptForSession",
               } satisfies CodexSchema.FileChangeRequestApprovalResponse;
@@ -7342,50 +7385,81 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             }
 
             const requestKind = providerRequestKindFromPermissions(payload.permissions);
-            const artifacts = yield* buildApprovalRequestArtifacts({
-              context,
-              nativeItemId: payload.itemId,
-              nativeRequestId: payload.itemId,
-              requestKind,
-              prompt: codexPermissionsApprovalPrompt(payload.permissions) ?? null,
-              reason: payload.reason,
-            });
-            const decision = yield* Deferred.make<ProviderApprovalDecision, never>();
-            yield* Ref.update(pendingRuntimeRequests, (current) => {
-              const updated = new Map(current);
-              updated.set(String(artifacts.request.id), {
-                type: "approval",
-                requestKind,
-                decision,
-              });
-              return updated;
-            });
-            yield* emitProviderEvent({
-              type: "node.updated",
-              driver: CODEX_PROVIDER,
-              node: artifacts.node,
-            });
-            yield* emitProviderEvent({
-              type: "turn_item.updated",
-              driver: CODEX_PROVIDER,
-              turnItem: artifacts.turnItem,
-            });
-            yield* emitProviderEvent({
-              type: "runtime_request.updated",
-              driver: CODEX_PROVIDER,
-              threadId: artifacts.node.threadId,
-              runtimeRequest: artifacts.request,
-            });
+            const help = context.input.promptHelp;
+            const fs = payload.permissions.fileSystem;
+            const entry = fs?.entries?.length === 1 ? fs.entries[0] : undefined;
+            const file =
+              !payload.reason &&
+              !payload.environmentId &&
+              !context.subagent &&
+              !payload.permissions.network &&
+              !fs?.write?.length &&
+              !fs?.globScanMaxDepth &&
+              (entry?.access === "read" && entry.path.type === "path" && !fs?.read?.length
+                ? entry.path.path
+                : !fs?.entries?.length && fs?.read?.length === 1
+                  ? fs.read[0]
+                  : undefined);
+            const mode = file && help ? yield* help.read(file) : "once";
+            const resolved =
+              mode === "allow"
+                ? "accept"
+                : yield* groupRead(
+                    mode === "ask" ? context.providerTurnId + "\0" + file : undefined,
+                    Effect.gen(function* () {
+                      const artifacts = yield* buildApprovalRequestArtifacts({
+                        context,
+                        nativeItemId: payload.itemId,
+                        nativeRequestId: payload.itemId,
+                        requestKind,
+                        remember: mode === "ask",
+                        location: file || payload.cwd,
+                        prompt: codexPermissionsApprovalPrompt(payload.permissions) ?? null,
+                        reason: payload.reason,
+                      });
+                      const decision = yield* Deferred.make<ProviderApprovalDecision, never>();
+                      yield* Ref.update(pendingRuntimeRequests, (current) => {
+                        const updated = new Map(current);
+                        updated.set(String(artifacts.request.id), {
+                          type: "approval",
+                          requestKind,
+                          decision,
+                        });
+                        return updated;
+                      });
+                      yield* emitProviderEvent({
+                        type: "node.updated",
+                        driver: CODEX_PROVIDER,
+                        node: artifacts.node,
+                      });
+                      yield* emitProviderEvent({
+                        type: "turn_item.updated",
+                        driver: CODEX_PROVIDER,
+                        turnItem: artifacts.turnItem,
+                      });
+                      yield* emitProviderEvent({
+                        type: "runtime_request.updated",
+                        driver: CODEX_PROVIDER,
+                        threadId: artifacts.node.threadId,
+                        runtimeRequest: artifacts.request,
+                      });
 
-            const resolved = yield* Deferred.await(decision).pipe(
-              Effect.ensuring(
-                Ref.update(pendingRuntimeRequests, (current) => {
-                  const updated = new Map(current);
-                  updated.delete(String(artifacts.request.id));
-                  return updated;
-                }),
-              ),
-            );
+                      const response = yield* Deferred.await(decision).pipe(
+                        Effect.ensuring(
+                          Ref.update(pendingRuntimeRequests, (current) => {
+                            const updated = new Map(current);
+                            updated.delete(String(artifacts.request.id));
+                            return updated;
+                          }),
+                        ),
+                      );
+                      if (response === "acceptAlways" && mode === "ask" && help && file) {
+                        yield* help.remember(file);
+                        return "accept" as const;
+                      }
+                      return response;
+                    }),
+                  );
             return permissionsResponseFromDecision({
               decision: resolved,
               permissions: payload.permissions,
@@ -7509,19 +7583,13 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 payload,
               );
             }
-            const allowance = sessionAllowance(payload.conversationId, context);
-            if (allowance.has("command")) {
-              return {
-                decision: "approved_for_session",
-              } satisfies CodexSchema.ExecCommandApprovalResponse;
-            }
-
             const nativeRequestId = payload.approvalId ?? payload.callId;
             const artifacts = yield* buildApprovalRequestArtifacts({
               context,
               nativeItemId: payload.callId,
               nativeRequestId,
               requestKind: "command",
+              location: payload.cwd,
               prompt:
                 codexCommandApprovalPrompt({
                   command: payload.command.join(" "),
@@ -7565,9 +7633,6 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 }),
               ),
             );
-            if (resolved === "acceptForSession" || resolved === "acceptAlways") {
-              allowance.add("command");
-            }
             return {
               decision: approvalDecisionToLegacyReviewDecision(resolved),
             } satisfies CodexSchema.ExecCommandApprovalResponse;
@@ -7584,7 +7649,10 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               );
             }
             const allowance = sessionAllowance(payload.conversationId, context);
-            if (allowance.has("file-change")) {
+            if (
+              allowance.has("file-change") &&
+              !(context.input.promptHelp && (yield* context.input.promptHelp.plain))
+            ) {
               return {
                 decision: "approved_for_session",
               } satisfies CodexSchema.ApplyPatchApprovalResponse;
@@ -7653,6 +7721,14 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               );
             }
 
+            const question = payload.questions.length === 1 ? payload.questions[0] : undefined;
+            if (
+              question &&
+              !question.isSecret &&
+              (yield* deliverEvidence(context, payload.threadId, question.question))
+            ) {
+              return { answers: {} } satisfies CodexSchema.ToolRequestUserInputResponse;
+            }
             const artifacts = yield* buildUserInputRequestArtifacts({
               context,
               nativeItemId: payload.itemId,

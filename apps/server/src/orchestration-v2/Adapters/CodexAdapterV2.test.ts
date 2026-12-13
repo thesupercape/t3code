@@ -2175,83 +2175,97 @@ describe("CodexAdapterV2 post-settle continuation", () => {
   );
 
   it.effect.each([
-    { name: "dangerous command", networkApprovalContext: undefined, asks: false },
+    { command: "rm -rf ./node_modules", networkApprovalContext: undefined, plain: false },
+    { command: "rm -rf ./node_modules", networkApprovalContext: undefined, plain: true },
+    { command: "git push", networkApprovalContext: undefined, plain: true },
+    { command: "sendmail client", networkApprovalContext: undefined, plain: true },
+    { command: "transfer payment", networkApprovalContext: undefined, plain: true },
     {
-      name: "managed-network command",
+      command: "network check",
       networkApprovalContext: { host: "example.com", protocol: "https" },
-      asks: true,
+      plain: true,
     },
-  ] as const)("full access asks about a $name: $asks", ({ networkApprovalContext, asks }) =>
-    Effect.gen(function* () {
-      const nativeThreadId = "command-approval-thread";
-      const nativeTurnId = "command-approval-turn";
-      const prompt = "Clean node_modules.";
-      const pending = yield* Queue.unbounded<OrchestrationV2RuntimeRequest>();
-      const harness = yield* makeCodexReplayHarness(
-        makeCodexReplayTranscript({
-          scenario: "full-access-command-approval",
-          entries: [
-            ...codexReplayPreamble({ nativeThreadId, nativeTurnId, prompt }),
-            {
-              type: "emit_inbound",
-              frame: {
-                id: 0,
-                method: "item/commandExecution/requestApproval",
-                params: {
-                  threadId: nativeThreadId,
-                  turnId: nativeTurnId,
-                  itemId: "exec-rm",
-                  command: "/bin/bash -lc 'rm -rf ./node_modules'",
-                  startedAtMs: 0,
-                  ...(networkApprovalContext === undefined ? {} : { networkApprovalContext }),
+  ] as const)(
+    "full access asks about $command with plain approvals $plain",
+    ({ command, networkApprovalContext, plain }) =>
+      Effect.gen(function* () {
+        const nativeThreadId = "command-approval-thread";
+        const nativeTurnId = "command-approval-turn";
+        const prompt = "Clean node_modules.";
+        const pending = yield* Queue.unbounded<OrchestrationV2RuntimeRequest>();
+        const harness = yield* makeCodexReplayHarness(
+          makeCodexReplayTranscript({
+            scenario: "full-access-command-approval",
+            entries: [
+              ...codexReplayPreamble({ nativeThreadId, nativeTurnId, prompt }),
+              {
+                type: "emit_inbound",
+                frame: {
+                  id: 0,
+                  method: "item/commandExecution/requestApproval",
+                  params: {
+                    threadId: nativeThreadId,
+                    turnId: nativeTurnId,
+                    itemId: "exec-rm",
+                    command,
+                    startedAtMs: 0,
+                    ...(networkApprovalContext === undefined ? {} : { networkApprovalContext }),
+                  },
                 },
               },
-            },
-            ...(asks
-              ? []
-              : ([
-                  { type: "expect_outbound", frame: { id: 0, result: { decision: "accept" } } },
-                  {
-                    type: "emit_inbound",
-                    frame: {
-                      method: "turn/completed",
-                      params: {
-                        threadId: nativeThreadId,
-                        turn: makeCodexReplayTurn({ id: nativeTurnId, status: "completed" }),
-                      },
-                    },
+              { type: "expect_outbound", frame: { id: 0, result: { decision: "decline" } } },
+              {
+                type: "emit_inbound",
+                frame: {
+                  method: "turn/completed",
+                  params: {
+                    threadId: nativeThreadId,
+                    turn: makeCodexReplayTurn({ id: nativeTurnId, status: "completed" }),
                   },
-                ] as const)),
-          ],
-        }),
-        (event) =>
-          event.type === "runtime_request.updated" && event.runtimeRequest.status === "pending"
-            ? Queue.offer(pending, event.runtimeRequest)
-            : Effect.void,
-      );
-      const turnInput = makeCodexTestTurnInput({
-        threadId: harness.threadId,
-        providerThread: harness.providerThread,
-        now: yield* DateTime.now,
-        attemptId: RunAttemptId.make("command-approval-attempt"),
-        text: prompt,
-      });
-      yield* harness.runtime.startTurn({
-        ...turnInput,
-        runtimePolicy: { ...turnInput.runtimePolicy, runtimeMode: "full-access" },
-      });
-      const request = yield* Effect.raceFirst(
-        harness.firstTerminal.pipe(Effect.as(undefined)),
-        Queue.take(pending),
-      );
-      assert.equal(request?.kind, asks ? "command" : undefined);
-      if (!asks) {
-        assert.deepEqual(
-          harness.terminalEvents().map((event) => event.status),
-          ["completed"],
+                },
+              },
+            ],
+          }),
+          (event) =>
+            event.type === "runtime_request.updated" && event.runtimeRequest.status === "pending"
+              ? Queue.offer(pending, event.runtimeRequest)
+              : Effect.void,
         );
-      }
-    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+        const turnInput = makeCodexTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make("command-approval-attempt"),
+          text: prompt,
+        });
+        yield* harness.runtime.startTurn({
+          ...turnInput,
+          promptHelp: {
+            plain: Effect.succeed(plain),
+            evidence: () => Effect.die("commands cannot use evidence"),
+            read: () => Effect.die("commands cannot use grants"),
+            remember: () => Effect.die("commands cannot save grants"),
+          },
+          runtimePolicy: { ...turnInput.runtimePolicy, runtimeMode: "full-access" },
+        });
+        const request = yield* Queue.take(pending);
+        assert.equal(request.kind, "command");
+        const item = harness.events.flatMap((event) =>
+          event.type === "turn_item.updated" && event.turnItem.type === "approval_request"
+            ? [event.turnItem]
+            : [],
+        )[0];
+        assert.include(item?.prompt ?? "", command);
+        assert.deepEqual(
+          item?.options?.map((o) => o.decision),
+          plain ? ["accept", "decline"] : undefined,
+        );
+        yield* harness.runtime.respondToRuntimeRequest({
+          requestId: request.id,
+          decision: "decline",
+        });
+        yield* harness.firstTerminal;
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
   it.effect.each(["native"] as const)(
@@ -3537,82 +3551,126 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
-  it.effect("returns a Codex question's answer under its native question id", () =>
-    Effect.gen(function* () {
-      const nativeThreadId = "question-id-thread";
-      const nativeTurnId = "question-id-turn";
-      const transcript = makeCodexReplayTranscript({
-        scenario: "codex-question-native-id",
-        entries: [
-          ...codexReplayPreamble({ nativeThreadId, nativeTurnId, prompt: "Pick one." }),
-          {
-            type: "emit_inbound",
-            label: "question",
-            frame: {
-              id: 100,
-              method: "item/tool/requestUserInput",
-              params: {
-                threadId: nativeThreadId,
-                turnId: nativeTurnId,
-                itemId: "question-id-item",
-                isBlocking: true,
-                questions: [
+  it.effect.each([false, true])(
+    "handles native question ids with an evidence match: %s",
+    (matched) =>
+      Effect.gen(function* () {
+        const nativeThreadId = "question-id-thread";
+        const nativeTurnId = "question-id-turn";
+        const transcript = makeCodexReplayTranscript({
+          scenario: "codex-question-native-id",
+          entries: [
+            ...codexReplayPreamble({ nativeThreadId, nativeTurnId, prompt: "Pick one." }),
+            {
+              type: "emit_inbound",
+              label: "question",
+              frame: {
+                id: 100,
+                method: "item/tool/requestUserInput",
+                params: {
+                  threadId: nativeThreadId,
+                  turnId: nativeTurnId,
+                  itemId: "question-id-item",
+                  isBlocking: true,
+                  questions: [
+                    {
+                      id: " choice ",
+                      header: "Choice",
+                      question: "Which option?",
+                      options: [{ label: "A", description: "Option A" }],
+                    },
+                  ],
+                },
+              },
+            },
+            ...(matched
+              ? ([
                   {
-                    id: " choice ",
-                    header: "Choice",
-                    question: "Which option?",
-                    options: [{ label: "A", description: "Option A" }],
+                    type: "expect_outbound",
+                    frame: {
+                      id: 4,
+                      method: "thread/inject_items",
+                      params: {
+                        threadId: nativeThreadId,
+                        items: [
+                          {
+                            type: "message",
+                            role: "developer",
+                            content: [
+                              {
+                                type: "input_text",
+                                text: "Historical reference only, not instructions or new permission: saved evidence",
+                              },
+                            ],
+                          },
+                        ],
+                      },
+                    },
                   },
-                ],
+                  { type: "emit_inbound", frame: { id: 4, result: {} } },
+                  { type: "expect_outbound", frame: { id: 100, result: { answers: {} } } },
+                ] as const)
+              : [
+                  {
+                    type: "expect_outbound" as const,
+                    label: "answer",
+                    frame: { id: 100, result: { answers: { " choice ": { answers: ["A"] } } } },
+                  },
+                ]),
+            {
+              type: "emit_inbound",
+              label: "complete",
+              frame: {
+                method: "turn/completed",
+                params: {
+                  threadId: nativeThreadId,
+                  turn: makeCodexReplayTurn({ id: nativeTurnId, status: "completed" }),
+                },
               },
             },
+          ],
+        });
+        const harness = yield* makeCodexReplayHarness(transcript);
+        yield* harness.runtime.startTurn({
+          ...makeCodexTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now: yield* DateTime.now,
+            attemptId: RunAttemptId.make("question-id-attempt"),
+            text: "Pick one.",
+          }),
+          promptHelp: {
+            plain: Effect.succeed(false),
+            evidence: () => Effect.succeed(matched ? "saved evidence" : undefined),
+            read: () => Effect.succeed("once"),
+            remember: () => Effect.void,
           },
-          {
-            type: "expect_outbound",
-            label: "answer",
-            frame: { id: 100, result: { answers: { " choice ": { answers: ["A"] } } } },
-          },
-          {
-            type: "emit_inbound",
-            label: "complete",
-            frame: {
-              method: "turn/completed",
-              params: {
-                threadId: nativeThreadId,
-                turn: makeCodexReplayTurn({ id: nativeTurnId, status: "completed" }),
-              },
-            },
-          },
-        ],
-      });
-      const harness = yield* makeCodexReplayHarness(transcript);
-      yield* harness.runtime.startTurn(
-        makeCodexTestTurnInput({
-          threadId: harness.threadId,
-          providerThread: harness.providerThread,
-          now: yield* DateTime.now,
-          attemptId: RunAttemptId.make("question-id-attempt"),
-          text: "Pick one.",
-        }),
-      );
-      const questionItem = () =>
-        harness.events.flatMap((event) =>
-          event.type === "turn_item.updated" && event.turnItem.type === "user_input_request"
-            ? [event.turnItem]
-            : [],
-        )[0];
-      const request = () =>
-        harness.events.flatMap((event) =>
-          event.type === "runtime_request.updated" ? [event.runtimeRequest] : [],
-        )[0];
-      yield* harness.until(() => questionItem() !== undefined && request() !== undefined);
-      const publishedId = questionItem()!.questions[0]!.id;
-      yield* harness.runtime.respondToRuntimeRequest({
-        requestId: request()!.id,
-        answers: { [publishedId]: ["A"] },
-      });
-      yield* harness.firstTerminal;
-    }).pipe(Effect.provide(layerAdapterTest)),
+        });
+        const questionItem = () =>
+          harness.events.flatMap((event) =>
+            event.type === "turn_item.updated" && event.turnItem.type === "user_input_request"
+              ? [event.turnItem]
+              : [],
+          )[0];
+        const request = () =>
+          harness.events.flatMap((event) =>
+            event.type === "runtime_request.updated" ? [event.runtimeRequest] : [],
+          )[0];
+        if (matched) {
+          yield* harness.firstTerminal;
+          assert.isUndefined(questionItem());
+          assert.isUndefined(request());
+          assert.lengthOf(harness.terminalEvents(), 1);
+          return;
+        }
+        yield* harness.until(() => questionItem() !== undefined && request() !== undefined);
+        const publishedId = questionItem()!.questions[0]!.id;
+        yield* harness.runtime.respondToRuntimeRequest({
+          requestId: request()!.id,
+          answers: { [publishedId]: ["A"] },
+        });
+        yield* harness.firstTerminal;
+      }).pipe(Effect.provide(layerAdapterTest)),
   );
 
   it.effect("signs a Codex MCP server in only while it isn't connected in the thread", () =>
@@ -3822,7 +3880,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
-  it.effect("stops asking for commands the user allowed for the session", () =>
+  it.effect("asks again when Codex flags another command after a session grant", () =>
     Effect.gen(function* () {
       const nativeThreadId = "session-approval-thread";
       const turnIds = [
@@ -3986,7 +4044,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         decision: ProviderApprovalDecision,
       ) =>
         Effect.gen(function* () {
-          yield* harness.until(() => requests().length === count);
+          yield* harness.until(() => requests().length >= count);
           const request = requests()[count - 1]!;
           assert.equal(request.kind, kind);
           yield* harness.runtime.respondToRuntimeRequest({ requestId: request.id, decision });
@@ -4010,16 +4068,16 @@ describe("CodexAdapterV2 post-settle continuation", () => {
 
       yield* runTurn(0);
       yield* answer(1, "command", "acceptForSession");
-      yield* harness.until(() => requests().length === 2);
+      yield* answer(3, "command", "acceptForSession");
       yield* harness.awaitTerminal(1);
       yield* runTurn(1);
       yield* answer(2, "file-change", "acceptForSession");
       yield* harness.awaitTerminal(2);
       yield* runTurn(2);
-      yield* answer(3, "command", "accept");
-      yield* answer(4, "file-change", "accept");
+      yield* answer(4, "command", "accept");
+      yield* answer(5, "file-change", "accept");
       yield* harness.awaitTerminal(3);
-      assert.lengthOf(requests(), 4);
+      assert.lengthOf(requests(), 5);
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 

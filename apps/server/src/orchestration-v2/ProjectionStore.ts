@@ -1,3 +1,4 @@
+import { evidenceSql, type EvidenceRow } from "./promptHelp.ts";
 import type { ProjectThreadAwarenessV2Input } from "@t3tools/shared/agentAwareness";
 import { preserveRunRecovery } from "@t3tools/shared/orchestrationV2Recovery";
 import {
@@ -974,6 +975,13 @@ export interface ProjectionStoreV2Shape {
   readonly isNodeStored: (
     node: OrchestrationV2ExecutionNode,
   ) => Effect.Effect<boolean, ProjectionStoreV2Error>;
+  readonly getSectionEvidence: (
+    threadId: ThreadId,
+    projectId: ProjectId,
+    sectionId: string | null,
+    clientName: string | undefined,
+    realm: string | undefined,
+  ) => Effect.Effect<readonly EvidenceRow[], ProjectionStoreV2Error>;
   readonly getRuntimeRequest: (
     threadId: ThreadId,
     requestId: RuntimeRequestId,
@@ -12610,6 +12618,17 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getForkSourceRunIds: readOnReader(getForkSourceRunIds),
       getThreadRecords: (threadId, fields, filter) =>
         getThreadRecords(threadId, fields, filter).pipe(NodeSqliteClient.readOnly),
+      getSectionEvidence: readOnReader((threadId, projectId, sectionId, clientName, realm) =>
+        sql
+          .unsafe<EvidenceRow>(evidenceSql, [
+            projectId,
+            sectionId,
+            sectionId,
+            clientName ?? null,
+            realm ?? null,
+          ])
+          .pipe(Effect.mapError(controlReadError(threadId))),
+      ),
       getRuntimeRequest: readOnReader(getRuntimeRequest),
       getPlan: readOnReader(getPlan),
       getProviderControlContext: readOnReader(getProviderControlContext),

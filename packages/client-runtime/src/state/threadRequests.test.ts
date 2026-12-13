@@ -92,6 +92,8 @@ describe("declining approvals before sending", () => {
 
   it("sends feedback only to the displayed request, leaving other approvals pending", async () => {
     const respond = vi.fn<ApprovalResponder>(async () => AsyncResult.success(undefined));
+    const questionItem = projection.turnItems[0]!;
+    if (questionItem.type !== "user_input_request") throw new Error("Missing question fixture");
     const pending = derivePendingThreadRequests({
       runtimeRequests: [
         {
@@ -105,8 +107,32 @@ describe("declining approvals before sending", () => {
         },
         { ...projection.runtimeRequests[0]!, id: second.requestId, kind: "command" },
       ],
-      turnItems: [],
+      turnItems: [
+        {
+          ...questionItem,
+          type: "approval_request",
+          requestId,
+          requestKind: "command",
+          summary: "Run a command in reports",
+          prompt: "example",
+          reason: "Safety check",
+          options: [
+            { decision: "accept", label: "Allow" },
+            { decision: "decline", label: "Deny" },
+          ],
+        },
+      ],
     });
+    expect(pending.approvals[0]).toMatchObject({
+      summary: "Run a command in reports",
+      reason: "Safety check",
+      detail: "example",
+      options: [
+        { decision: "accept", label: "Allow" },
+        { decision: "decline", label: "Deny" },
+      ],
+    });
+    expect(pending.approvals[1]?.summary).toBeUndefined();
     expect(await sendApprovalFeedback(pending.approvals[0]!, "  Safer please.  ", respond)).toBe(
       true,
     );

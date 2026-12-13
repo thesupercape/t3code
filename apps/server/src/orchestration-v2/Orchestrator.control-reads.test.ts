@@ -918,6 +918,7 @@ it.effect(
           assert.equal(response.item?.type, "user_input_request");
           if (response.item?.type === "user_input_request") {
             assert.deepEqual(response.item.questionAnswer?.answers, normalizedAnswers);
+            assert.isUndefined(response.item.questionAnswer?.answeredByUser);
           }
           const effects = yield* outbox.listByCommandId(CommandId.make(`respond:${mode}`));
           assert.deepEqual(
@@ -3381,6 +3382,7 @@ it.effect("keeps a live question's answer after the provider reports it resolved
     assert.equal(item?.type, "user_input_request");
     if (item?.type === "user_input_request") {
       assert.deepEqual(item.questionAnswer?.answers, answers);
+      assert.isTrue(item.questionAnswer?.answeredByUser);
     }
   }).pipe(Effect.provide(layerTest)),
 );

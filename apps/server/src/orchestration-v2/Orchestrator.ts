@@ -13395,6 +13395,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
 
       const approvalTurnItem = context.item;
+      const userResponse =
+        command.createdBy === "user" &&
+        (command.creationSource === "web" || command.creationSource === "mobile");
+      if (
+        command.decision === "acceptAlways" &&
+        runtimeRequest.kind === "file-read" &&
+        (!userResponse ||
+          approvalTurnItem?.type !== "approval_request" ||
+          !approvalTurnItem.options?.some((option) => option.decision === "acceptAlways"))
+      ) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: "Only a person can remember a file read offered by this prompt.",
+        });
+      }
       // Adapters forward answer keys verbatim, so a key that names no question is lost silently.
       if (
         runtimeRequest.responseCapability.type === "live" &&
@@ -13654,6 +13670,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ...(approvalTurnItem.type === "user_input_request" && answers !== undefined
               ? {
                   questionAnswer: {
+                    ...(userResponse ? { answeredByUser: true as const } : {}),
                     requestId: command.requestId,
                     answers,
                     attachmentsByQuestionId: command.attachmentsByQuestionId ?? {},
