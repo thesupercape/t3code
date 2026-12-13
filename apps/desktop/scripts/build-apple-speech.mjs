@@ -26,19 +26,19 @@ if (hostPlatform !== "darwin") {
   const sources = ["AppleSpeech.swift", "AppleSpeechEngine.swift"].map((file) =>
     NodePath.resolve(root, file),
   );
-  const output = values.output ?? NodePath.resolve(root, "build", values.arch, "t3-apple-speech");
-  let current = false;
+  const cachedOutput = NodePath.resolve(root, "build", values.arch, "t3-apple-speech");
+  const output = values.output ?? cachedOutput;
+  const newestSourceMtime = Math.max(
+    ...sources.map((source) => NodeFS.statSync(source).mtimeMs),
+    NodeFS.statSync(NodeURL.fileURLToPath(import.meta.url)).mtimeMs,
+  );
+  let cachedCurrent = false;
   try {
-    current =
-      NodeFS.statSync(output).mtimeMs >=
-      Math.max(
-        ...sources.map((source) => NodeFS.statSync(source).mtimeMs),
-        NodeFS.statSync(NodeURL.fileURLToPath(import.meta.url)).mtimeMs,
-      );
+    cachedCurrent = NodeFS.statSync(cachedOutput).mtimeMs >= newestSourceMtime;
   } catch {}
-  if (!current) {
-    NodeFS.mkdirSync(NodePath.dirname(output), { recursive: true });
-    const temporary = `${output}.${process.pid}.tmp`;
+  if (!cachedCurrent) {
+    NodeFS.mkdirSync(NodePath.dirname(cachedOutput), { recursive: true });
+    const temporary = `${cachedOutput}.${process.pid}.tmp`;
     const slices = targets.map((target) => `${temporary}.${target}`);
     try {
       targets.forEach((target, index) =>
@@ -62,7 +62,8 @@ if (hostPlatform !== "darwin") {
       NodeChildProcess.execFileSync("xcrun", ["lipo", "-create", ...slices, "-output", temporary], {
         stdio: "inherit",
       });
-      NodeFS.renameSync(temporary, output);
+      NodeFS.renameSync(temporary, cachedOutput);
+      cachedCurrent = true;
     } catch (cause) {
       if (required)
         throw new Error("Building the Apple Speech helper requires Xcode 26 or later.", { cause });
@@ -72,5 +73,10 @@ if (hostPlatform !== "darwin") {
     } finally {
       for (const file of [temporary, ...slices]) NodeFS.rmSync(file, { force: true });
     }
+  }
+  if (cachedCurrent && NodePath.resolve(output) !== NodePath.resolve(cachedOutput)) {
+    NodeFS.mkdirSync(NodePath.dirname(output), { recursive: true });
+    NodeFS.copyFileSync(cachedOutput, output);
+    NodeFS.chmodSync(output, 0o755);
   }
 }

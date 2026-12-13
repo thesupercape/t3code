@@ -4375,15 +4375,27 @@ export const copyDesktopBuildArtifacts = Effect.fn("copyDesktopBuildArtifacts")(
     // overwrite a directory with a file or a file with a directory, and only merges into
     // an existing directory, so a stale entry of either type must go first.
     yield* fs.remove(to, { recursive: true, force: true });
-    yield* Effect.tryPromise({
-      try: () =>
-        NodeFSP.cp(from, to, {
-          recursive: true,
-          force: true,
-          verbatimSymlinks: true,
-        }),
-      catch: (cause) => new DesktopBuildArtifactCopyError({ from, to, cause }),
-    });
+    const hostPlatform = yield* HostProcess.Platform;
+    let cloned = false;
+    if (hostPlatform === "darwin") {
+      const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const cloneExit = yield* spawner
+        .exitCode(ChildProcess.make("/bin/cp", ["-cR", from, to]))
+        .pipe(Effect.orElseSucceed(() => 1));
+      cloned = cloneExit === 0;
+    }
+    if (!cloned) {
+      yield* fs.remove(to, { recursive: true, force: true }).pipe(Effect.ignore);
+      yield* Effect.tryPromise({
+        try: () =>
+          NodeFSP.cp(from, to, {
+            recursive: true,
+            force: true,
+            verbatimSymlinks: true,
+          }),
+        catch: (cause) => new DesktopBuildArtifactCopyError({ from, to, cause }),
+      });
+    }
     copiedArtifacts.push(to);
   }
 

@@ -91,14 +91,15 @@ def cached_pnpm_bin(vp_path, repo_dir):
 
 
 def build_env(config, worktree, vite_cache):
+    home = config["elora"]["home"]
     parts = [
         str(Path(config["node"]).parent),
         str(Path(config["vp"]).parent),
+        f"{home}/.vite-plus/bin",
     ]
     pnpm_dir = cached_pnpm_bin(config["vp"], worktree)
     if pnpm_dir:
         parts.append(pnpm_dir)
-    home = config["elora"]["home"]
     for extra in (
         f"{home}/.local/bin",
         f"{home}/.cargo/bin",
@@ -110,9 +111,13 @@ def build_env(config, worktree, vite_cache):
     ):
         if extra not in parts:
             parts.append(extra)
+    deduped = []
+    for part in parts:
+        if part not in deduped:
+            deduped.append(part)
     env = dict(os.environ)
     env.update(
-        PATH=":".join(parts),
+        PATH=":".join(deduped),
         GIT_TERMINAL_PROMPT="0",
         GIT_OPTIONAL_LOCKS="0",
         GCM_INTERACTIVE="never",
@@ -236,6 +241,7 @@ def ensure_persistent_worktree(repo_git, worktree, target_sha, *, dry_run=False)
                 "/usr/bin/git", "-C", str(worktree), "clean", "-fdx",
                 "-e", "node_modules",
                 "-e", "native/resource-monitor/target",
+                "-e", "native/apple-speech/build",
                 "-e", "*.tsbuildinfo",
             ],
             nice=False,
@@ -560,12 +566,15 @@ def cmd_deploy(args, config, *, built_receipt=None):
         deploy_env.update(
             T3CODE_HOME=elora["baseDir"],
             T3CODE_DEPLOY_CODE_ONLY="1",
+            T3CODE_IDLE_GATE_MODE="sqlite",
             T3CODE_PREPARED_APP=str(staged_app),
         )
         if elora.get("localActivityDir"):
             deploy_env["T3_LOCAL_ACTIVITY_DIR"] = elora["localActivityDir"]
 
         artifact_dir = base_home / "runs" / f"release-{uuid.uuid4().hex[:12]}"
+        wait_seconds = str(getattr(args, "wait_seconds", 200))
+        downtime_budget = str(getattr(args, "downtime_budget", 240))
         step = run_step(
             "guarded live swap",
             [
@@ -580,6 +589,8 @@ def cmd_deploy(args, config, *, built_receipt=None):
                 "--app-path", str(app_path),
                 "--t3-home", elora["baseDir"],
                 "--arch", "arm64",
+                "--wait-seconds", wait_seconds,
+                "--downtime-budget", downtime_budget,
             ],
             cwd=source_root,
             env=deploy_env,
@@ -745,7 +756,8 @@ def cmd_rollback(args, config):
         if sha256_file(app_path / ASAR_REL) != actual_prev_sha:
             raise RuntimeError("restored app checksum mismatch after swap")
         _launch_t3_app(app_path, elora, port=3773)
-        deadline = time.monotonic() + 60
+        rollback_wait = getattr(args, "wait_seconds", 200)
+        deadline = time.monotonic() + rollback_wait
         health = {"healthy": False}
         while time.monotonic() < deadline:
             health = check_live_health(3773, elora.get("environmentId"))
@@ -753,7 +765,7 @@ def cmd_rollback(args, config):
                 break
             time.sleep(1)
         if not health.get("healthy"):
-            raise RuntimeError("rolled-back app did not become healthy within 60s")
+            raise RuntimeError(f"rolled-back app did not become healthy within {rollback_wait}s")
         receipt = {
             "status": "rolled-back",
             "appPath": str(app_path),
@@ -787,6 +799,8 @@ def build_parser():
     p_deploy = sub.add_parser("deploy", help="Guarded swap of a staged .app onto Elora")
     p_deploy.add_argument("--app", help="Path to staged .app (default: last-build.json)")
     p_deploy.add_argument("--commit", help="Exact 40-char commit SHA (default: last-build.json)")
+    p_deploy.add_argument("--wait-seconds", type=int, default=200, help="Health wait timeout in seconds (default: 200)")
+    p_deploy.add_argument("--downtime-budget", type=int, default=240, help="Stop-to-healthy budget in seconds (default: 240)")
     p_deploy.add_argument("--dry-run", action="store_true", help="Verify guards and candidate without swapping")
 
     p_rel = sub.add_parser("release", help="Build + guarded deploy in one command")
@@ -794,10 +808,13 @@ def build_parser():
     p_rel.add_argument("--full-lint", action="store_true")
     p_rel.add_argument("--full-tests", action="store_true")
     p_rel.add_argument("--skip-tests", action="store_true")
+    p_rel.add_argument("--wait-seconds", type=int, default=200)
+    p_rel.add_argument("--downtime-budget", type=int, default=240)
     p_rel.add_argument("--dry-run", action="store_true")
 
     p_rb = sub.add_parser("rollback", help="One-command verified rollback to previous APFS-cloned app")
     p_rb.add_argument("--manifest", help="Explicit rollback manifest path")
+    p_rb.add_argument("--wait-seconds", type=int, default=200, help="Health wait timeout after rollback (default: 200)")
     p_rb.add_argument("--force-emergency", action="store_true", help="Skip quiet-hold check during an active outage")
     p_rb.add_argument("--dry-run", action="store_true", help="Verify rollback bundle without swapping")
 

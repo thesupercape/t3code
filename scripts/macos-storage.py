@@ -10,15 +10,39 @@ from contextlib import closing
 import sqlite3
 
 FLOOR = 20 * 1024**3
+HARD_MIN_FLOOR = 10 * 1024**3
 METADATA_RESERVE = 1024**2
+LARGE_DB_VERIFY_THRESHOLD = 512 * 1024**2
+_CLONEFILE = None
+
+
+def effective_floor():
+    override = os.environ.get('T3CODE_SPACE_FLOOR_GIB', '').strip()
+    if override:
+        gib = int(override)
+        return max(HARD_MIN_FLOOR, gib * 1024**3)
+    return FLOOR
+
+
+def _clonefile_fn():
+    global _CLONEFILE
+    if _CLONEFILE is None:
+        lib = ctypes.CDLL('/usr/lib/libSystem.B.dylib', use_errno=True)
+        fn = lib.clonefile
+        fn.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_int]
+        fn.restype = ctypes.c_int
+        _CLONEFILE = fn
+    return _CLONEFILE
 
 
 def require_capacity(path, allocation=0):
     volume = os.statvfs(path)
     available = volume.f_bavail * volume.f_frsize
-    if allocation < 0 or available - allocation < FLOOR:
+    floor = effective_floor()
+    if allocation < 0 or available - allocation < floor:
+        floor_gib = floor // 1024**3
         raise RuntimeError(
-            f"T3 space guard: refusing step, projected free below 20 GiB; "
+            f"T3 space guard: refusing step, projected free below {floor_gib} GiB; "
             f"available_bytes={available}, allocation_bytes={allocation}"
         )
 
@@ -42,26 +66,27 @@ def startup_allocation(directory):
     return legacy.stat().st_size + (wal.stat().st_size if wal.exists() else 0) + METADATA_RESERVE
 
 
-def clone(source, destination):
-    source, destination = Path(source), Path(destination)
-    if destination.exists() or destination.is_symlink():
-        raise RuntimeError("APFS clone destination already exists")
-    require_capacity(destination.parent, METADATA_RESERVE)
+def _clone_tree(source, destination):
     if source.is_symlink():
         destination.symlink_to(os.readlink(source))
     elif source.is_dir():
         destination.mkdir(mode=0o700)
         for child in source.iterdir():
-            clone(child, destination / child.name)
+            _clone_tree(child, destination / child.name)
     elif source.is_file():
-        lib = ctypes.CDLL('/usr/lib/libSystem.B.dylib', use_errno=True)
-        fn = lib.clonefile
-        fn.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_int]
-        fn.restype = ctypes.c_int
+        fn = _clonefile_fn()
         if fn(os.fsencode(source), os.fsencode(destination), 0) != 0:
             raise OSError(ctypes.get_errno(), "APFS clone failed, no copy fallback")
     else:
         raise RuntimeError("Unsupported APFS clone source")
+
+
+def clone(source, destination):
+    source, destination = Path(source), Path(destination)
+    if destination.exists() or destination.is_symlink():
+        raise RuntimeError("APFS clone destination already exists")
+    require_capacity(destination.parent, METADATA_RESERVE)
+    _clone_tree(source, destination)
 
 
 def checkpoint(database):
@@ -76,7 +101,7 @@ def checkpoint(database):
         raise RuntimeError("SQLite WAL still contains writes")
 
 
-def snapshot(database, destination):
+def snapshot(database, destination, *, defer_checkpoint=False):
     database, destination = Path(database), Path(destination)
     wal = Path(str(database) + '-wal')
     if database.is_symlink() or not database.is_file() or wal.is_symlink():
@@ -91,28 +116,66 @@ def snapshot(database, destination):
     before = identity(database), identity(wal)
     require_capacity(destination.parent, (before[1][2] if before[1] else 0) * 2 + METADATA_RESERVE)
     clone(database, destination)
+    wal_dest = Path(str(destination) + '-wal')
     if before[1] and before[1][2]:
-        clone(wal, Path(str(destination) + '-wal'))
+        clone(wal, wal_dest)
     if before != (identity(database), identity(wal)):
         raise RuntimeError('SQLite snapshot source changed while copying; retain partial copy')
     # T3's writer is stopped, but unrelated read-only snapshots may still pin its WAL.
     # Recover only the private copy. Never truncate or mutate the live source.
-    checkpoint(destination)
+    if not defer_checkpoint:
+        checkpoint(destination)
+    elif wal_dest.exists():
+        wal_dest.chmod(0o600)
     destination.chmod(0o600)
 
 
-def verify(database):
-    with closing(sqlite3.connect(Path(database).as_uri() + '?mode=ro&immutable=1', uri=True)) as db, db:
-        if db.execute('PRAGMA integrity_check').fetchall() != [('ok',)]:
-            raise RuntimeError("APFS database rollback integrity failed")
+def verify(database, *, full=False):
+    database = Path(database)
+    if database.is_symlink() or not database.is_file():
+        raise RuntimeError("APFS database rollback file missing or symlinked")
+    size = database.stat().st_size
+    wal = Path(str(database) + '-wal')
+    if wal.exists() and wal.stat().st_size > 0:
+        raise RuntimeError("APFS database rollback still has uncheckpointed WAL data")
+    use_full = full or os.environ.get('T3CODE_VERIFY_FULL_INTEGRITY') == '1' or size <= LARGE_DB_VERIFY_THRESHOLD
+    if use_full:
+        with closing(sqlite3.connect(database.as_uri() + '?mode=ro&immutable=1', uri=True)) as db, db:
+            if db.execute('PRAGMA integrity_check').fetchall() != [('ok',)]:
+                raise RuntimeError("APFS database rollback integrity failed")
+        return
+    if size < 100:
+        raise RuntimeError("APFS database rollback header truncated")
+    with database.open('rb') as handle:
+        if handle.read(16) != b'SQLite format 3\x00':
+            raise RuntimeError("APFS database rollback header invalid")
+    with closing(sqlite3.connect(database.as_uri() + '?mode=ro&immutable=1', uri=True)) as db, db:
+        page_size = db.execute('PRAGMA page_size').fetchone()[0]
+        page_count = db.execute('PRAGMA page_count').fetchone()[0]
+        if page_size <= 0 or page_count <= 0 or page_size * page_count != size:
+            raise RuntimeError(
+                f"APFS database rollback size mismatch: {page_size}*{page_count} != {size}"
+            )
+        tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        if not tables:
+            raise RuntimeError("APFS database rollback schema is empty")
+        for table in (
+            'orchestration_v2_projection_threads',
+            'orchestration_v2_projection_runs',
+            'projection_projects',
+            'projection_threads',
+        ):
+            if table in tables:
+                db.execute(f'SELECT COUNT(*) FROM "{table}"').fetchone()
 
 
-def retire_previous(current, previous_app, app):
+def retire_previous(current, previous_app, app, *, skip_verify=False):
     current, previous_app, app = Path(current), Path(previous_app), Path(app)
     root = current.parent.resolve()
     if current.is_symlink() or current.resolve().parent != root:
         raise RuntimeError("Rollback ownership boundary mismatch")
-    verify(current / 't3-home/userdata/state.sqlite')
+    if not skip_verify:
+        verify(current / 't3-home/userdata/state.sqlite')
     marker = root / 'latest-apfs-rollback.json'
     obsolete = None
     if marker.exists():
@@ -151,6 +214,9 @@ if __name__ == '__main__':
     parser.add_argument('destination', nargs='?')
     parser.add_argument('--allocation', type=int, default=0)
     parser.add_argument('--app')
+    parser.add_argument('--defer-checkpoint', action='store_true')
+    parser.add_argument('--full', action='store_true')
+    parser.add_argument('--skip-verify', action='store_true')
     args = parser.parse_args()
     if args.operation == 'capacity':
         require_capacity(args.path, args.allocation)
@@ -165,10 +231,10 @@ if __name__ == '__main__':
     elif args.operation == 'snapshot':
         if not args.destination:
             parser.error('snapshot requires destination')
-        snapshot(args.path, args.destination)
+        snapshot(args.path, args.destination, defer_checkpoint=args.defer_checkpoint)
     elif args.operation == 'verify':
-        verify(args.path)
+        verify(args.path, full=args.full)
     else:
         if not args.destination or not args.app:
             parser.error('retire requires previous application and --app')
-        retire_previous(args.path, args.destination, args.app)
+        retire_previous(args.path, args.destination, args.app, skip_verify=args.skip_verify)

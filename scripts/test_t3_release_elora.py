@@ -201,8 +201,23 @@ class ReleaseEloraTests(unittest.TestCase):
                 "elora": {"backupRoot": str(root / "backups"), "appPath": str(live_app)},
             }
             args = rel.build_parser().parse_args(["rollback", "--manifest", str(manifest), "--force-emergency"])
+            self.assertEqual(args.wait_seconds, 200)
             with self.assertRaisesRegex(RuntimeError, "checksum"):
                 rel.cmd_rollback(args, config)
+
+    def test_build_env_always_includes_vite_plus_bin_and_deploy_defaults_sane_timeouts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            config = {
+                "node": "/usr/local/bin/node",
+                "vp": "/custom/bin/vp",
+                "elora": {"home": str(root)},
+            }
+            env = rel.build_env(config, root, root / "vite-cache")
+            self.assertIn(f"{root}/.vite-plus/bin", env["PATH"].split(":"))
+            deploy_args = rel.build_parser().parse_args(["deploy"])
+            self.assertEqual(deploy_args.wait_seconds, 200)
+            self.assertEqual(deploy_args.downtime_budget, 240)
 
 
 if __name__ == "__main__":
