@@ -185,6 +185,7 @@ export interface ComposerPromptEditorHandle {
   focusAtEnd: () => void;
   pasteAtCodeBlockEnd: (clipboardData: DataTransfer) => boolean;
   readSelectionRange: () => { start: number; end: number };
+  insertTextAtSelection: (text: string) => boolean;
   captureAttachmentInsertion: () => ComposerAttachmentInsertion | undefined;
   requestCitationComment: (request: ComposerCitationCommentRequest) => void;
   readSnapshot: () => {
@@ -2364,6 +2365,13 @@ function ComposerPromptEditorTiptapInner(
             "paste",
           ).scrollIntoView(),
         );
+        return true;
+      },
+      insertTextAtSelection: (text) => {
+        if (!editor?.isEditable) return false;
+        const { view } = editor;
+        view.dispatch(view.state.tr.insertText(text).scrollIntoView());
+        view.focus();
         return true;
       },
       readSelectionRange: () => {

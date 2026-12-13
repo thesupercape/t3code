@@ -25,6 +25,7 @@ function setup(prompt: string, composerRichTextEnabled: boolean) {
     followUpBehavior: "queue",
     isSoftwareKeyboardOpen: false,
     isLiteralPendingAnswer: false,
+    isEmojiAutocompleteLoading: false,
     readPromptHistory: () => ({ entries: [], earlier: null }),
     canRecallPromptHistory: () => false,
     pendingPromptHistoryRef: { current: null },
@@ -37,6 +38,7 @@ function setup(prompt: string, composerRichTextEnabled: boolean) {
         focusAt: vi.fn(),
         focusAtEnd: vi.fn(),
         pasteAtCodeBlockEnd: () => false,
+        insertTextAtSelection: () => false,
         readSelectionRange: () => ({ start: prompt.length, end: prompt.length }),
         captureAttachmentInsertion: () => undefined,
         requestCitationComment: vi.fn(),
@@ -78,6 +80,35 @@ function setup(prompt: string, composerRichTextEnabled: boolean) {
 function keyEvent(key: string, shiftKey: boolean) {
   return { key, shiftKey, ctrlKey: false, metaKey: false, altKey: false } as KeyboardEvent;
 }
+
+it.each(["Enter", "Tab", "Escape"])("handles %s in emoji autocomplete", (key) => {
+  const { input, submitComposer, applyPromptReplacement } = setup(":smile", true);
+  const trigger = { kind: "emoji" as const, query: "smile", rangeStart: 0, rangeEnd: 6 };
+  const item = {
+    id: "emoji:😄",
+    type: "emoji" as const,
+    query: "smile",
+    emoji: "😄",
+    label: ":smile:",
+    description: "grinning face with smiling eyes",
+  };
+  input.composerMenuItemsRef.current = [item];
+  const onKey = composerCommandKeyHandler({
+    ...input,
+    resolveActiveComposerTrigger: () => ({ trigger }),
+  });
+
+  expect(onKey(key, keyEvent(key, false))).toBe(true);
+  if (key === "Escape") {
+    expect(input.dismissComposerTrigger).toHaveBeenCalledWith(trigger);
+    expect(input.onSelectComposerItem).not.toHaveBeenCalled();
+  } else {
+    expect(input.onSelectComposerItem).toHaveBeenCalledWith(item);
+  }
+  expect(input.promptRef.current).toBe(":smile");
+  expect(applyPromptReplacement).not.toHaveBeenCalled();
+  expect(submitComposer).not.toHaveBeenCalled();
+});
 
 describe.each([false, true])("prompt suggestion keys (rich text: %s)", (richText) => {
   it.each(["Tab", "ArrowRight"])("accepts the suggestion with plain %s", (key) => {

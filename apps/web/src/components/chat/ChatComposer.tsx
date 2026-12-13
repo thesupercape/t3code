@@ -142,6 +142,8 @@ import {
 import { buildDraftThreadRouteParams, buildThreadRouteParams } from "../../threadRoutes";
 import { ComposerStashBadge } from "./ComposerStashBadge";
 import { ComposerStashMenu } from "./ComposerStashMenu";
+import { ComposerEmojiPicker } from "./ComposerEmojiPicker";
+import { rememberComposerEmoji } from "./composerEmoji";
 import { useComposerTriggerState } from "./useComposerTriggerState";
 import { useComposerMenuItems } from "./useComposerMenuItems";
 import { useComposerMultilinePrompt } from "./useComposerMultilinePrompt";
@@ -2478,6 +2480,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     });
     const { snapshot, trigger } = resolveActiveComposerTrigger();
     if (!trigger) return;
+    if (item.type === "emoji") {
+      if (trigger.kind !== "emoji" || trigger.query !== item.query) return;
+      const inserted = applyPromptReplacement(trigger.rangeStart, trigger.rangeEnd, item.emoji, {
+        expectedText: snapshot.value.slice(trigger.rangeStart, trigger.rangeEnd),
+      });
+      if (inserted) rememberComposerEmoji(item.emoji);
+      return;
+    }
     if (item.type === "path") {
       if (!isPathSuggestionCurrent(item.searchTarget, trigger, environmentId, gitCwd)) return;
       const replacement = `${serializeComposerFileLink(item.path)} `;
@@ -3080,6 +3090,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       composerEditorRef,
       composerMenuItemsRef,
       activeComposerMenuItemRef,
+      isEmojiAutocompleteLoading: composerTriggerKind === "emoji" && isComposerMenuLoading,
       setComposerDraftPrompt,
       setComposerDraftThreadContexts,
       setComposerDraftEnvironmentContexts,
@@ -4467,6 +4478,16 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     activeThread?.id === OTIS_THREAD_ID &&
     pendingUserInputs.length === 0 &&
     !isComposerApprovalState;
+  const insertComposerEmoji = useStableCallback(
+    (emoji: string) => composerEditorRef.current?.insertTextAtSelection(emoji) ?? false,
+  );
+  const composerEmojiButton = !isComposerCollapsedMobile && !isChoiceOnlyPendingQuestion && (
+    <ComposerEmojiPicker
+      key={composerDraftTargetKey}
+      disabled={speechInput.freezesEditor || projectSelectionRequired || activePendingIsResponding}
+      onInsert={insertComposerEmoji}
+    />
+  );
   const composerAttachButton = showComposerAttachAction ? (
     <ComposerAttachButton
       otis={activeThread?.id === OTIS_THREAD_ID}
@@ -4640,7 +4661,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               composerProviderState.composerSurfaceClassName,
             )}
           >
-            {otisCompact ? <div className="ml-4">{composerAttachButton}</div> : null}
+            {otisCompact ? (
+              <div className="ml-4 flex items-center gap-1">
+                {composerAttachButton}
+                {composerEmojiButton}
+              </div>
+            ) : null}
             {showCollapsedMobilePromptRow ? (
               <div className="flex items-center justify-between gap-2 px-3 py-2">
                 {composerAttachButton}
@@ -4783,7 +4809,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                       ? gt`Finding pull request...`
                       : composerTriggerKind === "skill" || composerTriggerKind === "slash-command"
                         ? gt`Searching workspace skills...`
-                        : gt`Searching workspace files...`
+                        : composerTriggerKind === "emoji"
+                          ? gt`Loading emoji…`
+                          : gt`Searching workspace files...`
                     : composerMenuEmptyState
                   : ""}
               </div>
@@ -4996,7 +5024,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     "hidden sm:flex",
                 )}
               >
-                {composerAttachButton ? <div className="me-2">{composerAttachButton}</div> : null}
+                {composerAttachButton || (!otisCompact && composerEmojiButton) ? (
+                  <div className="me-2 flex shrink-0 items-center gap-1">
+                    {composerAttachButton}
+                    {!otisCompact && composerEmojiButton}
+                  </div>
+                ) : null}
                 <div
                   data-chat-composer-actions="right"
                   data-chat-composer-transition-actions="true"

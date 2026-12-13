@@ -42,6 +42,14 @@ import { resolvePullRequestState } from "../pullRequest/pullRequestPresentation"
 export type ComposerCommandItem =
   | {
       id: string;
+      type: "emoji";
+      emoji: string;
+      query: string;
+      label: string;
+      description: string;
+    }
+  | {
+      id: string;
       type: "path";
       path: string;
       pathKind: ProjectEntry["kind"];
@@ -269,7 +277,9 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
                   ? gt`Searching workspace skills...`
                   : props.triggerKind === "pull-request"
                     ? gt`Finding pull request...`
-                    : gt`Searching workspace files...`
+                    : props.triggerKind === "emoji"
+                      ? gt`Loading emoji…`
+                      : gt`Searching workspace files...`
                 : (props.emptyStateText ??
                   (props.triggerKind === "skill"
                     ? gt`No skills found. Try / to browse provider commands.`
@@ -340,6 +350,11 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
         props.onSelect(props.item);
       }}
     >
+      {props.item.type === "emoji" ? (
+        <span aria-hidden="true" className="shrink-0 text-base">
+          {props.item.emoji}
+        </span>
+      ) : null}
       {props.item.type === "path" ? (
         <PierreEntryIcon
           pathValue={props.item.path}
@@ -416,6 +431,7 @@ export function composerSuggestionOptionId(listId: string, itemId: string): stri
 }
 
 const LISTBOX_LABEL_BY_TRIGGER: Record<ComposerTriggerKind, string> = {
+  emoji: msg("Emoji suggestions"),
   path: msg("Files and folders"),
   "pull-request": msg("Pull requests"),
   "slash-command": msg("Commands"),

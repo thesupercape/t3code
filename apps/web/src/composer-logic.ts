@@ -26,7 +26,7 @@ import {
   type ShortcutMatchContext,
 } from "./keybindings";
 
-export type ComposerTriggerKind = "path" | "pull-request" | "slash-command" | "skill";
+export type ComposerTriggerKind = "path" | "pull-request" | "slash-command" | "skill" | "emoji";
 export type ComposerSlashCommand = "model" | "side" | "btw" | "clear";
 export type ComposerSubmissionIntent = "foreground" | "background" | "next" | "alternate";
 
@@ -293,6 +293,16 @@ export function detectComposerTrigger(text: string, cursorInput: number): Compos
       query: token.slice(1),
       rangeStart: tokenStart,
       rangeEnd: cursor,
+    };
+  }
+  const emojiQuery = /^:([a-z0-9_+-]+):?$/i.exec(token)?.[1];
+  if (emojiQuery) {
+    const suffix = /^[a-z0-9_+-]*:?/i.exec(text.slice(cursor))?.[0] ?? "";
+    return {
+      kind: "emoji",
+      query: emojiQuery,
+      rangeStart: tokenStart,
+      rangeEnd: cursor + (token.endsWith(":") ? 0 : suffix.length),
     };
   }
   const pullRequestTrigger = detectComposerPullRequestTrigger(token, cursor);
