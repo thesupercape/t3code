@@ -141,7 +141,9 @@ export class PromptUsageAccumulator {
   }
 }
 
-export function promptUsageTimeBounds(input: UsageReportInput) {
+export function promptUsageTimeBounds(
+  input: Pick<UsageReportInput, "sinceDay" | "untilDay" | "timeZone" | "sinceTime" | "untilTime">,
+) {
   const start = DateTime.makeZonedUnsafe(`${input.sinceDay}T00:00:00Z`, {
     timeZone: input.timeZone,
     adjustForTimeZone: true,

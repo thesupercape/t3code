@@ -1,3 +1,4 @@
+import { ClientUsage } from "./ClientUsage";
 import { Button } from "../../components/ui/Button";
 import { UsageResetScreen } from "./UsageResetScreen";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
@@ -134,6 +135,7 @@ function UsageScreen(props: {
     accessibilityLabel: m(option.accessibilityLabel),
   }));
   const insets = useSafeAreaInsets();
+  const [showClients, setShowClients] = useState(false);
   const headerOnly = use(NativeWorkspaceTabActivityContext)?.headerOnly === true;
   const [selection, setSelection] = useState(() => ({
     params: props.tabParam,
@@ -299,6 +301,11 @@ function UsageScreen(props: {
           }
         >
           <View className="w-full gap-4 self-center" style={{ maxWidth: MAX_CONTENT_WIDTH }}>
+            <Button
+              label={showClients ? gt`Hide client usage` : gt`Usage by client`}
+              onPress={() => setShowClients(!showClients)}
+            />
+            {showClients && <ClientUsage environments={selectedEnvironments} visible={isFocused} />}
             <Button label={gt`Quota history & reset tracking`} onPress={props.onOpenResets} />
             {wide ? (
               <View className="flex-row items-center gap-3">

@@ -69,6 +69,7 @@ import {
   validateAttachmentUploadToken,
 } from "./assets/AttachmentUpload.ts";
 import * as BrowserTraceCollector from "./observability/BrowserTraceCollector.ts";
+import * as ClientUsage from "./usage/ClientUsage.ts";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
 import * as ProviderRegistry from "./provider/ProviderRegistry.ts";
 import { isDirectRouteRequest } from "./auth/utils.ts";
@@ -785,6 +786,41 @@ function isDirectLocalActivityRequest(request: HttpServerRequest.HttpServerReque
     DESKTOP_RENDERER_ORIGINS.some((rendererOrigin) => rendererOrigin === origin)
   );
 }
+
+export const layerClientUsageRoute = HttpRouter.add(
+  "GET",
+  "/api/usage/client",
+  Effect.gen(function* () {
+    yield* authenticateRawRouteWithScope(AuthOrchestrationReadScope);
+    const request = yield* HttpServerRequest.HttpServerRequest;
+    const query = Option.getOrUndefined(requestUrl(request))?.searchParams;
+    const usage = yield* ClientUsage.ClientUsage;
+    return yield* usage
+      .month(
+        query?.get("month") ?? "",
+        query?.get("sectionId") ?? "",
+        query?.get("projectId") ?? undefined,
+      )
+      .pipe(
+        Effect.map((report) =>
+          report === null
+            ? HttpServerResponse.empty({ status: 404 })
+            : HttpServerResponse.jsonUnsafe(report, { headers: { "cache-control": "no-store" } }),
+        ),
+        Effect.catch((error) =>
+          Effect.succeed(
+            HttpServerResponse.empty({ status: error.reason === "invalidWindow" ? 400 : 500 }),
+          ),
+        ),
+      );
+  }).pipe(
+    Effect.catchTags({
+      EnvironmentAuthInvalidError: HttpServerRespondable.toResponse,
+      EnvironmentInternalError: HttpServerRespondable.toResponse,
+      EnvironmentScopeRequiredError: HttpServerRespondable.toResponse,
+    }),
+  ),
+);
 
 export const layerLocalActivityRoute = HttpRouter.add(
   "POST",

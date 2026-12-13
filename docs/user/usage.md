@@ -7,6 +7,27 @@ still indexing or stale, the page labels its retained T3 fallback. If reports
 disagree, T3 remains selected. Refresh retries the connection. Missing history
 is shown as unavailable, not zero prompts. Words are not tokens.
 
+## Usage by client
+
+Open **Usage → Usage by client**, or choose **Usage by client** from a section’s
+menu on desktop or web. Choose a range and expand a client to see provider,
+model, billing type, tokens and estimated USD. Dates include both endpoints
+in Central time. Weeks start on Monday. Select a full month and choose
+**Export CSV** in one client’s details. The provider column includes the
+billing type. A chat that used several models appears in each model’s count
+and only once in the client total.
+
+This report counts T3 turns by start time, including archived chats and
+recorded helper turns. It uses the root chat’s current section, falling back
+to the chat’s own section and then **No client**. Moving a chat can change
+a past report. Outside sessions appear only in the general Usage reports.
+
+The estimate uses standard API prices, including cached input. Plan value
+is an estimate of the equivalent API cost. Billing type comes from the current
+login for the recorded provider instance and may differ from historical billing.
+An unmatched login appears as **Unknown**. Check partial turns and unpriced
+tokens before billing. Unpriced rows have a blank CSV cost.
+
 ## Reset value history
 
 Open **Usage > Limits > Reset history** to compare estimated API value across

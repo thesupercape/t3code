@@ -2408,7 +2408,7 @@ export const make = Effect.gen(function* () {
               : undefined;
           const sectionId = matched?.sectionId ?? null;
           const sectionName =
-            matched?.sectionName ?? (matched?.matchedThread ? "Unsorted" : "Outside T3");
+            matched?.sectionName ?? (matched?.matchedThread ? "No client" : "Outside T3");
           const projectTitle = matched?.projectTitle ?? null;
           const key = `${rollup.provider}\u0000${sectionId ?? ""}\u0000${sectionName}`;
           let acc = sectionRollups.get(key);

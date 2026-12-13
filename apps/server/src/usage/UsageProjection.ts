@@ -151,10 +151,13 @@ const make = Effect.gen(function* () {
             }>`WITH native AS (
               SELECT DISTINCT pt.thread_id AS threadId, pt.driver AS providerName,
                 json_extract(pt.payload_json, '$.nativeThreadRef.nativeId') AS providerSessionId,
-                t.project_id AS projectId,
-                json_extract(t.payload_json, '$.sectionId') AS sectionId
+                coalesce(root.project_id, t.project_id) AS projectId,
+                coalesce(json_extract(root.payload_json,'$.sectionId'),
+                  json_extract(t.payload_json,'$.sectionId')) AS sectionId
               FROM orchestration_v2_projection_provider_threads pt
               LEFT JOIN orchestration_v2_projection_threads t ON t.thread_id = pt.thread_id
+              LEFT JOIN orchestration_v2_projection_threads root ON root.thread_id =
+                coalesce(json_extract(t.payload_json,'$.lineage.rootThreadId'),json_extract(t.payload_json,'$.lineage.parentThreadId'))
               WHERE pt.thread_id IS NOT NULL
                 AND json_extract(pt.payload_json, '$.nativeThreadRef.strength') = 'strong'
                 AND json_extract(pt.payload_json, '$.nativeThreadRef.nativeId') IN ${sql.in(ids)}

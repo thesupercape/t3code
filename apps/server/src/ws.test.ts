@@ -206,6 +206,7 @@ import * as ThreadLaunchService from "./orchestration-v2/ThreadLaunchService.ts"
 import * as ThreadSearch from "./orchestration-v2/ThreadSearch.ts";
 import * as MessageFeedback from "./orchestration-v2/MessageFeedback.ts";
 import * as UsageLimitSources from "./usage/UsageLimitSources.ts";
+import * as ClientUsage from "./usage/ClientUsage.ts";
 import * as UsageService from "./usage/UsageService.ts";
 import * as VcsProvisioningService from "./vcs/VcsProvisioningService.ts";
 import * as VcsStatusBroadcaster from "./vcs/VcsStatusBroadcaster.ts";
@@ -1755,6 +1756,7 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(ThreadManagement.ThreadManagementService)({}),
   Layer.mock(ThreadSearch.ThreadSearch)({}),
   MessageFeedback.layer,
+  Layer.mock(ClientUsage.ClientUsage)({}),
   Layer.mock(UsageService.UsageService)({}),
   UsageResetCheck.layerTest,
   UsageResetCheck.communityLayerTest,

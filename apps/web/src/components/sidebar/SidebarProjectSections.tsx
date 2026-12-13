@@ -1,3 +1,5 @@
+import { T } from "gt-react";
+import { useNavigate } from "@tanstack/react-router";
 import { trackLocalActivity } from "../../lib/usageActivityTracker";
 import { useSpokenWaiting } from "../../state/spoken";
 import { useDraggable, useDroppable } from "@dnd-kit/core";
@@ -110,6 +112,7 @@ function SectionGroup(props: {
   readonly collapsed: boolean;
   readonly children: ReactNode;
   readonly onToggle: () => void;
+  readonly onUsage: () => void;
   readonly onRename: () => void;
   readonly onDelete: () => void;
   readonly onReorder: (direction: -1 | 1) => void;
@@ -241,6 +244,9 @@ function SectionGroup(props: {
                 <MoreHorizontalIcon aria-hidden />
               </MenuTrigger>
               <MenuPopup align="end">
+                <MenuItem onClick={props.onUsage}>
+                  <T>Usage by client</T>
+                </MenuItem>
                 {props.onScheduledTasks ? (
                   <MenuItem onClick={props.onScheduledTasks}>
                     <Clock3Icon aria-hidden /> Scheduled tasks
@@ -313,6 +319,7 @@ type Editor = {
 };
 
 export function SidebarProjectSections(props: SidebarProjectSectionsProps) {
+  const navigate = useNavigate();
   const available = Boolean(props.onOpenSpoken);
   const [editor, setEditor] = useState<Editor | null>(null);
   const [name, setName] = useState("");
@@ -545,6 +552,18 @@ export function SidebarProjectSections(props: SidebarProjectSectionsProps) {
               collapsed={linked || reveal || revealChild ? false : group.collapsed}
               first={siblingIndex === 0}
               last={siblingIndex === siblings.length - 1}
+              onUsage={() => {
+                if (section)
+                  void navigate({
+                    to: "/usage",
+                    search: {
+                      clients: true,
+                      environmentId: project.environmentId,
+                      projectId: project.id,
+                      sectionId: section.id,
+                    },
+                  });
+              }}
               onOpen={() => {
                 if (section) {
                   trackLocalActivity({ ev: "section_panel_open", ...sectionActivity });

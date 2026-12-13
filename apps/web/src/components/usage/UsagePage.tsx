@@ -555,7 +555,14 @@ export function UsagePage() {
         <ScrollArea className="min-h-0 flex-1" observeContent>
           <WorkspacePageContainer width="wide">
             <BirthdayGreeting />
-            <div className="mb-5 flex justify-end">
+            <div className="mb-5 flex flex-wrap items-center justify-end gap-4">
+              <Link
+                to="/usage"
+                search={{ clients: true }}
+                className="text-sm font-medium underline"
+              >
+                <T>Usage by client</T>
+              </Link>
               <Link to="/usage-resets" className="text-sm underline">
                 <T>Limits &amp; resets</T>
               </Link>
