@@ -9,6 +9,7 @@ import type {
   RunId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
+import type { ThreadStructure } from "./models.ts";
 
 import {
   repositoryCheckpointScopeIds,
@@ -19,12 +20,7 @@ import {
 export function findRevertCheckpoint(
   projection:
     | (Pick<OrchestrationV2ThreadProjection, "checkpoints" | "checkpointScopes"> &
-        Partial<
-          Pick<
-            OrchestrationV2ThreadProjection,
-            "thread" | "providerThreads" | "runs" | "contextHandoffs"
-          >
-        >)
+        Partial<Pick<ThreadStructure, "thread" | "providerThreads" | "runs" | "contextHandoffs">>)
     | null
     | undefined,
   turnCount: number | undefined,

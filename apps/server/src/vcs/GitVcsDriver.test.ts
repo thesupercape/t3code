@@ -1765,7 +1765,8 @@ it.effect("restores files renamed afterwards to a lowercase spelling", () =>
     yield* runGit(cwd, ["commit", "-m", "lowercase"]);
 
     assert.isTrue(
-      yield* driver.checkpoints.restoreCheckpoint({ cwd, checkpointRef, fallbackToHead: false }),
+      (yield* driver.checkpoints.restoreCheckpoint({ cwd, checkpointRef, fallbackToHead: false }))
+        .restored,
     );
 
     assert.deepStrictEqual((yield* fileSystem.readDirectory(cwd)).toSorted(), [

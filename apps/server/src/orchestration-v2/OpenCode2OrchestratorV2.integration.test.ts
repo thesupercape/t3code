@@ -44,7 +44,6 @@ const BACKGROUND_PROMPT =
   "Use the subagent tool with background enabled to delegate to the general subagent with the prompt: 'Run the shell command `sleep 20` with the bash tool and then reply exactly CHILD_OK.' As soon as it is launched, reply exactly PARENT_OK and end your turn without waiting for it.";
 const instanceId = ProviderInstanceId.make("opencode");
 const bigPickle: ModelSelection = { instanceId, model: "opencode/big-pickle" };
-const nemotron: ModelSelection = { instanceId, model: "opencode/nemotron-3.5-lightning-free" };
 const mimo: ModelSelection = { instanceId, model: "opencode/mimo-v2.6-flash-free" };
 
 const out = (type: string, input?: unknown): ProviderReplayEntry => ({
@@ -412,46 +411,62 @@ describe("OpenCode 2 through the orchestrator", () => {
     }),
   );
 
-  it.effect("denies edits outside the plan directory in plan mode and lifts it after", () =>
-    Effect.gen(function* () {
-      const name = "opencode2-plan-rules";
-      const cwd = yield* checkpointWorkspace(name);
-      const thread = threadCommands({ name, worktreePath: cwd, interactionMode: "plan" });
-      const projection = yield* runScenario({
-        name,
-        threadId: thread.threadId,
-        entries: [
-          ...createdSession(cwd, name, planRules(name), true),
+  it.effect.each([false, true])(
+    "denies edits outside the plan directory and lifts the restriction after plan mode (change model: %s)",
+    (changeModel) =>
+      Effect.gen(function* () {
+        const name = "opencode2-plan-rules";
+        const cwd = yield* checkpointWorkspace(name);
+        const thread = threadCommands({ name, worktreePath: cwd, interactionMode: "plan" });
+        const projection = yield* runScenario({
+          name,
+          threadId: thread.threadId,
+          entries: [
+            ...createdSession(cwd, name, planRules(name), true),
 
-          out("session.switchAgent", { sessionID: SESSION, agent: "plan" }),
-          reply("session.switchAgent", null),
-          ...instructionsWritten,
-          ...answeredPrompt("PLANNED"),
-          out("session.get", { sessionID: SESSION }),
-          reply("session.get", sessionInfo(cwd, planRules(name), name)),
-          out("session.update", { sessionID: SESSION, permissions: t3Rules(name) }),
-          reply("session.update", null),
-          out("session.switchAgent", { sessionID: SESSION, agent: "build" }),
-          reply("session.switchAgent", null),
-          ...answeredPrompt("BUILT"),
-        ],
-        commands: [
-          thread.create,
-          thread.message("plan"),
-          {
-            type: "thread.interaction-mode.set",
-            commandId: thread.command("default"),
-            threadId: thread.threadId,
-            interactionMode: "default",
-          },
-          thread.message("build"),
-        ],
-      });
-      assert.deepEqual(
-        projection.runs.map((run) => run.status),
-        ["completed", "completed"],
-      );
-    }),
+            out("session.switchAgent", { sessionID: SESSION, agent: "plan" }),
+            reply("session.switchAgent", null),
+            ...instructionsWritten,
+            ...answeredPrompt("PLANNED"),
+            out("session.get", { sessionID: SESSION }),
+            reply("session.get", sessionInfo(cwd, planRules(name), name)),
+            out("session.update", { sessionID: SESSION, permissions: t3Rules(name) }),
+            reply("session.update", null),
+            out("session.switchAgent", { sessionID: SESSION, agent: "build" }),
+            reply("session.switchAgent", null),
+            ...(changeModel
+              ? [
+                  out("session.switchModel", {
+                    sessionID: SESSION,
+                    model: { providerID: "opencode", id: "mimo-v2.6-flash-free" },
+                  }),
+                  reply("session.switchModel", null),
+                  ...instructionsWritten,
+                ]
+              : []),
+            ...answeredPrompt("BUILT"),
+          ],
+          commands: [
+            thread.create,
+            thread.message("plan"),
+            {
+              type: "thread.interaction-mode.set",
+              commandId: thread.command("default"),
+              threadId: thread.threadId,
+              interactionMode: "default",
+            },
+            thread.message("build", changeModel ? mimo : bigPickle),
+          ],
+        });
+        assert.deepEqual(
+          projection.runs.map((run) => [run.status, run.modelSelection.model]),
+          [
+            ["completed", bigPickle.model],
+            ["completed", changeModel ? mimo.model : bigPickle.model],
+          ],
+        );
+        assert.lengthOf(projection.providerThreads, 1);
+      }),
   );
 
   it.effect.each(["prompt"])("forks before the next %s", (nextTurn) =>
@@ -927,55 +942,5 @@ describe("OpenCode 2 through the orchestrator", () => {
           ),
         ),
       ),
-  );
-
-  it.effect(
-    "runs plan mode as OpenCode's plan agent and switches back before the next prompt",
-    () =>
-      Effect.gen(function* () {
-        const name = "opencode2_switch";
-        const cwd = yield* checkpointWorkspace(name);
-        const thread = threadCommands({ name, worktreePath: cwd });
-
-        const recorded = withDirectory(
-          yield* readProviderReplayTranscript(
-            new URL(
-              "./testkit/fixtures/opencode2_switch/opencode_transcript.ndjson",
-              import.meta.url,
-            ),
-          ),
-          cwd,
-        );
-        const projection = yield* runScenario({
-          name,
-          threadId: thread.threadId,
-          entries: recorded.entries,
-          commands: [
-            thread.create,
-            thread.interactionMode("mode-plan", "plan"),
-            thread.message(
-              "plan",
-              bigPickle,
-              "Create a file named plan_probe.txt containing HI using the write tool.",
-            ),
-            thread.interactionMode("mode-default", "default"),
-            thread.message("switched", nemotron, "Reply exactly SWITCHED."),
-          ],
-        });
-        assert.deepEqual(
-          projection.runs.map((run) => [run.status, run.modelSelection.model]),
-          [
-            ["completed", bigPickle.model],
-            ["completed", nemotron.model],
-          ],
-        );
-        const replies = projection.turnItems.flatMap((item) =>
-          item.type === "assistant_message" ? [item.text] : [],
-        );
-
-        assert.include(replies[0], "Plan mode");
-        assert.equal(replies[1], "SWITCHED");
-        assert.lengthOf(projection.providerThreads, 1);
-      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 });
