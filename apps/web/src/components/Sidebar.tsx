@@ -450,7 +450,7 @@ function SidebarSortableContext({
 > & {
   children: ReactNode;
   sectionLayoutEnabled?: boolean;
-  sortableIds?: string[];
+  sortableIds?: string[] | undefined;
 }) {
   const strategy = createSidebarSortingStrategy({
     items,
@@ -461,9 +461,10 @@ function SidebarSortableContext({
     routeThreadKey,
     snoozedThreadCount,
   });
+  const defaultIds = items.map(sidebarListItemId);
   return (
     <SortableContext
-      items={sectionLayoutEnabled && sortableIds ? sortableIds : items.map(sidebarListItemId)}
+      items={sortableIds ?? defaultIds}
       strategy={sectionLayoutEnabled ? NULL_SORTING_STRATEGY : strategy}
     >
       {children}
@@ -3008,9 +3009,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         : { ...current, targetSection, targetGroup },
     );
   };
-  const sortableIds = sectionLayoutEnabled
-    ? [...threadByKey.keys()]
-    : sidebarListItems.map(sidebarListItemId);
+  const sortableIds = sectionLayoutEnabled ? [...threadByKey.keys()] : undefined;
   // Keep non-drag orders constant to preserve sorting strategy and row identity during streaming.
   const draggedSettledOrder =
     dragState === null
