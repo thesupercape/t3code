@@ -387,6 +387,18 @@ describe("withImplicitFastModeDefault", () => {
   });
 });
 
+it.each(["gpt-6.2-astra", "gpt-6.2-sol"])(
+  "retains the chosen personal model %s and effort",
+  (model) => {
+    const selected = {
+      instanceId: ProviderInstanceId.make("codex-christine"),
+      model,
+      options: [{ id: "reasoningEffort", value: "xhigh" }],
+    };
+    expect(normalizeChristineCodexSelection(selected)).toBe(selected);
+  },
+);
+
 it.each(["codex-christine", "wanda-agent-codex-christine"])(
   "uses GPT 6.2 Sol for %s and preserves supported effort and other options",
   (instance) => {

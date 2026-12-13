@@ -65,6 +65,9 @@ export const v2Projection: OrchestrationV2ThreadProjection = {
   thread: {
     id: v2ThreadShell.id,
     projectId: v2ThreadShell.projectId,
+    sectionId: null,
+    sectionManualOverride: false,
+    childrenExpanded: false,
     title: v2ThreadShell.title,
     providerInstanceId: v2ThreadShell.providerInstanceId,
     modelSelection: v2ThreadShell.modelSelection,

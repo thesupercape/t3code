@@ -5059,15 +5059,18 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                       />
                     ) : null}
                   </div>
-                  <ComposerScheduleAction
-                    environmentId={environmentId}
-                    projectId={activeProjectId}
-                    sectionId={activeThread?.sectionId}
-                    prompt={prompt}
-                    disabled={
-                      isSendBusy || environmentUnavailable !== null || projectSelectionRequired
-                    }
-                  />
+                  {routeKind === "draft" ? (
+                    <ComposerScheduleAction
+                      modelSelection={selectedModelSelection}
+                      environmentId={environmentId}
+                      projectId={activeProjectId}
+                      sectionId={activeThread?.sectionId}
+                      prompt={prompt}
+                      disabled={
+                        isSendBusy || environmentUnavailable !== null || projectSelectionRequired
+                      }
+                    />
+                  ) : null}
                   <ComposerFooterPrimaryActions
                     // Stop state belongs to one thread; the composer stays mounted across threads.
                     key={`${environmentId}:${activeThreadId ?? "new"}`}

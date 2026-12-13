@@ -37,6 +37,7 @@ export function ComposerScheduleAction(props: {
   projectId: ProjectId | null;
   sectionId?: string | null | undefined;
   prompt: string;
+  modelSelection?: ModelSelection | undefined;
   disabled: boolean;
 }) {
   const canCreate = useAtomValue(
@@ -47,6 +48,7 @@ export function ComposerScheduleAction(props: {
     projectId: ProjectId;
     sectionId?: string | null | undefined;
     prompt: string;
+    modelSelection?: ModelSelection | undefined;
   } | null>(null);
   const disabled = props.disabled || !canCreate || !props.projectId || !props.prompt.trim();
 
@@ -62,6 +64,7 @@ export function ComposerScheduleAction(props: {
             projectId: props.projectId,
             sectionId: props.sectionId,
             prompt: props.prompt,
+            modelSelection: props.modelSelection,
           });
         }}
       >

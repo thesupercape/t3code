@@ -44,6 +44,7 @@ it.effect("keeps one queued occurrence of a recurring task while its bound threa
     }>({ runs: [activeRun], messages: [], providerThreads: [] });
     const runDueWork = yield* Ref.make<Effect.Effect<void>>(Effect.void);
     const sql = yield* SqlClient.SqlClient;
+    const paused = yield* Ref.make(false);
     const outcomeDuringLookup = yield* Ref.make(false);
     const layerDependencies = Layer.mergeAll(
       NodeCrypto.layer,
@@ -108,11 +109,17 @@ it.effect("keeps one queued occurrence of a recurring task while its bound threa
             return (yield* Ref.get(thread)) as never;
           }).pipe(Effect.orDie),
         getThreadShell: () =>
-          Effect.succeed({
-            projectId: "project-busy-thread",
-            deletedAt: null,
-            archivedAt: null,
-          } as never),
+          Ref.get(paused).pipe(
+            Effect.map(
+              (isPaused) =>
+                ({
+                  projectId: "project-busy-thread",
+                  deletedAt: null,
+                  archivedAt: null,
+                  paused: isPaused,
+                }) as never,
+            ),
+          ),
       }),
       Layer.mock(SecretRequests.SecretRequests)({}),
     );
@@ -156,6 +163,17 @@ it.effect("keeps one queued occurrence of a recurring task while its bound threa
       expect(Date.parse(listed?.nextRunAt ?? "")).toBeGreaterThan(
         Date.parse("2026-07-01T09:03:03.000Z"),
       );
+
+      yield* Ref.set(paused, true);
+      yield* TestClock.adjust("61 seconds");
+      yield* Effect.flatten(Ref.get(runDueWork));
+      const [pausedTask] = (yield* service.list()).tasks;
+      expect(pausedTask?.lastRunStatus).toBe("failed");
+      expect(pausedTask?.lastRunError).toContain("chat is paused");
+      expect(yield* queuedOccurrences).toBe(1);
+      yield* Ref.set(paused, false);
+      yield* sql`UPDATE scheduled_tasks SET last_run_status = 'succeeded', last_run_error = NULL
+        WHERE task_id = ${task.id}`;
 
       yield* Ref.update(thread, (current) => ({
         ...current,
@@ -210,7 +228,7 @@ it.effect("keeps one queued occurrence of a recurring task while its bound threa
           title: "Check once",
           prompt: "Check once",
           enabled: true,
-          schedule: { type: "once", runAt: "2026-07-01T09:07:00.000Z" },
+          schedule: { type: "once", runAt: "2026-07-01T09:08:00.000Z" },
           projectId: "project-busy-thread",
           threadId: "thread:busy",
           workspaceStrategy: { type: "root" },

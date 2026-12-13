@@ -440,7 +440,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
       activeEntry,
       modelOptionsByInstance.get(props.activeInstanceId) ?? [],
     );
-  const [selectedInstanceId, setSelectedInstanceId] = useState<ProviderInstanceId | "favorites">(
+  const [requestedInstanceId, setSelectedInstanceId] = useState<ProviderInstanceId | "favorites">(
     () => {
       if (
         props.lockedProvider !== null ||
@@ -468,6 +468,18 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
       return hasPickableFavorite ? "favorites" : props.activeInstanceId;
     },
   );
+  const selectedInstanceId =
+    requestedInstanceId === "favorites" ||
+    instanceEntries.some((entry) => entry.instanceId === requestedInstanceId)
+      ? requestedInstanceId
+      : (instanceEntries.find(
+          (entry) =>
+            entry.enabled &&
+            (props.lockedProvider === null ||
+              (entry.driverKind === props.lockedProvider &&
+                (!props.lockedContinuationGroupKey ||
+                  entry.continuationGroupKey === props.lockedContinuationGroupKey))),
+        )?.instanceId ?? "favorites");
   const { scanning: workspaceModelsScanning } = useProviderWorkspaceSnapshotRefresh({
     environmentId: props.environmentId,
     gitCwd: props.workspaceCwd ?? null,

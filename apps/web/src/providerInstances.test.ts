@@ -1,4 +1,9 @@
-import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@t3tools/contracts";
+import {
+  ProjectId,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  type ServerProvider,
+} from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 import {
   applyProviderInstanceSettings,
@@ -161,6 +166,40 @@ describe("isProviderInstancePickerReady", () => {
 });
 
 describe("applyProviderInstanceSettings", () => {
+  it("keeps automation enabled while resolving manual visibility for each project", () => {
+    const ids = [
+      "codex-christine",
+      "wanda-agent-example",
+      "wanda-dispatch-example",
+      "codex-jared",
+      "custom",
+    ];
+    const driver = ProviderDriverKind.make("codex");
+    const project = ProjectId.make("infrastructure");
+    const entries = deriveProviderInstanceEntries(
+      ids.map((instanceId) => provider({ provider: driver, instanceId })),
+    );
+    const settings = {
+      providerInstances: Object.fromEntries(
+        ids.map((id) => [
+          id,
+          { driver, enabled: true, ...(id === "custom" ? { hiddenFromPicker: true } : {}) },
+        ]),
+      ),
+      projectSettingsOverrides: {
+        [project]: {
+          providerInstances: { [ProviderInstanceId.make("codex-jared")]: { enabled: true } },
+        },
+      },
+    };
+    const visible = (projectId: ProjectId | null) => {
+      const resolved = applyProviderInstanceSettings(entries, settings, projectId);
+      expect(resolved.every((entry) => entry.enabled)).toBe(true);
+      return resolved.filter((entry) => !entry.hiddenFromPicker).map((entry) => entry.instanceId);
+    };
+    expect(visible(null)).toEqual(["codex-christine"]);
+    expect(visible(project)).toEqual(["codex-christine", "codex-jared"]);
+  });
   it("uses settings when a streamed snapshot still reports a disabled default as enabled", () => {
     const entries = deriveProviderInstanceEntries([
       provider({ provider: ProviderDriverKind.make("codex"), instanceId: "codex" }),

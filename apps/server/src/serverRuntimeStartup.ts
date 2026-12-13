@@ -730,6 +730,13 @@ const make = Effect.fn("serverRuntimeStartup.make")(function* (options?: Startup
     yield* options?.activate ?? Effect.void;
     yield* Effect.logDebug("Accepting commands");
     yield* commandGate.signalCommandReady;
+    // Backstop for a missed run-end dispatch. The normal path still starts queues immediately.
+    yield* forkParked(
+      Effect.forever(
+        Effect.sleep("1 minute").pipe(Effect.andThen(orchestrator.sweepStaleQueuedRuns)),
+      ),
+    );
+
     yield* Effect.logDebug("startup phase: publishing ready event");
     yield* runStartupPhase(
       "ready.publish",

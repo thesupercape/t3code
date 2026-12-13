@@ -39,6 +39,8 @@ describe("buildThreadActionMenuItems", () => {
       const items = buildThreadActionMenuItems({
         ...baseState,
         canOperate: false,
+        canGoToSection: true,
+        shortcutLabel: (command) => (command === "thread.goToSection" ? "Ctrl+J" : null),
         isPinned: reversed,
         isSettled: reversed,
         isSnoozed: reversed,
@@ -47,6 +49,7 @@ describe("buildThreadActionMenuItems", () => {
           null,
         ),
       });
+      expect(items.find((item) => item.id === "go-to-section")?.detail).toBe("Ctrl+J");
       const expected = reversed
         ? [
             "unpin",

@@ -1053,6 +1053,7 @@ export interface ProjectionStoreV2Shape {
       readonly include?: ReadonlyArray<string>;
       readonly exclude?: ReadonlyArray<string>;
       readonly cancelledSince?: string;
+      readonly queuedBefore?: DateTime.Utc;
     },
   ) => Effect.Effect<ReadonlyArray<ThreadId>, ProjectionStoreV2Error>;
   readonly getUnreadableThreadIds: () => Effect.Effect<
@@ -6386,7 +6387,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
 
     // SQLite needs the full predicate of the partial index even for a single status.
     const recoveryRuns = sql`
-      SELECT thread_id, status, payload_json FROM orchestration_v2_projection_runs
+      SELECT thread_id, status, payload_json, requested_at FROM orchestration_v2_projection_runs
         INDEXED BY orchestration_v2_projection_runs_recovery_idx
       WHERE status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
     `;
@@ -6414,6 +6415,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           readonly include?: ReadonlyArray<string>;
           readonly exclude?: ReadonlyArray<string>;
           readonly cancelledSince?: string;
+          readonly queuedBefore?: DateTime.Utc;
         },
       ) {
         // The outer IN deduplicates candidates before ordering threads for recovery.
@@ -6423,6 +6425,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               return sql`
                 SELECT thread_id FROM (${recoveryRuns}) AS queued
                 WHERE status = 'queued'
+                  ${
+                    projects?.queuedBefore === undefined
+                      ? sql``
+                      : sql`AND requested_at <= ${DateTime.formatIso(projects.queuedBefore)}
+                    AND json_extract(payload_json, '$.queueHeld') IS NOT 1`
+                  }
                   AND NOT EXISTS (
                     SELECT 1 FROM orchestration_v2_projection_runs AS active
                     WHERE active.thread_id = queued.thread_id
@@ -6662,6 +6670,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             ${projects?.include === undefined ? sql`` : sql`AND project_id IN (SELECT value FROM json_each(${encodeIdList(projects.include)}))`}
             ${projects?.exclude === undefined ? sql`` : sql`AND project_id NOT IN (SELECT value FROM json_each(${encodeIdList(projects.exclude)}))`}
             ${kind === "queued-runs" ? sql`AND archived_at IS NULL` : sql``}
+          ${projects?.queuedBefore === undefined ? sql`` : sql`AND json_extract(payload_json, '$.paused') IS NOT 1`}
           ORDER BY updated_at ASC, thread_id ASC
         `;
         return rows.map((row) => ThreadId.make(row.thread_id));

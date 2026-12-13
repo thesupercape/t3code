@@ -8,6 +8,7 @@ export type ThreadActionMenuId =
   | "move-to-section"
   | `move-to-section:${string}`
   | "move-to-unsorted"
+  | "go-to-section"
   | "find"
   | "popout"
   | "new-thread-on-branch"
@@ -110,6 +111,7 @@ export interface ThreadActionMenuState {
   readonly canOperate: boolean;
   /** Settle, snooze and their undo stay available until the host denies the operate scope. */
   readonly canTriage?: boolean;
+  readonly canGoToSection?: boolean;
   readonly canFind?: boolean;
   /** Labs pop-out windows are on, or the thread has a window to return from. */
   readonly canPopout?: boolean;
@@ -169,6 +171,7 @@ export type SidebarThreadMenuState = Omit<
  */
 export function threadActionRequiresOperate(action: ThreadActionMenuId): boolean {
   return ![
+    "go-to-section",
     "find",
     "organize",
     "hand-off",
@@ -253,6 +256,7 @@ export function buildGroupMenuItems(
 
 /** Thread actions whose keyboard shortcut runs the same action on the open thread. */
 export const THREAD_ACTION_SHORTCUTS: Partial<Record<ThreadActionMenuId, KeybindingCommand>> = {
+  "go-to-section": "thread.goToSection",
   popout: "thread.popout",
   settle: "thread.settle",
   unsettle: "thread.settle",
@@ -562,6 +566,9 @@ export function buildThreadActionMenuItems(
             icon: "square-arrow-down-left",
           },
         ]
+      : []),
+    ...(state.canGoToSection
+      ? [{ id: "go-to-section" as const, label: resolve(msg("Go to section")) }]
       : []),
     ...(state.canFind
       ? [{ id: "find" as const, label: resolve(msg("Find in thread")), icon: "text-search" }]

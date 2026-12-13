@@ -61,6 +61,7 @@ export interface SidebarProjectSectionsProps {
   readonly linkedSection?:
     | (ScopedProjectRef & {
         readonly sectionId: string;
+        readonly threadId?: ThreadId;
         readonly parentSectionId?: string | undefined;
       })
     | null
@@ -497,12 +498,15 @@ export function SidebarProjectSections(props: SidebarProjectSectionsProps) {
           const revealChild = children.some(
             (child) => projectSectionDropId(projectRef, child.id) === revealed?.id,
           );
-          const showSettled = expandedSettled.has(parent);
+
           const linked =
             props.linkedSection?.environmentId === project.environmentId &&
             props.linkedSection.projectId === project.id &&
             (props.linkedSection.sectionId === group.id ||
               props.linkedSection.parentSectionId === group.id);
+          const showSettled =
+            expandedSettled.has(parent) ||
+            (linked && settled.some((thread) => thread.id === props.linkedSection?.threadId));
           return (
             <SectionGroup
               key={group.id ?? "unsorted"}

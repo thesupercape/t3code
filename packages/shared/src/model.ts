@@ -93,10 +93,15 @@ export function getModelSelectionBooleanOptionValue(
 
 const CHRISTINE_CODEX_MODEL = "gpt-6.2-sol";
 
-/** Christine's named subscription routes share the same model and effort policy. */
+/** Preserve the hand-picked model and effort on Christine's personal route. */
 export function normalizeChristineCodexSelection(selection: ModelSelection): ModelSelection {
   const instance = selection.instanceId;
   if (instance !== "codex-christine" && instance !== "wanda-agent-codex-christine")
+    return selection;
+  if (
+    instance === "codex-christine" &&
+    (selection.model === CHRISTINE_CODEX_MODEL || selection.model === "gpt-6.2-astra")
+  )
     return selection;
   const effort = getModelSelectionStringOptionValue(selection, "reasoningEffort");
   if (selection.model === CHRISTINE_CODEX_MODEL && (effort === "medium" || effort === "high")) {

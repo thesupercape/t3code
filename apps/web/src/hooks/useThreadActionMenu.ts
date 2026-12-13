@@ -1,3 +1,4 @@
+import { revealThreadSection } from "../revealThreadSection";
 import {
   joinableGroups,
   openThreadGroupDialog,
@@ -190,6 +191,7 @@ export function useThreadActionMenu(input: {
     const items = buildThreadActionMenuItems({
       canOperate: readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope),
       canTriage: threadTriagePermitted(threadRef.environmentId),
+      canGoToSection: !!thread.sectionId && !wasPoppedOut,
       canFind: onFind !== undefined,
       // With Labs off, an open window still offers its way back.
       canPopout: threadPopoutsSupported && (threadPopoutWindowsEnabled || wasPoppedOut),
@@ -270,6 +272,9 @@ export function useThreadActionMenu(input: {
           return;
         case "ungroup":
           void setThreadGroups(ungrouped([thread]));
+          return;
+        case "go-to-section":
+          revealThreadSection(thread);
           return;
         case "find":
           onFind?.(threadRef);

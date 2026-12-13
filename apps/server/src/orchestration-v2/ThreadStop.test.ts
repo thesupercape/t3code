@@ -54,6 +54,7 @@ import { CLAUDE_PROVIDER } from "./Adapters/ClaudeAdapterV2.ts";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import { OrchestrationEffectRequestV2 } from "./EffectOutbox.ts";
+import { userFacingDispatchErrorMessage } from "./UserFacingErrors.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as EffectWorker from "./EffectWorker.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
@@ -204,6 +205,17 @@ it.effect.each([false, true])(
       }
       assert.isFalse(yield* projections.canStartQueuedRun(threadId));
       assert.equal(yield* orchestrator.resumeQueuedRuns, 0);
+      for (const command of [
+        { type: "queue.resume" as const },
+        { type: "queued-run.start" as const, runId: projection.runs.at(-1)!.id },
+      ]) {
+        const commandId = CommandId.make(`paused:${command.type}`);
+        const failure = yield* Effect.flip(
+          orchestrator.dispatch({ ...command, threadId, commandId }),
+        );
+        assert.include(userFacingDispatchErrorMessage(failure) ?? "", "chat is paused");
+        assert.deepEqual(yield* outbox.listByCommandId(commandId), []);
+      }
       const resume = {
         type: "thread.metadata.update" as const,
         commandId: CommandId.make("resume-boundary"),

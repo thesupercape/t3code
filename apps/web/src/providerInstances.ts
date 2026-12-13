@@ -38,6 +38,7 @@ export interface ProviderInstanceEntry {
   readonly acpRegistryIconUrl?: string | undefined;
   readonly continuationGroupKey?: string | undefined;
   readonly enabled: boolean;
+  readonly hiddenFromPicker?: boolean;
   readonly installed: boolean;
   /** True when this Codex instance uses the environment's desktop app daemon. */
   readonly useDesktopAppDaemon?: boolean | undefined;
@@ -187,7 +188,18 @@ export function applyProviderInstanceSettings(
   settings: Pick<ServerSettings, "providerInstances" | "projectSettingsOverrides">,
   projectId: ProjectId | null,
 ): ReadonlyArray<ProviderInstanceEntry> {
-  return entries.map((entry) => {
+  return entries.map((original) => {
+    const id = original.instanceId;
+    const hiddenFromPicker =
+      settings.providerInstances[id]?.hiddenFromPicker ??
+      (id.startsWith("wanda-agent-") ||
+        id.startsWith("wanda-dispatch-") ||
+        (id === "codex-jared" &&
+          !(
+            projectId &&
+            settings.projectSettingsOverrides[projectId]?.providerInstances?.[id]?.enabled === true
+          )));
+    const entry = hiddenFromPicker ? { ...original, hiddenFromPicker } : original;
     const enabled = resolveProjectProviderInstanceEnabled(settings, projectId, entry.instanceId);
     if (entry.driverKind === "codex") {
       const config = Object.hasOwn(settings.providerInstances, entry.instanceId)

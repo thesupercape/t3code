@@ -1728,6 +1728,101 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
     }).pipe(Effect.provide(Layer.fresh(layerTest))),
   );
 
+  it.effect.each(["ready", "paused", "held", "invalid"] as const)(
+    "sweeps an idle queue with a missed dispatch without overriding its state: %s",
+    (state) =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        const threadId = ThreadId.make(`runtime-stale-queue-${state}`);
+        const messageId = MessageId.make(`${threadId}:message`);
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make(`${threadId}:create`),
+          threadId,
+          projectId: ProjectId.make(`${threadId}:project`),
+          title: "Recover a queued message",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: process.cwd(),
+        });
+        yield* orchestrator.dispatch({
+          type: "thread.metadata.update",
+          commandId: CommandId.make(`${threadId}:pause`),
+          threadId,
+          paused: true,
+        });
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make(`${threadId}:send`),
+          threadId,
+          messageId,
+          text: "What is happening here?",
+          attachments: [],
+          dispatchMode: { type: "queue_after_active" },
+        });
+        const before = yield* orchestrator.getThreadProjection(threadId);
+        const queued = before.runs[0]!;
+        const now = yield* DateTime.now;
+        // Commit an idle projection without the normal command-side dispatch kick.
+        yield* eventSink.write({
+          events: [
+            {
+              id: EventId.make(`${threadId}:projection`),
+              type: "thread.metadata-updated",
+              threadId,
+              occurredAt: now,
+              payload: { ...before.thread, paused: state === "paused" },
+            },
+            {
+              id: EventId.make(`${threadId}:run`),
+              type: "run.updated",
+              threadId,
+              runId: queued.id,
+              occurredAt: now,
+              payload: {
+                ...queued,
+                queueHeld: state === "held",
+                ...(state === "invalid" ? { activeAttemptId: null } : {}),
+              },
+            },
+          ],
+        });
+        yield* orchestrator.sweepStaleQueuedRuns;
+        assert.equal((yield* orchestrator.getThreadProjection(threadId)).runs[0]?.status, "queued");
+        yield* TestClock.adjust("5 minutes");
+        yield* orchestrator.sweepStaleQueuedRuns;
+        yield* orchestrator.sweepStaleQueuedRuns;
+        const after = yield* orchestrator.getThreadProjection(threadId);
+        assert.equal(after.runs.length, 1);
+        assert.equal(after.runs[0]?.userMessageId, messageId);
+        assert.equal(
+          after.messages.find((message) => message.id === messageId)?.text,
+          "What is happening here?",
+        );
+        const starts = (yield* outbox.listByCommandId(
+          CommandId.make(`command:system:start-queued:${queued.id}`),
+        )).filter((effect) => effect.request.type === "provider-turn.start");
+        assert.lengthOf(starts, state === "ready" ? 1 : 0);
+        assert.equal(
+          after.runs[0]?.status,
+          state === "ready" ? "starting" : state === "invalid" ? "failed" : "queued",
+        );
+        if (state === "invalid") {
+          assert.isTrue(
+            after.turnItems.some((item) => item.type === "error" && item.runId === queued.id),
+          );
+        }
+      }),
+  );
+
   it.effect("starts an idle thread's queued run while another thread's lock is busy", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;

@@ -43,6 +43,7 @@ const THREAD_KEYBINDING_COMMANDS = [
   "thread.copyReference",
   "thread.settle",
   "thread.pin",
+  "thread.goToSection",
   "thread.popout",
   "thread.regenerateTitle",
   "thread.undo",

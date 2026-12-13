@@ -1,6 +1,12 @@
-import type { ScopedProjectRef } from "@t3tools/contracts";
+import type { ScopedProjectRef, ThreadId } from "@t3tools/contracts";
 import { create } from "zustand";
 
 export const useSectionLinkStore = create<{
-  target: (ScopedProjectRef & { sectionId: string; parentSectionId?: string | undefined }) | null;
+  target:
+    | (ScopedProjectRef & {
+        sectionId: string;
+        threadId?: ThreadId;
+        parentSectionId?: string | undefined;
+      })
+    | null;
 }>(() => ({ target: null }));

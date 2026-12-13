@@ -470,6 +470,7 @@ export interface OrchestratorV2DispatchResult {
 }
 
 export interface OrchestratorV2Shape {
+  readonly sweepStaleQueuedRuns: Effect.Effect<void>;
   readonly resumeQueuedRuns: Effect.Effect<number, OrchestratorV2Error>;
   readonly recoverDelegatedTasks: Effect.Effect<void>;
   readonly recoverDelegatedTask: (
@@ -2781,6 +2782,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         /** Treat the latest executed run as the one that just ended, as its run-end handler would. */
         readonly latestRunEnded?: boolean;
         readonly userStarted?: boolean;
+        readonly staleBefore?: DateTime.Utc;
       },
     ) {
       if (!(yield* projectionStore.canStartQueuedRun(threadId))) return;
@@ -2795,6 +2797,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         projection.thread.archivedAt !== null ||
         projection.thread.deletedAt !== null ||
         projection.thread.paused === true ||
+        (options?.staleBefore !== undefined &&
+          (worktreeSetupPending(projection) ||
+            projection.thread.settledOverride === "settled" ||
+            (projection.thread.snoozedUntil != null &&
+              DateTime.isGreaterThan(projection.thread.snoozedUntil, yield* DateTime.now)))) ||
         // A thread waiting to move, moving or moved starts nothing more here.
         (projection.thread.handoff !== undefined && projection.thread.handoff.state !== "failed") ||
         projection.runs.some(isActiveRun)
@@ -2843,7 +2850,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         projection = yield* readCommandProjection(threadId, recentRuns);
         storedQueuedRun = projection.runs.find((run) => run.id === runId);
       }
-      if (storedQueuedRun === undefined) {
+      if (
+        storedQueuedRun === undefined ||
+        (options?.staleBefore !== undefined &&
+          DateTime.isGreaterThan(storedQueuedRun.requestedAt, options.staleBefore))
+      ) {
         return;
       }
       const queuedMessage = projection.messages.find(
@@ -4103,6 +4114,31 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           commandType: "message.dispatch",
           cause,
         }),
+    ),
+  );
+
+  const sweepStaleQueuedRuns = Effect.fn("Orchestrator.sweepStaleQueuedRuns")(
+    function* () {
+      const staleBefore = DateTime.subtract(yield* DateTime.now, { minutes: 5 });
+      const threadIds = yield* projectionStore.getRecoveryThreadIds("queued-runs", {
+        queuedBefore: staleBefore,
+      });
+      const busy = new Set(yield* threadDispatch.activeKeys);
+      yield* Effect.forEach(
+        threadIds.filter((threadId) => !busy.has(threadId)),
+        (threadId) =>
+          threadDispatch
+            .withLock(threadId, startNextQueuedRun(threadId, { staleBefore, latestRunEnded: true }))
+            .pipe(
+              Effect.catchCause((cause) =>
+                Effect.logWarning("Could not recover a stale queued turn", { threadId, cause }),
+              ),
+            ),
+        { concurrency: 4, discard: true },
+      );
+    },
+    Effect.catchCause((cause) =>
+      Effect.logWarning("Could not check for stale queued turns", { cause }),
     ),
   );
 
@@ -15388,26 +15424,28 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     readonly cleanup?: true;
   }) {
     const { command, events, thread, run, now } = input;
-    yield* emit(
-      events,
-      command,
-    )({
-      type: "run.updated",
-      threadId: thread.id,
-      runId: run.id,
-      providerInstanceId: run.providerInstanceId,
-      occurredAt: now,
-      payload: {
-        ...run,
-        recovery: {
-          status: "stopped_by_user",
-          updatedAt: now,
-          unknownCallIds: run.recovery?.unknownCallIds ?? [],
-          childAgentIds: run.recovery?.childAgentIds ?? [],
-          pendingRequestIds: run.recovery?.pendingRequestIds ?? [],
+    if (!input.cleanup) {
+      yield* emit(
+        events,
+        command,
+      )({
+        type: "run.updated",
+        threadId: thread.id,
+        runId: run.id,
+        providerInstanceId: run.providerInstanceId,
+        occurredAt: now,
+        payload: {
+          ...run,
+          recovery: {
+            status: "stopped_by_user",
+            updatedAt: now,
+            unknownCallIds: run.recovery?.unknownCallIds ?? [],
+            childAgentIds: run.recovery?.childAgentIds ?? [],
+            pendingRequestIds: run.recovery?.pendingRequestIds ?? [],
+          },
         },
-      },
-    });
+      });
+    }
     if (run.rootNodeId === null || run.providerThreadId === null) return;
     const pendingItems = (yield* Ref.get(events)).flatMap((event) =>
       event.type === "turn-item.updated" ? [event.payload] : [],
@@ -18715,6 +18753,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             cause: `Thread ${command.threadId} is not active.`,
           });
         }
+        if (thread.paused === true) {
+          return yield* new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: "This chat is paused. Resume the chat before starting queued messages.",
+          });
+        }
         const queued = runs.filter((run) => run.status === "queued");
         const { messages } = yield* loadProjectionForCommand(command, ["messages"], {
           messageIds: queued.map((run) => run.userMessageId),
@@ -20136,6 +20181,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
   return OrchestratorV2.of({
     resumeQueuedRuns,
+    sweepStaleQueuedRuns: sweepStaleQueuedRuns(),
     recoverDelegatedTasks,
     recoverDelegatedTask,
     cancelDelegatedTask,

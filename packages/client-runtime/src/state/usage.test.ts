@@ -49,17 +49,22 @@ describe("usage limit refresh", () => {
     expect(refresh).toHaveBeenCalledTimes(2);
   });
 
-  it("coalesces an automatic refresh with a pending manual refresh", async () => {
+  it("runs a fresh manual read after an automatic read and shares it across manual callers", async () => {
     const result = Promise.withResolvers<string>();
     const refresh = vi.fn(() => result.promise);
     const environmentId = EnvironmentId.make("limit-pending");
     const automatic = refreshUsageLimits(environmentId, refresh, true);
     await Promise.resolve();
     expect(await refreshUsageLimits(environmentId, refresh, true)).toBeUndefined();
-    const manual = refreshUsageLimits(environmentId, refresh);
+    const fresh = vi.fn(async () => "fresh");
+    const manual = refreshUsageLimits(environmentId, fresh);
+    const second = refreshUsageLimits(environmentId, fresh);
+    expect(fresh).not.toHaveBeenCalled();
     result.resolve("updated");
     expect(await automatic).toBe("updated");
-    expect(await manual).toBe("updated");
+    expect(await manual).toBe("fresh");
+    expect(await second).toBe("fresh");
+    expect(fresh).toHaveBeenCalledTimes(1);
     expect(refresh).toHaveBeenCalledTimes(1);
   });
 });

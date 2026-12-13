@@ -349,6 +349,7 @@ function iso(value: DateTime.DateTime): string {
 }
 
 const RUN_OUTCOME_WAIT_MS = 24 * 60 * 60 * 1_000;
+const PAUSED_OCCURRENCE_ERROR = "The scheduled run did not start because this chat is paused.";
 const HELD_OCCURRENCE_ERROR =
   "A previous occurrence is held in the thread queue. Resume or remove it to run this task again.";
 const UNSUCCESSFUL_RUN_ERRORS = {
@@ -1053,6 +1054,11 @@ export const layer = Layer.effect(
           .map((message) => message.id),
       );
       const occurrences = queued.filter((run) => taskMessageIds.has(run.userMessageId));
+      if (
+        occurrences.length > 0 &&
+        (yield* threadManagement.getThreadShell(threadId))?.paused === true
+      )
+        return "paused";
       return occurrences.some((run) => run.queueHeld === true)
         ? "held"
         : occurrences.length > 0
@@ -1105,6 +1111,22 @@ export const layer = Layer.effect(
         scheduledRunMessageId: messageId,
       });
       if (dispatched === undefined) return yield* finished;
+      const blocked =
+        dispatched.status !== "queued"
+          ? undefined
+          : shell.paused === true
+            ? PAUSED_OCCURRENCE_ERROR
+            : dispatched.queueHeld === true
+              ? HELD_OCCURRENCE_ERROR
+              : undefined;
+      if (blocked !== undefined) {
+        const updated = yield* sql`
+          UPDATE scheduled_tasks SET last_run_status = 'failed', last_run_error = ${blocked}
+          WHERE task_id = ${taskId} AND last_run_at = ${startedAtIso} AND last_run_status = 'succeeded'
+          RETURNING task_id
+        `;
+        if (updated.length > 0) yield* notifyChanged;
+      }
       const { run } = yield* threadManagement.waitForThread({
         ...thread,
         runId: dispatched.id,
@@ -1117,7 +1139,7 @@ export const layer = Layer.effect(
           UPDATE scheduled_tasks
           SET last_run_status = 'succeeded', last_run_error = NULL
           WHERE task_id = ${taskId} AND last_run_at = ${startedAtIso}
-            AND last_run_status = 'failed' AND last_run_error = ${HELD_OCCURRENCE_ERROR}
+            AND last_run_status = 'failed' AND last_run_error IN (${HELD_OCCURRENCE_ERROR}, ${PAUSED_OCCURRENCE_ERROR})
           RETURNING task_id
         `;
       if (run.status === "completed") {
@@ -1161,7 +1183,7 @@ export const layer = Layer.effect(
         SET last_run_status = 'failed', last_run_error = ${error}
         WHERE task_id = ${taskId} AND last_run_at = ${startedAtIso}
           AND (last_run_status = 'succeeded'
-            OR (last_run_status = 'failed' AND last_run_error = ${HELD_OCCURRENCE_ERROR}))
+            OR (last_run_status = 'failed' AND last_run_error IN (${HELD_OCCURRENCE_ERROR}, ${PAUSED_OCCURRENCE_ERROR})))
         RETURNING task_id
       `;
       if (updated.length > 0) yield* notifyChanged;
@@ -1310,7 +1332,11 @@ export const layer = Layer.effect(
               occurrence === "awaiting"
                 ? "previous occurrence still awaiting background work"
                 : "previous occurrence still queued",
-              occurrence === "held" ? HELD_OCCURRENCE_ERROR : undefined,
+              occurrence === "paused"
+                ? PAUSED_OCCURRENCE_ERROR
+                : occurrence === "held"
+                  ? HELD_OCCURRENCE_ERROR
+                  : undefined,
             );
             return { task: active, threadId: null, dispatchFailed: false };
           }

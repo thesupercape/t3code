@@ -1,3 +1,4 @@
+import { revealThreadSection } from "../../revealThreadSection";
 import { msg, useGT, useMessages } from "gt-react";
 import { errorDisplayMessage, thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m } from "~/i18n/messages";
@@ -729,6 +730,15 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
       );
     };
   const shortcuts = {
+    "thread.goToSection": ({ event }) => {
+      if (
+        !activeThreadShell?.sectionId ||
+        returnToMainWindow !== null ||
+        eventDocument(event).querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR) !== null
+      )
+        return false;
+      if (!event.repeat) revealThreadSection(activeThreadShell);
+    },
     "thread.settle": ({ event }) => {
       if (eventDocument(event).querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR) !== null)
         return false;

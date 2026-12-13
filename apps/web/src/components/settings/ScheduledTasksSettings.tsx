@@ -1504,12 +1504,14 @@ export function ScheduledTaskCreateDialog({
   projectId,
   sectionId,
   prompt,
+  modelSelection,
   onClose,
 }: {
   readonly environmentId: EnvironmentId;
   readonly projectId: ProjectId;
   readonly sectionId?: string | null | undefined;
   readonly prompt?: string | undefined;
+  readonly modelSelection?: DraftState["modelSelection"] | undefined;
   readonly onClose: () => void;
 }) {
   return (
@@ -1519,6 +1521,7 @@ export function ScheduledTaskCreateDialog({
         initialProjectId={projectId}
         initialSectionId={sectionId}
         initialPrompt={prompt}
+        {...(modelSelection ? { template: { modelSelection } } : {})}
         task={null}
         onClose={onClose}
       />
