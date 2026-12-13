@@ -107,6 +107,9 @@ const THREAD_SNAPSHOT: OrchestrationV2ThreadDetailSnapshot = {
     thread: {
       id: THREAD_ID,
       projectId: PROJECT_ID,
+      sectionId: null,
+      sectionManualOverride: false,
+      childrenExpanded: false,
       title: "Thread",
       providerInstanceId: PROVIDER_INSTANCE_ID,
       modelSelection: {
