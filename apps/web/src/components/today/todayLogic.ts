@@ -1,4 +1,5 @@
-import { connectClientForSection, type TodayEntry } from "@t3tools/contracts";
+/* oxlint-disable t3code/no-untranslated-copy -- Private Today UI for Christine in English. */
+import { connectClientForSection, type TodayEntry, type TodaySnapshot } from "@t3tools/contracts";
 import type {
   EnvironmentProject,
   EnvironmentThreadShell,
@@ -230,6 +231,115 @@ function compareTimes(a: string | null, b: string | null) {
   const second = b ? Date.parse(b) : NaN;
   if (Number.isFinite(first) && Number.isFinite(second)) return first - second;
   return Number(Number.isFinite(second)) - Number(Number.isFinite(first));
+}
+
+export function formatFreshnessNote(
+  updatedAt: number | null | undefined,
+  refreshing: boolean,
+  now: number,
+): string | null {
+  if (typeof updatedAt !== "number" || !Number.isFinite(updatedAt)) {
+    return refreshing ? "Refreshing…" : null;
+  }
+  const minutes = Math.floor(Math.max(0, now - updatedAt) / 60_000);
+  let age: string;
+  if (minutes < 1) age = "Updated just now";
+  else if (minutes < 60) age = `Updated ${minutes} min ago`;
+  else {
+    const hours = Math.floor(minutes / 60);
+    age = hours === 1 ? "Updated 1 hr ago" : `Updated ${hours} hr ago`;
+  }
+  return refreshing ? `${age} · refreshing` : age;
+}
+
+const TODAY_SNAPSHOT_STORAGE_PREFIX = "t3code:today-snapshot:v1:";
+
+export function todaySnapshotStorageKey(environmentId: string): string {
+  return `${TODAY_SNAPSHOT_STORAGE_PREFIX}${environmentId}`;
+}
+
+export function readCachedTodaySnapshot(
+  environmentId: string,
+  day: string,
+): { readonly snapshot: TodaySnapshot; readonly updatedAt: number } | null {
+  try {
+    if (typeof localStorage === "undefined") return null;
+    const raw = localStorage.getItem(todaySnapshotStorageKey(environmentId));
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as {
+      version?: unknown;
+      day?: unknown;
+      updatedAt?: unknown;
+      snapshot?: unknown;
+    } | null;
+    if (
+      !parsed ||
+      parsed.version !== 1 ||
+      parsed.day !== day ||
+      typeof parsed.updatedAt !== "number" ||
+      !Number.isFinite(parsed.updatedAt) ||
+      !parsed.snapshot ||
+      typeof parsed.snapshot !== "object"
+    ) {
+      return null;
+    }
+    const snapshot = parsed.snapshot as TodaySnapshot;
+    if (!Array.isArray(snapshot.entries) || !Array.isArray(snapshot.unavailable)) return null;
+    return {
+      updatedAt: parsed.updatedAt,
+      snapshot: {
+        ...snapshot,
+        updatedAt: parsed.updatedAt,
+        refreshing: false,
+      },
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function writeCachedTodaySnapshot(
+  environmentId: string,
+  day: string,
+  snapshot: TodaySnapshot,
+  now: number,
+): void {
+  try {
+    if (typeof localStorage === "undefined") return;
+    const updatedAt =
+      typeof snapshot.updatedAt === "number" && Number.isFinite(snapshot.updatedAt)
+        ? snapshot.updatedAt
+        : now;
+    localStorage.setItem(
+      todaySnapshotStorageKey(environmentId),
+      JSON.stringify({
+        version: 1,
+        day,
+        updatedAt,
+        snapshot: {
+          ...snapshot,
+          updatedAt,
+          refreshing: false,
+        },
+      }),
+    );
+  } catch {
+    // Ignore storage quota or private-mode errors.
+  }
+}
+
+export function orderReviewClients<T extends { readonly id: string }>(
+  reviews: readonly T[],
+  pinnedKeys: ReadonlySet<string>,
+): T[] {
+  if (pinnedKeys.size === 0 || reviews.length <= 1) return [...reviews];
+  const pinned: T[] = [];
+  const rest: T[] = [];
+  for (const review of reviews) {
+    if (pinnedKeys.has(review.id)) pinned.push(review);
+    else rest.push(review);
+  }
+  return [...pinned, ...rest];
 }
 
 export function chatHref(

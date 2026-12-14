@@ -1,4 +1,4 @@
-/* oxlint-disable shadcn/no-unknown-classes -- These classes are defined in today.css. */
+/* oxlint-disable shadcn/no-unknown-classes, t3code/no-untranslated-copy -- Private Today UI in English with styles in today.css. */
 import { Link } from "@tanstack/react-router";
 import { ArrowUpRightIcon, ChevronRightIcon } from "lucide-react";
 import type {
@@ -20,9 +20,11 @@ import {
   chatHref,
   easternTime,
   elapsedTime,
+  formatFreshnessNote,
   groupBySidebar,
   needsCount,
   needsYou,
+  orderReviewClients,
   reviewCount,
   todayHeadingDate,
   todayDay,
@@ -58,6 +60,9 @@ type Props = {
   unavailable: readonly string[];
   connected: ReadonlySet<string>;
   loading: boolean;
+  refreshing?: boolean;
+  updatedAt?: number | null;
+  liveReady?: boolean;
   now: number;
   progress?: TodaySnapshot | undefined;
   openReview?: () => Promise<boolean>;
@@ -328,7 +333,7 @@ export function TodayPage(props: Props) {
   const [reward, setReward] = useState<ReturnType<typeof advanceTodayRewards>["reward"]>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Observe live snapshots and show newly confirmed completions.
   useEffect(() => {
-    if (props.loading) return;
+    if (props.loading || props.liveReady === false) return;
     for (const [id, at] of openedReviewAt) {
       if (todayDay(Date.parse(at)) !== day) openedReviewAt.delete(id);
     }
@@ -357,14 +362,23 @@ export function TodayPage(props: Props) {
     rewardHistory = result.state;
     // oxlint-disable-next-line react/set-state-in-effect -- A confirmed live transition starts the transient reward.
     if (result.reward) setReward(result.reward);
-  }, [day, props.rows, props.unavailable, props.connected, props.loading, props.progress]);
+  }, [
+    day,
+    props.rows,
+    props.unavailable,
+    props.connected,
+    props.loading,
+    props.liveReady,
+    props.progress,
+  ]);
   const progressByClient = reviewProgressByClient(props.progress?.reviewProgress);
+  const pinnedClientKeys = new Set((props.progress?.preferences?.pins ?? []).map((pin) => pin.key));
   const dayProgress = props.progress?.dayProgress;
   const activeWatches = watchDay === day ? watched : new Set<string>();
   const area = areas.find((item) => item.id === areaId)!;
   const current = props.rows.filter((row) => row.area === areaId);
   const groups = groupBySidebar(current, props.projects, props.threads, props.now);
-  const needs = needsYou(
+  const rawNeeds = needsYou(
     areaId === "needs"
       ? groups
       : groupBySidebar(
@@ -374,6 +388,11 @@ export function TodayPage(props: Props) {
           props.now,
         ),
   );
+  const needs = {
+    ...rawNeeds,
+    reviews: orderReviewClients(rawNeeds.reviews, pinnedClientKeys),
+  };
+  const freshness = formatFreshnessNote(props.updatedAt, Boolean(props.refreshing), props.now);
   const rowProps: RowProps = {
     now: props.now,
     connected: props.connected,
@@ -400,8 +419,21 @@ export function TodayPage(props: Props) {
           <header className="today-heading">
             <div className="today-heading-copy">
               <h1>Today</h1>
-              <p>
+              <p className="today-heading-meta">
                 {todayHeadingDate.format(props.now)} <span aria-hidden>·</span> Eastern time
+                {freshness ? (
+                  <>
+                    {" "}
+                    <span aria-hidden>·</span>{" "}
+                    <span
+                      className="today-freshness"
+                      data-refreshing={props.refreshing ? "true" : undefined}
+                      role="status"
+                    >
+                      {freshness}
+                    </span>
+                  </>
+                ) : null}
               </p>
               {dayProgress ? (
                 <div className="today-day-progress">
@@ -415,17 +447,6 @@ export function TodayPage(props: Props) {
             </div>
             <img className="today-header-dragon" src={dragon.portrait} alt="" />
           </header>
-          {collection || props.progress?.preferences ? (
-            <TodayDragonCollection
-              collection={collection}
-              selected={selectedDragon}
-              onSelect={
-                onPreferencesChange
-                  ? (id) => onPreferencesChange({ action: "dragon", dragon: id })
-                  : undefined
-              }
-            />
-          ) : null}
           <MyClients
             snapshot={props.progress}
             rows={props.rows}
@@ -590,6 +611,19 @@ export function TodayPage(props: Props) {
                 </details>
               ))}
           </section>
+          {collection || props.progress?.preferences ? (
+            <div className="today-dragons-footer">
+              <TodayDragonCollection
+                collection={collection}
+                selected={selectedDragon}
+                onSelect={
+                  onPreferencesChange
+                    ? (id) => onPreferencesChange({ action: "dragon", dragon: id })
+                    : undefined
+                }
+              />
+            </div>
+          ) : null}
           {props.unavailable.length > 0 ? (
             <div className="today-source today-source-note" role="status">
               {[...new Set(props.unavailable)].map((source) => (

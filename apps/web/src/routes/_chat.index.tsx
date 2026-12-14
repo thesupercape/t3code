@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useAtomValue } from "@effect/atom-react";
 import { createFileRoute } from "@tanstack/react-router";
 import {
@@ -10,10 +10,16 @@ import {
   type TodayCollection,
   type TodayPreferences,
   type TodayPreferencesChange,
+  type TodaySnapshot,
 } from "@t3tools/contracts";
 import { isElectron } from "../env";
 import { TodayPage } from "../components/today/TodayPage";
-import { waitingRow } from "../components/today/todayLogic";
+import {
+  readCachedTodaySnapshot,
+  todayDay,
+  waitingRow,
+  writeCachedTodaySnapshot,
+} from "../components/today/todayLogic";
 import { resolveWaitingOnYou } from "../components/sidebar/waitingOnYou.logic";
 import { HostedEmptyState } from "../components/HostedEmptyState";
 import { useNowMinute } from "../hooks/useNowMinute";
@@ -23,10 +29,31 @@ import { useEnvironments, usePrimaryEnvironmentId } from "../state/environments"
 import { useAtomCommand } from "../state/use-atom-command";
 import { useEnvironmentQuery } from "../state/query";
 
+const TODAY_SUBSCRIPTION_IDLE_TTL_MS = 5 * 60_000;
+const LAST_TODAY_ENV_KEY = "t3code:today-last-env:v1";
+
+function readLastTodayEnvironmentId(): string | null {
+  try {
+    if (typeof localStorage === "undefined") return null;
+    return localStorage.getItem(LAST_TODAY_ENV_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function writeLastTodayEnvironmentId(environmentId: string): void {
+  try {
+    if (typeof localStorage === "undefined") return;
+    localStorage.setItem(LAST_TODAY_ENV_KEY, environmentId);
+  } catch {
+    // Ignore storage errors.
+  }
+}
+
 const today = createEnvironmentRpcSubscriptionAtomFamily(connectionAtomRuntime, {
   label: "today",
   tag: WS_METHODS.todayView,
-  idleTtlMs: 0,
+  idleTtlMs: TODAY_SUBSCRIPTION_IDLE_TTL_MS,
 });
 
 const openReview = createEnvironmentRpcCommand(connectionAtomRuntime, {
@@ -52,7 +79,9 @@ function TodayRoute() {
   const { authGateState } = Route.useRouteContext();
   const { environments, isReady } = useEnvironments();
   const now = Date.parse(useNowMinute() + ":00Z");
+  const day = todayDay(now);
   const primary = usePrimaryEnvironmentId();
+  const cacheEnvId = primary ?? readLastTodayEnvironmentId();
   const canOpenReview = useAtomValue(openReview.permissionAtom(primary));
   const open = useAtomCommand(openReview);
   const canSetPreferences = useAtomValue(setPreferences.permissionAtom(primary));
@@ -62,6 +91,17 @@ function TodayRoute() {
   const projects = useProjects();
   const threads = useVisibleThreadShells();
   const query = useEnvironmentQuery(primary ? today({ environmentId: primary, input: {} }) : null);
+  const cached = cacheEnvId ? readCachedTodaySnapshot(cacheEnvId, day) : null;
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Persists the last good Today snapshot to localStorage so Today opens immediately on reload.
+  useEffect(() => {
+    if (!primary) return;
+    writeLastTodayEnvironmentId(primary);
+    if (query.data) {
+      writeCachedTodaySnapshot(primary, day, query.data, Date.now());
+    }
+  }, [primary, day, query.data]);
+
   const connected = new Set<string>(
     environments
       .filter((entry) => entry.connection.phase === "connected")
@@ -69,69 +109,95 @@ function TodayRoute() {
   );
   if (authGateState.status === "hosted-static" && isReady && environments.length === 0)
     return <HostedEmptyState />;
+
+  const snapshot: TodaySnapshot | undefined = query.data ?? cached?.snapshot;
+  const hasSnapshot = snapshot !== undefined;
+  const hasLiveSnapshot = query.data !== undefined && !query.isPending;
   const rows = [
     ...resolveWaitingOnYou(projects, threads).map(waitingRow),
-    ...(query.data?.entries ?? []).filter(
+    ...(snapshot?.entries ?? []).filter(
       (row) =>
         !row.id.startsWith("remote-waiting:") ||
         !row.chat ||
         !connected.has(row.chat.environmentId),
     ),
   ];
-  const unavailable = new Set(query.data?.unavailable ?? []);
+  const unavailable = new Set(snapshot?.unavailable ?? []);
   if (
     query.error ||
     (environment && !connected.has(environment.environmentId) && !query.isPending)
   ) {
     unavailable.add(environment?.label.includes("Millie") ? "Millie" : "Mavis");
   }
-  const snapshot = query.data;
   const local = primary ? saved.get(primary) : undefined;
   const preferences =
     local && local.preferences.revision > (snapshot?.preferences?.revision ?? -1)
       ? local.preferences
       : snapshot?.preferences;
   const collection = newerCollection(snapshot?.collection, local?.collection);
+  const mergedProgress = snapshot
+    ? {
+        ...snapshot,
+        ...(preferences ? { preferences } : {}),
+        ...(collection ? { collection } : {}),
+      }
+    : undefined;
+  const updatedAt = query.data?.updatedAt ?? cached?.updatedAt ?? null;
+  const refreshing =
+    hasSnapshot &&
+    (!isReady || query.isPending || query.data?.refreshing === true || !hasLiveSnapshot);
+  const loading = !hasSnapshot && (!isReady || query.isPending || (!!primary && !query.error));
+
   const changePreferences = async (change: TodayPreferencesChange) => {
     if (!primary || !canSetPreferences || !connected.has(primary)) return;
     const result = await save({ environmentId: primary, input: change });
     if (result._tag !== "Success" || !result.value) return;
-    const preferences = result.value;
+    const nextPreferences = result.value;
     setSaved((previous) => {
       const current = previous.get(primary);
       return new Map(previous).set(primary, {
         preferences:
-          current && current.preferences.revision > preferences.revision
+          current && current.preferences.revision > nextPreferences.revision
             ? current.preferences
-            : preferences,
-        collection: newerCollection(current?.collection, preferences.collection),
+            : nextPreferences,
+        collection: newerCollection(current?.collection, nextPreferences.collection),
       });
     });
-    return preferences;
+    if (mergedProgress) {
+      writeCachedTodaySnapshot(
+        primary,
+        day,
+        {
+          ...mergedProgress,
+          preferences: {
+            revision: nextPreferences.revision,
+            pins: nextPreferences.pins,
+            dragon: nextPreferences.dragon,
+          },
+          ...(nextPreferences.collection ? { collection: nextPreferences.collection } : {}),
+        },
+        Date.now(),
+      );
+    }
+    return nextPreferences;
   };
   return (
     <TodayPage
-      key={primary}
       rows={rows}
       projects={projects}
       threads={threads}
       unavailable={[...unavailable]}
       connected={connected}
-      loading={!isReady || query.isPending || (!!primary && !query.error && !query.data)}
+      loading={loading}
+      refreshing={refreshing}
+      updatedAt={updatedAt}
+      liveReady={hasLiveSnapshot}
       now={now}
-      progress={
-        snapshot
-          ? {
-              ...snapshot,
-              ...(preferences ? { preferences } : {}),
-              ...(collection ? { collection } : {}),
-            }
-          : undefined
-      }
+      progress={mergedProgress}
       {...(canSetPreferences && primary && connected.has(primary)
         ? {
             onPreferencesChange: async (change) => Boolean(await changePreferences(change)),
-            ...(!query.isPending && !query.error && snapshot
+            ...(hasLiveSnapshot && !query.error && snapshot
               ? {
                   onClaimHatch: async (dragon) =>
                     (await changePreferences({ action: "claimHatch", dragon }))?.claimedHatch ===

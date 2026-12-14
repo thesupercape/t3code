@@ -80,6 +80,16 @@
   font-size: 0.875rem;
   color: var(--today-muted);
 }
+.today-freshness {
+  color: var(--today-muted);
+  font-variant-numeric: tabular-nums;
+}
+.today-freshness[data-refreshing="true"] {
+  color: var(--today-accent);
+}
+.today-dragons-footer {
+  margin-top: 1.5rem;
+}
 .today-header-dragon {
   position: absolute;
   inset-inline-end: clamp(1.25rem, 9vw, 9rem);

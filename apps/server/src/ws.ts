@@ -154,7 +154,7 @@ import { RpcGroup, RpcSerialization, RpcServer } from "effect/rpc";
 import * as CheckpointDiffQuery from "./checkpointing/CheckpointDiffQuery.ts";
 import * as NativeChildWorkQuery from "./orchestration-v2/NativeChildWorkQuery.ts";
 import * as ServerConfig from "./config.ts";
-import { setTodayPreferences, todayView } from "./today/Today.ts";
+import { setTodayPreferences, startTodayWarmup, todayView } from "./today/Today.ts";
 import { openTodayReview } from "./today/TodayReviewLink.ts";
 import * as EnvironmentTheme from "./environmentTheme.ts";
 import * as Keybindings from "./keybindings.ts";
@@ -4814,6 +4814,8 @@ export const WS_RPC_SERVER_OPTIONS = {
 
 export const layer = Layer.unwrap(
   Effect.gen(function* () {
+    const serverConfig = yield* ServerConfig.ServerConfig;
+    yield* startTodayWarmup(serverConfig);
     const spoken = yield* makeSpokenBridge();
     const sectionNeeds = yield* makeSectionNeeds();
     const serverBrowser = yield* ServerBrowser.ServerBrowser;

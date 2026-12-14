@@ -6,6 +6,8 @@ import {
   isMavisLocalHostname,
   MAVIS_T3_ORIGIN,
   type TodayClient,
+  type TodayCollection,
+  type TodayPreferences,
   type TodayPreferencesChange,
   type TodayPreferencesResult,
   type TodaySnapshot,
@@ -13,10 +15,12 @@ import {
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as EffectSchedule from "effect/Schedule";
+import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import type { ServerConfig } from "../config.ts";
 import type { AuthenticatedSession } from "../auth/EnvironmentAuth.ts";
 import { addReviewAliases, mergeTodayClients } from "./TodayClients.ts";
+import { readTodayCache, writeTodayCache, type CachedSourceKey } from "./TodayCache.ts";
 import { readTodayPreferences, saveTodayPreferences } from "./TodayPreferences.ts";
 import { readBackground } from "./TodayBackground.ts";
 import {
@@ -30,10 +34,102 @@ import { readReview } from "./TodayReview.ts";
 import { easternDay, execute, readT3, todayQuery } from "./TodayT3.ts";
 
 const MILLIE = "https://millies-macbook-pro.taila26515.ts.net";
-type GatheredToday = { snapshot: TodaySnapshot; dragonWork: DragonWork };
-const todayByHome = new Map<string, { at: number; gathered: Promise<GatheredToday> }>();
+const MIN_SOURCE_REFRESH_AGE_MS = 15_000;
 
-function todayMachine() {
+function wallClockNow(): number {
+  // oxlint-disable-next-line effecttsgo/global-date -- Plain async source completions record wall-clock freshness outside an Effect fiber.
+  return Date.now();
+}
+
+type TodayMac = "Mavis" | "Millie";
+type TodayConfig = Pick<ServerConfig["Service"], "baseDir" | "stateDir" | "dbPath">;
+
+type EntrySource = TodaySnapshot & {
+  clientByThread?: ReadonlyMap<string, string>;
+  reviewChats?: readonly { client: string; thread: string }[];
+  dragonChatReplies?: readonly DragonReceipt[];
+};
+
+type EntrySourceKey = CachedSourceKey;
+type AllSourceKey = EntrySourceKey | "dragonDesk" | "preferences";
+
+interface SourceSlot<T> {
+  value: T | null;
+  failed: boolean;
+  at: number;
+}
+
+function serializeSourceSlice(source: EntrySource): TodaySnapshot {
+  return {
+    entries: source.entries,
+    unavailable: source.unavailable,
+    ...(source.clients ? { clients: source.clients } : {}),
+    ...(source.reviewProgress ? { reviewProgress: source.reviewProgress } : {}),
+    ...(source.reviewCompletions ? { reviewCompletions: source.reviewCompletions } : {}),
+    ...(source.dayProgress ? { dayProgress: source.dayProgress } : {}),
+  };
+}
+
+interface TodayHomeStore {
+  day: string;
+  diskLoaded: boolean;
+  diskLoadPromise: Promise<void> | null;
+  snapshot: TodaySnapshot | null;
+  updatedAt: number | null;
+  lastEmittedSignature: string | null;
+  lastPersistedSignature: string | null;
+  inFlight: Set<AllSourceKey>;
+  listeners: Set<(snapshot: TodaySnapshot) => void>;
+  sources: Record<EntrySourceKey, SourceSlot<EntrySource>>;
+  dragonDesk: SourceSlot<DragonWork>;
+  preferences: SourceSlot<TodayPreferences>;
+  collection: TodayCollection | null;
+  composeChain: Promise<void>;
+}
+
+const storesByDbPath = new Map<string, TodayHomeStore>();
+
+function emptyEntrySources(): Record<EntrySourceKey, SourceSlot<EntrySource>> {
+  return {
+    local: { value: null, failed: false, at: 0 },
+    millie: { value: null, failed: false, at: 0 },
+    background: { value: null, failed: false, at: 0 },
+    review: { value: null, failed: false, at: 0 },
+  };
+}
+
+function createStore(day: string): TodayHomeStore {
+  return {
+    day,
+    diskLoaded: false,
+    diskLoadPromise: null,
+    snapshot: null,
+    updatedAt: null,
+    lastEmittedSignature: null,
+    lastPersistedSignature: null,
+    inFlight: new Set(),
+    listeners: new Set(),
+    sources: emptyEntrySources(),
+    dragonDesk: { value: null, failed: false, at: 0 },
+    preferences: { value: null, failed: false, at: 0 },
+    collection: null,
+    composeChain: Promise.resolve(),
+  };
+}
+
+function getStore(dbPath: string, now: number): TodayHomeStore {
+  const day = easternDay(now);
+  let store = storesByDbPath.get(dbPath);
+  if (!store || store.day !== day) {
+    const existingListeners = store?.listeners ?? new Set<(snapshot: TodaySnapshot) => void>();
+    store = createStore(day);
+    store.listeners = existingListeners;
+    storesByDbPath.set(dbPath, store);
+  }
+  return store;
+}
+
+function todayMachine(): TodayMac | null {
   const host = NodeOS.hostname().toLowerCase();
   const user = NodeOS.userInfo().username;
   if (isMavisLocalHostname(host) && user === "christinesmith") return "Mavis";
@@ -42,115 +138,344 @@ function todayMachine() {
   return null;
 }
 
-async function gatherToday(
-  config: Pick<ServerConfig["Service"], "baseDir" | "stateDir" | "dbPath">,
-  mac: "Mavis" | "Millie",
-  now: number,
-): Promise<GatheredToday> {
-  const home = NodeOS.homedir();
+function isLiveHome(config: TodayConfig): boolean {
+  return NodePath.resolve(config.baseDir) === NodePath.join(NodeOS.homedir(), ".t3");
+}
+
+function sourceLabel(key: EntrySourceKey, mac: TodayMac): string {
+  switch (key) {
+    case "local":
+      return mac;
+    case "millie":
+      return "Millie";
+    case "background":
+      return "background work";
+    case "review":
+      return "Dragon Review";
+  }
+}
+
+async function ensureDiskCacheLoaded(store: TodayHomeStore, config: TodayConfig): Promise<void> {
+  if (store.diskLoaded) return;
+  if (!store.diskLoadPromise) {
+    store.diskLoadPromise = (async () => {
+      const cached = await readTodayCache(config.stateDir, store.day);
+      store.diskLoaded = true;
+      if (cached && store.snapshot === null) {
+        store.snapshot = cached.snapshot;
+        store.updatedAt = cached.updatedAt;
+        for (const key of ["local", "millie", "background", "review"] as const) {
+          const slice = cached.sourceSlices[key];
+          if (slice && store.sources[key].value === null) {
+            store.sources[key].value = slice;
+          }
+        }
+        if (cached.snapshot.preferences && store.preferences.value === null) {
+          store.preferences.value = cached.snapshot.preferences;
+        }
+        if (cached.snapshot.collection && store.collection === null) {
+          store.collection = cached.snapshot.collection;
+        }
+        store.lastPersistedSignature = JSON.stringify({
+          ...cached.snapshot,
+          refreshing: undefined,
+        });
+      }
+    })();
+  }
+  await store.diskLoadPromise;
+}
+
+async function readLocalT3(config: TodayConfig, mac: TodayMac, now: number): Promise<EntrySource> {
   const environmentId = (
     await NodeFSP.readFile(NodePath.join(config.stateDir, "environment-id"), "utf8")
   ).trim();
-  const liveHome = NodePath.resolve(config.baseDir) === NodePath.join(home, ".t3");
-  type Source = TodaySnapshot & {
-    clientByThread?: ReadonlyMap<string, string>;
-    reviewChats?: readonly { client: string; thread: string }[];
-    dragonChatReplies?: readonly DragonReceipt[];
-  };
-  const sources: [string, Promise<Source>][] = [
+  return readT3(
+    (sql) => execute("/usr/bin/sqlite3", ["-readonly", config.dbPath], sql),
+    { name: mac, environmentId, webOrigin: mac === "Mavis" ? MAVIS_T3_ORIGIN : MILLIE },
+    now,
+  );
+}
+
+async function readMillieT3(now: number): Promise<EntrySource> {
+  const response = await execute(
+    "/usr/bin/ssh",
     [
-      mac,
-      readT3(
-        (sql) => execute("/usr/bin/sqlite3", ["-readonly", config.dbPath], sql),
-        { name: mac, environmentId, webOrigin: mac === "Mavis" ? MAVIS_T3_ORIGIN : MILLIE },
-        now,
-      ),
+      "-o",
+      "BatchMode=yes",
+      "-o",
+      "ConnectTimeout=4",
+      "millie-codex",
+      'cat "$HOME/.t3/userdata/environment-id" && printf "\\n" && /usr/bin/sqlite3 -readonly "$HOME/.t3/userdata/statev2.sqlite"',
     ],
-  ];
-  if (mac === "Mavis" && liveHome) {
-    sources.push(
-      [
-        "Millie",
-        (async () => {
-          const response = await execute(
-            "/usr/bin/ssh",
-            [
-              "-o",
-              "BatchMode=yes",
-              "-o",
-              "ConnectTimeout=4",
-              "millie-codex",
-              'cat "$HOME/.t3/userdata/environment-id" && printf "\\n" && /usr/bin/sqlite3 -readonly "$HOME/.t3/userdata/statev2.sqlite"',
-            ],
-            todayQuery(now),
-          );
-          const newline = response.indexOf("\n");
-          const peer = response.slice(0, newline).trim();
-          if (!/^[a-z0-9:_-]{1,128}$/i.test(peer)) throw new Error("Millie unavailable");
-          return readT3(
-            async () => response.slice(newline + 1),
-            { name: "Millie", environmentId: peer, webOrigin: MILLIE },
-            now,
-            true,
-          );
-        })(),
-      ],
-      ["background work", readBackground()],
-      ["Dragon Review", readReview(now)],
-    );
-  }
-  const [settled, deskWork] = await Promise.all([
-    Promise.allSettled(sources.map(([, source]) => source)),
-    mac === "Mavis" && liveHome ? readDragonDesk(now).catch(() => ({})) : {},
-  ]);
-  const entries: TodaySnapshot["entries"][number][] = [];
-  const unavailable: string[] = [];
-  const clients: TodayClient[] = [];
-  const threadMaps: ReadonlyMap<string, string>[] = [];
-  const chatReplies: DragonReceipt[] = [];
-  let chatSources = 0;
-  let reviewChats: NonNullable<Source["reviewChats"]> = [];
-  let reviewProgress: TodaySnapshot["reviewProgress"];
-  let reviewCompletions: TodaySnapshot["reviewCompletions"];
-  let scheduledSources = 0;
-  const dayProgress = { done: 0, total: 0 };
-  settled.forEach((result, i) => {
-    if (result.status === "fulfilled") {
-      entries.push(...result.value.entries);
-      clients.push(...(result.value.clients ?? []));
-      if (result.value.clientByThread) threadMaps.push(result.value.clientByThread);
-      if (result.value.dragonChatReplies) {
-        chatSources++;
-        chatReplies.push(...result.value.dragonChatReplies);
-      }
-      if (result.value.reviewChats) reviewChats = result.value.reviewChats;
-      unavailable.push(...result.value.unavailable);
-      reviewProgress ??= result.value.reviewProgress;
-      reviewCompletions ??= result.value.reviewCompletions;
-      if (result.value.dayProgress) {
-        scheduledSources++;
-        dayProgress.done += result.value.dayProgress.done;
-        dayProgress.total += result.value.dayProgress.total;
-      }
-    } else {
-      unavailable.push(sources[i]![0]);
+    todayQuery(now),
+  );
+  const newline = response.indexOf("\n");
+  const peer = response.slice(0, newline).trim();
+  if (!/^[a-z0-9:_-]{1,128}$/i.test(peer)) throw new Error("Millie unavailable");
+  return readT3(
+    async () => response.slice(newline + 1),
+    { name: "Millie", environmentId: peer, webOrigin: MILLIE },
+    now,
+    true,
+  );
+}
+
+function emitToListeners(store: TodayHomeStore, snapshot: TodaySnapshot): void {
+  const signature = JSON.stringify(snapshot);
+  if (signature === store.lastEmittedSignature) return;
+  store.lastEmittedSignature = signature;
+  for (const listener of store.listeners) {
+    try {
+      listener(snapshot);
+    } catch {
+      // Ignore closed listener.
     }
-  });
-  if (mac === "Millie" && liveHome) unavailable.push("Mavis", "Dragon Review");
-  return {
-    snapshot: {
-      entries,
-      unavailable,
-      clients: addReviewAliases(mergeTodayClients(clients), threadMaps, reviewChats),
-      ...(reviewProgress ? { reviewProgress } : {}),
-      ...(reviewCompletions ? { reviewCompletions } : {}),
-      ...(scheduledSources === (liveHome ? 2 : 1) ? { dayProgress } : {}),
-    },
-    dragonWork: {
+  }
+}
+
+function buildComposedSnapshot(
+  store: TodayHomeStore,
+  config: TodayConfig,
+  mac: TodayMac,
+  now: number,
+): Promise<TodaySnapshot | null> {
+  const liveHome = isLiveHome(config);
+  const activeEntryKeys: EntrySourceKey[] =
+    mac === "Mavis" && liveHome ? ["local", "millie", "background", "review"] : ["local"];
+
+  const hasAnyLiveSource = activeEntryKeys.some((key) => store.sources[key].value !== null);
+  const hasAnyFailure = activeEntryKeys.some((key) => store.sources[key].failed);
+
+  // If we still only have the disk-loaded snapshot and no live source has landed yet, keep serving it.
+  if (!hasAnyLiveSource && !hasAnyFailure && store.snapshot !== null) {
+    const next: TodaySnapshot = {
+      ...store.snapshot,
+      ...(store.preferences.value ? { preferences: store.preferences.value } : {}),
+      ...(store.collection ? { collection: store.collection } : {}),
+      ...(store.updatedAt !== null ? { updatedAt: store.updatedAt } : {}),
+      refreshing: store.inFlight.size > 0,
+    };
+    return Promise.resolve(next);
+  }
+
+  return (async () => {
+    const entries: TodaySnapshot["entries"][number][] = [];
+    const unavailable: string[] = [];
+    const clients: TodayClient[] = [];
+    const threadMaps: ReadonlyMap<string, string>[] = [];
+    const chatReplies: DragonReceipt[] = [];
+    let chatSources = 0;
+    let reviewChats: NonNullable<EntrySource["reviewChats"]> = [];
+    let reviewProgress: TodaySnapshot["reviewProgress"];
+    let reviewCompletions: TodaySnapshot["reviewCompletions"];
+    let scheduledSources = 0;
+    const dayProgress = { done: 0, total: 0 };
+
+    for (const key of activeEntryKeys) {
+      const slot = store.sources[key];
+      if (slot.value !== null) {
+        entries.push(...slot.value.entries);
+        clients.push(...(slot.value.clients ?? []));
+        if (slot.value.clientByThread) threadMaps.push(slot.value.clientByThread);
+        if (slot.value.dragonChatReplies) {
+          chatSources++;
+          chatReplies.push(...slot.value.dragonChatReplies);
+        }
+        if (slot.value.reviewChats) reviewChats = slot.value.reviewChats;
+        unavailable.push(...slot.value.unavailable);
+        reviewProgress ??= slot.value.reviewProgress;
+        reviewCompletions ??= slot.value.reviewCompletions;
+        if (slot.value.dayProgress) {
+          scheduledSources++;
+          dayProgress.done += slot.value.dayProgress.done;
+          dayProgress.total += slot.value.dayProgress.total;
+        }
+      }
+      if (slot.failed) {
+        unavailable.push(sourceLabel(key, mac));
+      }
+    }
+
+    // While other sources are still in flight on a cold start with a disk cache, keep disk entries
+    // for sources that haven't settled yet so nothing vanishes mid-refresh.
+    const anyPendingEntrySource = activeEntryKeys.some(
+      (key) => store.sources[key].value === null && !store.sources[key].failed,
+    );
+    if (anyPendingEntrySource && store.snapshot !== null && !hasAnyLiveSource) {
+      return {
+        ...store.snapshot,
+        ...(store.preferences.value ? { preferences: store.preferences.value } : {}),
+        ...(store.collection ? { collection: store.collection } : {}),
+        ...(store.updatedAt !== null ? { updatedAt: store.updatedAt } : {}),
+        refreshing: store.inFlight.size > 0,
+      };
+    }
+
+    if (mac === "Millie" && liveHome) unavailable.push("Mavis", "Dragon Review");
+
+    const preferences = store.preferences.value ?? store.snapshot?.preferences ?? null;
+    if (!preferences && store.preferences.failed) {
+      unavailable.push("My clients preferences");
+    }
+
+    let collection: TodayCollection | undefined =
+      store.collection ?? store.snapshot?.collection ?? undefined;
+    const deskWork = store.dragonDesk.value ?? {};
+    const dragonWork: DragonWork = {
       ...deskWork,
       ...(chatSources > 0 ? { chats: chatReplies } : {}),
-    },
-  };
+    };
+    if (preferences && (chatSources > 0 || store.dragonDesk.value !== null || !collection)) {
+      try {
+        collection = await refreshDragonCollection(config.stateDir, preferences, dragonWork, now);
+        store.collection = collection;
+      } catch {
+        unavailable.push("My dragons");
+      }
+    }
+
+    const mergedClients =
+      clients.length > 0 || !anyPendingEntrySource
+        ? addReviewAliases(mergeTodayClients(clients), threadMaps, reviewChats)
+        : (store.snapshot?.clients ?? []);
+
+    const expectedScheduledSources = liveHome ? 2 : 1;
+    const effectiveDayProgress =
+      scheduledSources === expectedScheduledSources
+        ? dayProgress
+        : anyPendingEntrySource
+          ? store.snapshot?.dayProgress
+          : undefined;
+
+    const updatedAt = hasAnyLiveSource ? now : (store.updatedAt ?? now);
+    if (hasAnyLiveSource) store.updatedAt = updatedAt;
+
+    const effectiveReviewProgress =
+      reviewProgress ?? (anyPendingEntrySource ? store.snapshot?.reviewProgress : undefined);
+    const effectiveReviewCompletions =
+      reviewCompletions ?? (anyPendingEntrySource ? store.snapshot?.reviewCompletions : undefined);
+
+    const snapshot: TodaySnapshot = {
+      entries:
+        anyPendingEntrySource && store.snapshot !== null && entries.length === 0
+          ? store.snapshot.entries
+          : entries,
+      unavailable: [...new Set(unavailable)],
+      clients: mergedClients,
+      ...(preferences ? { preferences } : {}),
+      ...(collection ? { collection } : {}),
+      ...(effectiveReviewProgress ? { reviewProgress: effectiveReviewProgress } : {}),
+      ...(effectiveReviewCompletions ? { reviewCompletions: effectiveReviewCompletions } : {}),
+      ...(effectiveDayProgress ? { dayProgress: effectiveDayProgress } : {}),
+      updatedAt,
+      refreshing: store.inFlight.size > 0,
+    };
+
+    // Only replace the stored good snapshot when either all entry sources have settled or we didn't have one yet,
+    // OR when all sources have contributed their slice (so partial cold boot updates grow smoothly without dropping disk rows).
+    if (!anyPendingEntrySource || store.snapshot === null) {
+      store.snapshot = snapshot;
+    }
+
+    if (hasAnyLiveSource) {
+      const persistSig = JSON.stringify({ ...snapshot, refreshing: undefined });
+      if (persistSig !== store.lastPersistedSignature) {
+        store.lastPersistedSignature = persistSig;
+        const slices: Partial<Record<CachedSourceKey, TodaySnapshot>> = {};
+        for (const key of activeEntryKeys) {
+          const val = store.sources[key].value;
+          if (val) slices[key] = serializeSourceSlice(val);
+        }
+        void writeTodayCache(config.stateDir, store.day, updatedAt, snapshot, slices);
+      }
+    }
+
+    return snapshot;
+  })();
+}
+
+function scheduleCompose(store: TodayHomeStore, config: TodayConfig, mac: TodayMac): void {
+  store.composeChain = store.composeChain
+    .then(async () => {
+      const snapshot = await buildComposedSnapshot(store, config, mac, wallClockNow());
+      if (snapshot) emitToListeners(store, snapshot);
+    })
+    .catch(() => {});
+}
+
+function launchSource<T>(
+  store: TodayHomeStore,
+  config: TodayConfig,
+  mac: TodayMac,
+  key: AllSourceKey,
+  slot: SourceSlot<T>,
+  now: number,
+  force: boolean,
+  run: () => Promise<T>,
+): boolean {
+  if (store.inFlight.has(key)) return false;
+  if (!force && slot.at > 0 && now - slot.at < MIN_SOURCE_REFRESH_AGE_MS) return false;
+  store.inFlight.add(key);
+  void run()
+    .then(
+      (value) => {
+        slot.value = value;
+        slot.failed = false;
+        slot.at = wallClockNow();
+      },
+      () => {
+        slot.failed = true;
+        slot.at = wallClockNow();
+      },
+    )
+    .finally(() => {
+      store.inFlight.delete(key);
+      scheduleCompose(store, config, mac);
+    });
+  return true;
+}
+
+function triggerRefresh(
+  store: TodayHomeStore,
+  config: TodayConfig,
+  mac: TodayMac,
+  now: number,
+  force = false,
+): boolean {
+  const liveHome = isLiveHome(config);
+  let startedAny = false;
+
+  startedAny =
+    launchSource(store, config, mac, "preferences", store.preferences, now, force, () =>
+      readTodayPreferences(config.stateDir),
+    ) || startedAny;
+
+  startedAny =
+    launchSource(store, config, mac, "local", store.sources.local, now, force, () =>
+      readLocalT3(config, mac, now),
+    ) || startedAny;
+
+  if (mac === "Mavis" && liveHome) {
+    startedAny =
+      launchSource(store, config, mac, "millie", store.sources.millie, now, force, () =>
+        readMillieT3(now),
+      ) || startedAny;
+    startedAny =
+      launchSource(store, config, mac, "background", store.sources.background, now, force, () =>
+        readBackground(),
+      ) || startedAny;
+    startedAny =
+      launchSource(store, config, mac, "review", store.sources.review, now, force, () =>
+        readReview(now),
+      ) || startedAny;
+    startedAny =
+      launchSource(store, config, mac, "dragonDesk", store.dragonDesk, now, force, () =>
+        readDragonDesk(now),
+      ) || startedAny;
+  }
+
+  return startedAny;
 }
 
 function todayUser(session: AuthenticatedSession) {
@@ -162,20 +487,18 @@ function todayUser(session: AuthenticatedSession) {
   );
 }
 
-function cachedToday(config: ServerConfig["Service"], mac: "Mavis" | "Millie", now: number) {
-  let cached = todayByHome.get(config.dbPath);
-  if (!cached || now - cached.at >= 30_000 || easternDay(cached.at) !== easternDay(now)) {
-    cached = {
-      at: now,
-      gathered: gatherToday(config, mac, now).catch(() => ({
-        snapshot: { entries: [], unavailable: [mac] },
-        dragonWork: {},
-      })),
-    };
-    todayByHome.set(config.dbPath, cached);
-  }
-  return cached.gathered;
-}
+export const startTodayWarmup = Effect.fn("Today.startWarmup")(function* (config: TodayConfig) {
+  const mac = todayMachine();
+  if (!mac || !isLiveHome(config)) return;
+  const warmOnce = Effect.gen(function* () {
+    const now = yield* Clock.currentTimeMillis;
+    const store = getStore(config.dbPath, now);
+    yield* Effect.promise(() => ensureDiskCacheLoaded(store, config));
+    const refreshNow = yield* Clock.currentTimeMillis;
+    triggerRefresh(store, config, mac, refreshNow);
+  }).pipe(Effect.ignore);
+  yield* Effect.forkScoped(warmOnce.pipe(Effect.repeat(EffectSchedule.spaced("45 seconds"))));
+});
 
 export function setTodayPreferences(
   config: ServerConfig["Service"],
@@ -188,34 +511,61 @@ export function setTodayPreferences(
       if (!mac || !todayUser(session)) return null;
       try {
         const { stateDir } = config;
+        const store = getStore(config.dbPath, now);
+        await ensureDiskCacheLoaded(store, config);
+        let result: TodayPreferencesResult | null = null;
         if (change.action === "claimHatch") {
           const preferences = await readTodayPreferences(stateDir);
           const claimed = await claimDragonHatch(stateDir, preferences, change.dragon, now);
-          return claimed ? { ...preferences, claimedHatch: change.dragon } : null;
-        }
-        if (change.action === "dragon") {
+          result = claimed ? { ...preferences, claimedHatch: change.dragon } : null;
+        } else if (change.action === "dragon") {
           const preferences = await readTodayPreferences(stateDir);
           const collection = await selectTodayDragon(stateDir, preferences, change.dragon, now);
           if (!collection) return null;
-          return { ...(await saveTodayPreferences(stateDir, change, [])), collection };
+          result = { ...(await saveTodayPreferences(stateDir, change, [])), collection };
+        } else {
+          const clients = change.action === "pin" ? (store.snapshot?.clients ?? []) : [];
+          const preferences = await saveTodayPreferences(stateDir, change, clients);
+          if (
+            change.action !== "color" ||
+            change.color !== "green" ||
+            !preferences.pins.some(({ key }) => key === change.key)
+          ) {
+            result = preferences;
+          } else {
+            const collection = await refreshDragonCollection(
+              stateDir,
+              preferences,
+              {},
+              now,
+              change.key,
+            );
+            result = { ...preferences, collection };
+          }
         }
-        const clients =
-          change.action === "pin" ? (await cachedToday(config, mac, now)).snapshot.clients : [];
-        const preferences = await saveTodayPreferences(stateDir, change, clients ?? []);
-        if (
-          change.action !== "color" ||
-          change.color !== "green" ||
-          !preferences.pins.some(({ key }) => key === change.key)
-        )
-          return preferences;
-        const collection = await refreshDragonCollection(
-          stateDir,
-          preferences,
-          {},
-          now,
-          change.key,
-        );
-        return { ...preferences, collection };
+        if (result) {
+          store.preferences.value = {
+            revision: result.revision,
+            pins: result.pins,
+            dragon: result.dragon,
+          };
+          store.preferences.failed = false;
+          store.preferences.at = now;
+          if (result.collection) store.collection = result.collection;
+          if (store.snapshot) {
+            const updated: TodaySnapshot = {
+              ...store.snapshot,
+              preferences: store.preferences.value,
+              ...(result.collection ? { collection: result.collection } : {}),
+              updatedAt: store.updatedAt ?? now,
+              refreshing: store.inFlight.size > 0,
+            };
+            store.snapshot = updated;
+            emitToListeners(store, updated);
+            void writeTodayCache(config.stateDir, store.day, store.updatedAt ?? now, updated);
+          }
+        }
+        return result;
       } catch {
         return null;
       }
@@ -226,36 +576,69 @@ export function setTodayPreferences(
 export function todayView(config: ServerConfig["Service"], session: AuthenticatedSession) {
   if (!todayUser(session))
     return Stream.succeed({ entries: [], unavailable: ["this view"] } satisfies TodaySnapshot);
-  const snapshots = Stream.fromEffectRepeat(
-    Effect.flatMap(Clock.currentTimeMillis, (now) =>
-      Effect.promise(async (): Promise<TodaySnapshot> => {
-        const mac = todayMachine();
-        if (!mac) return { entries: [], unavailable: ["this Mac"] };
-        const [{ snapshot, dragonWork }, preferences] = await Promise.all([
-          cachedToday(config, mac, now),
-          readTodayPreferences(config.stateDir).catch(() => null),
-        ]);
-        if (!preferences) {
-          return { ...snapshot, unavailable: [...snapshot.unavailable, "My clients preferences"] };
+
+  const snapshots = Stream.callback<TodaySnapshot>((queue) =>
+    Effect.gen(function* () {
+      const mac = todayMachine();
+      if (!mac) {
+        Queue.offerUnsafe(queue, { entries: [], unavailable: ["this Mac"] });
+        Queue.endUnsafe(queue);
+        return;
+      }
+      const now = yield* Clock.currentTimeMillis;
+      const store = getStore(config.dbPath, now);
+      const push = (snapshot: TodaySnapshot) => {
+        Queue.offerUnsafe(queue, snapshot);
+      };
+      store.listeners.add(push);
+
+      const refreshCycle = Effect.gen(function* () {
+        const currentNow = yield* Clock.currentTimeMillis;
+        const activeStore = getStore(config.dbPath, currentNow);
+        activeStore.listeners.add(push);
+        yield* Effect.promise(() => ensureDiskCacheLoaded(activeStore, config));
+        const refreshNow = yield* Clock.currentTimeMillis;
+        const started = triggerRefresh(activeStore, config, mac, refreshNow);
+        if (activeStore.snapshot) {
+          push({
+            ...activeStore.snapshot,
+            ...(activeStore.updatedAt !== null ? { updatedAt: activeStore.updatedAt } : {}),
+            refreshing: started || activeStore.inFlight.size > 0,
+          });
+        } else if (!started) {
+          scheduleCompose(activeStore, config, mac);
         }
-        try {
-          const collection = await refreshDragonCollection(
-            config.stateDir,
-            preferences,
-            dragonWork,
-            now,
-          );
-          return { ...snapshot, preferences, collection };
-        } catch {
-          return {
-            ...snapshot,
-            preferences,
-            unavailable: [...snapshot.unavailable, "My dragons"],
-          };
-        }
-      }),
-    ),
-  ).pipe(Stream.schedule(EffectSchedule.spaced("30 seconds")));
+      }).pipe(Effect.ignore);
+
+      // If memory already has a snapshot, emit it synchronously before any async I/O.
+      if (store.snapshot) {
+        const started = triggerRefresh(store, config, mac, now);
+        push({
+          ...store.snapshot,
+          ...(store.updatedAt !== null ? { updatedAt: store.updatedAt } : {}),
+          refreshing: started || store.inFlight.size > 0,
+        });
+        yield* Effect.forkScoped(
+          Effect.sleep("30 seconds").pipe(
+            Effect.andThen(refreshCycle.pipe(Effect.repeat(EffectSchedule.spaced("30 seconds")))),
+          ),
+        );
+      } else {
+        yield* Effect.forkScoped(
+          refreshCycle.pipe(Effect.repeat(EffectSchedule.spaced("30 seconds"))),
+        );
+      }
+
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          for (const candidate of storesByDbPath.values()) {
+            candidate.listeners.delete(push);
+          }
+        }),
+      );
+    }),
+  );
+
   return session.subject === "desktop-bootstrap"
     ? Stream.unwrap(
         Effect.logInfo("Desktop opened Today").pipe(

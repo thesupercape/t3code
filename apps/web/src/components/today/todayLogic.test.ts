@@ -3,10 +3,14 @@ import type { TodayEntry } from "@t3tools/contracts";
 import {
   chatHref,
   easternTime,
+  formatFreshnessNote,
   groupBySidebar,
   needsCount,
   needsYou,
+  orderReviewClients,
+  readCachedTodaySnapshot,
   workingTimeline,
+  writeCachedTodaySnapshot,
 } from "./todayLogic";
 
 const now = Date.parse("2026-12-06T15:00:00Z");
@@ -127,5 +131,61 @@ describe("Working and scheduled", () => {
     ]);
     expect(timeline[2]?.items[0]?.clientName).toBe("Pillar");
     expect(timeline.at(-1)?.items[0]?.clientName).toBe("General work");
+  });
+});
+
+describe("Today instant cache and freshness", () => {
+  it("formats calm freshness notes for updated and refreshing states", () => {
+    expect(formatFreshnessNote(null, false, now)).toBeNull();
+    expect(formatFreshnessNote(null, true, now)).toBe("Refreshing…");
+    expect(formatFreshnessNote(now - 20_000, false, now)).toBe("Updated just now");
+    expect(formatFreshnessNote(now - 2 * 60_000, false, now)).toBe("Updated 2 min ago");
+    expect(formatFreshnessNote(now - 2 * 60_000, true, now)).toBe("Updated 2 min ago · refreshing");
+    expect(formatFreshnessNote(now - 2 * 3_600_000, false, now)).toBe("Updated 2 hr ago");
+  });
+
+  it("orders pinned Dragon Review clients ahead of other clients", () => {
+    const reviews = [
+      { id: "other-a", name: "Other A" },
+      { id: "pinned-b", name: "Pinned B" },
+      { id: "other-c", name: "Other C" },
+      { id: "pinned-a", name: "Pinned A" },
+    ];
+    expect(
+      orderReviewClients(reviews, new Set(["pinned-a", "pinned-b"])).map((item) => item.id),
+    ).toEqual(["pinned-b", "pinned-a", "other-a", "other-c"]);
+  });
+
+  it("round-trips a same-day snapshot in localStorage and drops stale days", () => {
+    const storage = new Map<string, string>();
+    const previous = globalThis.localStorage;
+    Object.defineProperty(globalThis, "localStorage", {
+      configurable: true,
+      value: {
+        getItem: (key: string) => storage.get(key) ?? null,
+        setItem: (key: string, value: string) => {
+          storage.set(key, value);
+        },
+        removeItem: (key: string) => {
+          storage.delete(key);
+        },
+      },
+    });
+    try {
+      const snapshot = {
+        entries: [entry("r1", { client: "Faler" })],
+        unavailable: [],
+        updatedAt: now - 60_000,
+        refreshing: true,
+      };
+      writeCachedTodaySnapshot("env-mavis", "2026-12-06", snapshot, now);
+      const loaded = readCachedTodaySnapshot("env-mavis", "2026-12-06");
+      expect(loaded?.updatedAt).toBe(now - 60_000);
+      expect(loaded?.snapshot.entries.map((row) => row.id)).toEqual(["r1"]);
+      expect(loaded?.snapshot.refreshing).toBe(false);
+      expect(readCachedTodaySnapshot("env-mavis", "2026-12-07")).toBeNull();
+    } finally {
+      Object.defineProperty(globalThis, "localStorage", { configurable: true, value: previous });
+    }
   });
 });

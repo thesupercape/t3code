@@ -123,5 +123,7 @@ export const TodaySnapshot = Schema.Struct({
     Schema.Array(Schema.Struct({ id: Text, client: Text, at: Text })),
   ),
   dayProgress: Schema.optionalKey(Schema.Struct({ done: Schema.Int, total: Schema.Int })),
+  updatedAt: Schema.optionalKey(Schema.Number),
+  refreshing: Schema.optionalKey(Schema.Boolean),
 });
 export type TodaySnapshot = typeof TodaySnapshot.Type;

@@ -1,3 +1,7 @@
+/* oxlint-disable effecttsgo/node-builtin-import -- Verifies Today disk cache round-trip in a temporary folder. */
+import * as NodeFSP from "node:fs/promises";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -9,6 +13,7 @@ import {
   MAVIS_T3_ORIGIN,
   MAVIS_TAILSCALE_HOST,
 } from "@t3tools/contracts";
+import { readTodayCache, writeTodayCache } from "./TodayCache.ts";
 import { easternDay, plainResult, queuedWork, readT3, todayQuery } from "./TodayT3.ts";
 
 const mac = { name: "Mavis", environmentId: "environment", webOrigin: null };
@@ -409,6 +414,33 @@ describe("Today client chats", () => {
   );
 });
 
+describe("Today disk cache", () => {
+  it("persists and reloads the same-day snapshot and per-source slices, ignoring stale days", async () => {
+    const dir = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "today-cache-"));
+    try {
+      const updatedAt = Date.parse("2026-12-13T18:00:00Z");
+      const snapshot = {
+        entries: [],
+        unavailable: [],
+        updatedAt,
+        refreshing: true,
+      };
+      const slice = { entries: [], unavailable: ["Millie"] };
+      await writeTodayCache(dir, "2026-12-13", updatedAt, snapshot, { millie: slice });
+
+      const loaded = await readTodayCache(dir, "2026-12-13");
+      expect(loaded).not.toBeNull();
+      expect(loaded?.updatedAt).toBe(updatedAt);
+      expect(loaded?.snapshot.refreshing).toBe(false);
+      expect(loaded?.sourceSlices.millie?.unavailable).toEqual(["Millie"]);
+
+      expect(await readTodayCache(dir, "2026-12-14")).toBeNull();
+    } finally {
+      await NodeFSP.rm(dir, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("Today dragon chat replies", () => {
   it.effect("reads only human follow-ups after actual assistant messages from SQLite", () =>
     Effect.gen(function* () {
@@ -495,4 +527,31 @@ describe("Today dragon chat replies", () => {
       ]);
     }).pipe(Effect.provide(Sqlite.layerMemory)),
   );
+});
+
+describe("Today disk cache", () => {
+  it("persists and reloads the same-day snapshot and per-source slices, ignoring stale days", async () => {
+    const dir = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "today-cache-"));
+    try {
+      const updatedAt = Date.parse("2026-12-13T18:00:00Z");
+      const snapshot = {
+        entries: [],
+        unavailable: [],
+        updatedAt,
+        refreshing: true,
+      };
+      const slice = { entries: [], unavailable: ["Millie"] };
+      await writeTodayCache(dir, "2026-12-13", updatedAt, snapshot, { millie: slice });
+
+      const loaded = await readTodayCache(dir, "2026-12-13");
+      expect(loaded).not.toBeNull();
+      expect(loaded?.updatedAt).toBe(updatedAt);
+      expect(loaded?.snapshot.refreshing).toBe(false);
+      expect(loaded?.sourceSlices.millie?.unavailable).toEqual(["Millie"]);
+
+      expect(await readTodayCache(dir, "2026-12-14")).toBeNull();
+    } finally {
+      await NodeFSP.rm(dir, { recursive: true, force: true });
+    }
+  });
 });
