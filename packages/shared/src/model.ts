@@ -100,7 +100,9 @@ export function normalizeChristineCodexSelection(selection: ModelSelection): Mod
     return selection;
   if (
     instance === "codex-christine" &&
-    (selection.model === CHRISTINE_CODEX_MODEL || selection.model === "gpt-6.2-astra")
+    (selection.model === CHRISTINE_CODEX_MODEL ||
+      selection.model === "gpt-6.2-astra" ||
+      selection.model === "gpt-6.3-astra")
   )
     return selection;
   const effort = getModelSelectionStringOptionValue(selection, "reasoningEffort");

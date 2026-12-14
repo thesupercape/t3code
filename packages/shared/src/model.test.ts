@@ -387,7 +387,7 @@ describe("withImplicitFastModeDefault", () => {
   });
 });
 
-it.each(["gpt-6.2-astra", "gpt-6.2-sol"])(
+it.each(["gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.2-sol"])(
   "retains the chosen personal model %s and effort",
   (model) => {
     const selected = {
