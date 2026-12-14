@@ -63,6 +63,7 @@ import { RevertConfirmHost, openRevertConfirm } from "./ChatOverlayHosts";
 import { MessagesTimeline } from "./MessagesTimeline";
 import { ComposerEmojiAndBookmark, ReadingBookmarkProvider } from "./ReadingBookmark";
 import { readingBookmarkStorageKey } from "./readingBookmark.logic";
+import { OrlaClientRail } from "../orla/OrlaClientRail";
 import { TooltipProvider } from "../ui/tooltip";
 import { ScrollToEndButton } from "./TimelineOverlays";
 import { useTimelineFollow } from "./useTimelineFollow";
@@ -1392,6 +1393,96 @@ it("loads the saved reading bookmark's history before jumping", async () => {
   );
 });
 
+it("scrolls stably at desktop size alongside the Orla rail and an active reading bookmark", async () => {
+  await page.viewport(1440, 900);
+  const props = baseProps();
+  const threadKey = props.routeThreadKey;
+  const storageKey = readingBookmarkStorageKey(threadKey);
+  onTestFinished(() => localStorage.removeItem(storageKey));
+  const entries = Array.from({ length: 40 }, (_, i) =>
+    message(
+      i % 2 === 0
+        ? `User question ${i}`
+        : `Assistant reply ${i}\n\n${"Detailed bookkeeping line for desktop scroll stability. ".repeat(14)}`,
+      { role: i % 2 === 0 ? "user" : "assistant" },
+      `desktop-scroll-${i}`,
+    ),
+  );
+  await using screen = await renderElement(
+    <ReadingBookmarkProvider threadKey={threadKey}>
+      <div className="relative flex h-[760px] w-full min-h-0 min-w-0">
+        <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+          <MessagesTimeline
+            {...props}
+            topFadeEnabled
+            liveFollowEnabled={false}
+            timelineEntries={entries}
+          />
+          <TooltipProvider>
+            <div className="@container/composer-surface flex items-center gap-1">
+              <ComposerEmojiAndBookmark disabled={false} onInsert={() => true} />
+            </div>
+          </TooltipProvider>
+        </div>
+        <OrlaClientRail
+          environmentId={ENVIRONMENT_ID}
+          projectsOverride={[]}
+          threadsOverride={[]}
+          onAskOrla={() => {}}
+          nowMs={Date.parse(CREATED_AT)}
+        />
+      </div>
+    </ReadingBookmarkProvider>,
+  );
+  const scroller = props.listRef.current!.getScrollableNode()!;
+  await vi.waitFor(() =>
+    expect(scroller.scrollHeight).toBeGreaterThan(scroller.clientHeight + 600),
+  );
+  expect(scroller.classList.contains("topbar-scroll-fade")).toBe(true);
+  expect(screen.container.querySelector('[data-orla-client-rail="docked"]')).not.toBeNull();
+
+  // Set a reading bookmark mid-thread, then scroll up and down in increments.
+  const midScroll = Math.round((scroller.scrollHeight - scroller.clientHeight) * 0.5);
+  scroller.scrollTop = midScroll;
+  await vi.waitFor(() => expect(Math.abs(scroller.scrollTop - midScroll)).toBeLessThanOrEqual(2));
+  await click(screen.button("Bookmark where you left off"));
+  await vi.waitFor(() =>
+    expect(screen.container.querySelector("[data-reading-bookmark-marker]")).not.toBeNull(),
+  );
+
+  const baselineLane = scroller.querySelector<HTMLElement>("[data-timeline-root]")!;
+  const baselineLeft = baselineLane.getBoundingClientRect().left;
+  const baselineWidth = baselineLane.getBoundingClientRect().width;
+  const maxScroll = scroller.scrollHeight - scroller.clientHeight;
+  let previousTop = scroller.scrollTop;
+  for (const fraction of [0.35, 0.2, 0.05, 0.25, 0.5, 0.75, 0.95]) {
+    const targetTop = Math.round(maxScroll * fraction);
+    const movingDown = targetTop >= previousTop;
+    scroller.scrollTop = targetTop;
+    await vi.waitFor(() => {
+      const visibleLanes = [
+        ...scroller.querySelectorAll<HTMLElement>("[data-timeline-root]"),
+      ].filter((node) => {
+        const rect = node.getBoundingClientRect();
+        const box = scroller.getBoundingClientRect();
+        return rect.bottom > box.top && rect.top < box.bottom;
+      });
+      expect(visibleLanes.length).toBeGreaterThan(0);
+      for (const lane of visibleLanes) {
+        const rect = lane.getBoundingClientRect();
+        expect(Math.abs(rect.left - baselineLeft)).toBeLessThanOrEqual(1);
+        expect(Math.abs(rect.width - baselineWidth)).toBeLessThanOrEqual(1);
+      }
+      if (movingDown) {
+        expect(scroller.scrollTop).toBeGreaterThanOrEqual(previousTop - 2);
+      } else {
+        expect(scroller.scrollTop).toBeLessThanOrEqual(previousTop + 2);
+      }
+    });
+    previousTop = scroller.scrollTop;
+  }
+});
+
 it("opens a message outside the rendered window and consumes the link", async () => {
   const thread = { environmentId: ENVIRONMENT_ID, threadId: ThreadId.make("chat-1") };
   const id = MessageId.make("message-70");
@@ -1450,7 +1541,7 @@ it.each(["desktop", "web"])("lands the Deck %s link in the second environment", 
   );
   const desktop = "t3code://threads/second-mac/chat-1?message=spoken%3Aturn%2F70";
   const web = new URL(
-    "https://elora-1.taila26515.ts.net:3774/second-mac/chat-1?message=spoken%3Aturn%2F70",
+    "https://mavis.taila26515.ts.net:3774/second-mac/chat-1?message=spoken%3Aturn%2F70",
   );
   const props = baseProps();
   const entries = Array.from({ length: 160 }, (_, i) =>

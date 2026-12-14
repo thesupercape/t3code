@@ -3,9 +3,27 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Sqlite from "../persistence/Sqlite.ts";
+import {
+  isMavisLocalHostname,
+  MAVIS_CONNECT_ORIGIN,
+  MAVIS_T3_ORIGIN,
+  MAVIS_TAILSCALE_HOST,
+} from "@t3tools/contracts";
 import { easternDay, plainResult, queuedWork, readT3, todayQuery } from "./TodayT3.ts";
 
-const mac = { name: "Elora", environmentId: "environment", webOrigin: null };
+const mac = { name: "Mavis", environmentId: "environment", webOrigin: null };
+
+describe("Mavis host resolution", () => {
+  it("uses one Mavis Tailscale host and accepts Mavis and legacy local hostnames", () => {
+    expect(MAVIS_TAILSCALE_HOST).toBe("mavis.taila26515.ts.net");
+    expect(MAVIS_T3_ORIGIN).toBe("https://mavis.taila26515.ts.net:3774");
+    expect(MAVIS_CONNECT_ORIGIN).toBe("https://mavis.taila26515.ts.net:3463");
+    expect(isMavisLocalHostname("Mavis.local")).toBe(true);
+    expect(isMavisLocalHostname("elora.local")).toBe(true);
+    expect(isMavisLocalHostname("Elora-Mavis.local")).toBe(true);
+    expect(isMavisLocalHostname("millie.local")).toBe(false);
+  });
+});
 
 describe("Today run status", () => {
   const requestedAt = "2026-12-05T19:00:00.000Z";

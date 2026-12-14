@@ -1,3 +1,4 @@
+/* oxlint-disable t3code/no-mock-soup-in-tests -- Existing browser harness stubs localApi/session/menu hooks for Connect link assertions. */
 import { EnvironmentId, ProjectId, ThreadId, type ProjectSection } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
@@ -125,7 +126,7 @@ it("opens the client's tasks in Connect, then the list she picks, and remembers 
   await using screen = await render(header("HT FICT Fictional Roofing"));
   await screen.getByRole("button", { name: "See HT FICT Fictional Roofing in Connect" }).click();
   expect(opened).toHaveLength(1);
-  expect(opened[0]).toMatch(/^https:\/\/elora-1\.taila26515\.ts\.net:3463\/#from-t3\?/);
+  expect(opened[0]).toMatch(/^https:\/\/mavis\.taila26515\.ts\.net:3463\/#from-t3\?/);
   expect(params(opened[0]!)).toEqual({
     label: "HT FICT Fictional Roofing",
     code: "HT FICT",
@@ -171,7 +172,7 @@ it("opens the prefilled Add task form with a link back and shows a reassuring no
     list: "tasks",
     add: "1",
     title: "Reconcile October",
-    chat: "https://elora-1.taila26515.ts.net:3774/connect-environment/connect-thread",
+    chat: "https://mavis.taila26515.ts.net:3774/connect-environment/connect-thread",
   });
   expect(sent.request).toMatch(/^t3-connect-thread-[a-z0-9]+$/);
   expect(toastSpy).toHaveBeenCalledWith(

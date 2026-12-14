@@ -1,12 +1,14 @@
-// @effect-diagnostics nodeBuiltinImport:off -- This adapter identifies the private workstation and runs fixed read-only commands.
+/* oxlint-disable effecttsgo/node-builtin-import -- This adapter identifies the private workstation and runs fixed read-only commands. */
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
-import type {
-  TodayClient,
-  TodayPreferencesChange,
-  TodayPreferencesResult,
-  TodaySnapshot,
+import {
+  isMavisLocalHostname,
+  MAVIS_T3_ORIGIN,
+  type TodayClient,
+  type TodayPreferencesChange,
+  type TodayPreferencesResult,
+  type TodaySnapshot,
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
@@ -27,7 +29,6 @@ import { readDragonDesk, type DragonReceipt } from "./TodayDragonWork.ts";
 import { readReview } from "./TodayReview.ts";
 import { easternDay, execute, readT3, todayQuery } from "./TodayT3.ts";
 
-const ELORA = "https://elora-1.taila26515.ts.net:3774";
 const MILLIE = "https://millies-macbook-pro.taila26515.ts.net";
 type GatheredToday = { snapshot: TodaySnapshot; dragonWork: DragonWork };
 const todayByHome = new Map<string, { at: number; gathered: Promise<GatheredToday> }>();
@@ -35,7 +36,7 @@ const todayByHome = new Map<string, { at: number; gathered: Promise<GatheredToda
 function todayMachine() {
   const host = NodeOS.hostname().toLowerCase();
   const user = NodeOS.userInfo().username;
-  if (host === "elora.local" && user === "christinesmith") return "Elora";
+  if (isMavisLocalHostname(host) && user === "christinesmith") return "Mavis";
   if ((host === "millie.local" || host === "millies-macbook-pro.local") && user === "millie")
     return "Millie";
   return null;
@@ -43,7 +44,7 @@ function todayMachine() {
 
 async function gatherToday(
   config: Pick<ServerConfig["Service"], "baseDir" | "stateDir" | "dbPath">,
-  mac: "Elora" | "Millie",
+  mac: "Mavis" | "Millie",
   now: number,
 ): Promise<GatheredToday> {
   const home = NodeOS.homedir();
@@ -61,12 +62,12 @@ async function gatherToday(
       mac,
       readT3(
         (sql) => execute("/usr/bin/sqlite3", ["-readonly", config.dbPath], sql),
-        { name: mac, environmentId, webOrigin: mac === "Elora" ? ELORA : MILLIE },
+        { name: mac, environmentId, webOrigin: mac === "Mavis" ? MAVIS_T3_ORIGIN : MILLIE },
         now,
       ),
     ],
   ];
-  if (mac === "Elora" && liveHome) {
+  if (mac === "Mavis" && liveHome) {
     sources.push(
       [
         "Millie",
@@ -100,7 +101,7 @@ async function gatherToday(
   }
   const [settled, deskWork] = await Promise.all([
     Promise.allSettled(sources.map(([, source]) => source)),
-    mac === "Elora" && liveHome ? readDragonDesk(now).catch(() => ({})) : {},
+    mac === "Mavis" && liveHome ? readDragonDesk(now).catch(() => ({})) : {},
   ]);
   const entries: TodaySnapshot["entries"][number][] = [];
   const unavailable: string[] = [];
@@ -135,7 +136,7 @@ async function gatherToday(
       unavailable.push(sources[i]![0]);
     }
   });
-  if (mac === "Millie" && liveHome) unavailable.push("Elora", "Dragon Review");
+  if (mac === "Millie" && liveHome) unavailable.push("Mavis", "Dragon Review");
   return {
     snapshot: {
       entries,
@@ -161,7 +162,7 @@ function todayUser(session: AuthenticatedSession) {
   );
 }
 
-function cachedToday(config: ServerConfig["Service"], mac: "Elora" | "Millie", now: number) {
+function cachedToday(config: ServerConfig["Service"], mac: "Mavis" | "Millie", now: number) {
   let cached = todayByHome.get(config.dbPath);
   if (!cached || now - cached.at >= 30_000 || easternDay(cached.at) !== easternDay(now)) {
     cached = {

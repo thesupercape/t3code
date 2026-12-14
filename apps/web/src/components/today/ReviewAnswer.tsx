@@ -1,5 +1,6 @@
 /* oxlint-disable shadcn/no-unknown-classes -- These classes are defined in today.css. */
 import type { TodayEntry } from "@t3tools/contracts";
+/* oxlint-disable t3code/no-untranslated-copy -- Private Today/Dragon Review UI for Christine in English. */
 import { ArrowUpRightIcon } from "lucide-react";
 import { useState } from "react";
 
@@ -41,7 +42,7 @@ export function ReviewAnswer({
           Open Dragon Review <ArrowUpRightIcon />
         </button>
       ) : (
-        <p className="today-detail">Answer in Dragon Review on Elora.</p>
+        <p className="today-detail">Answer in Dragon Review on Mavis.</p>
       )}
       {status === "failed" ? <p role="status">Dragon Review could not open. Try again.</p> : null}
     </>

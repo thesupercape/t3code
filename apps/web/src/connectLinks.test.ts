@@ -195,7 +195,7 @@ describe("Connect links", () => {
     const { params } = hashParams(
       sendToConnectUrl(client, {
         title: "  Reconcile October  ",
-        chatUrl: "https://elora-1.taila26515.ts.net:3774/env/thread",
+        chatUrl: "https://mavis.taila26515.ts.net:3774/env/thread",
         requestId,
       }),
     );
@@ -203,7 +203,7 @@ describe("Connect links", () => {
       list: "tasks",
       add: "1",
       title: "Reconcile October",
-      chat: "https://elora-1.taila26515.ts.net:3774/env/thread",
+      chat: "https://mavis.taila26515.ts.net:3774/env/thread",
       request: requestId,
     });
   });
@@ -239,13 +239,13 @@ describe("Connect links", () => {
 
   it("links back to the chat from any device", () => {
     expect(chatUrlForConnect("env-1", "thread-1", "http://127.0.0.1:3773")).toBe(
-      "https://elora-1.taila26515.ts.net:3774/env-1/thread-1",
+      "https://mavis.taila26515.ts.net:3774/env-1/thread-1",
     );
     expect(chatUrlForConnect("env-1", "thread-1", "https://millie.example.ts.net")).toBe(
       "https://millie.example.ts.net/env-1/thread-1",
     );
     expect(chatUrlForConnect("env 1", "t/1", "t3://app")).toBe(
-      "https://elora-1.taila26515.ts.net:3774/env%201/t%2F1",
+      "https://mavis.taila26515.ts.net:3774/env%201/t%2F1",
     );
   });
 

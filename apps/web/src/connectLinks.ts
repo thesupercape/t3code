@@ -1,5 +1,10 @@
 /* oxlint-disable t3code/no-untranslated-copy -- RSQ Connect is Christine's internal English bookkeeping workspace */
-import { connectClientForSection, type ConnectClient } from "@t3tools/contracts";
+import {
+  connectClientForSection,
+  MAVIS_CONNECT_ORIGIN,
+  MAVIS_T3_ORIGIN,
+  type ConnectClient,
+} from "@t3tools/contracts";
 
 export { connectClientForSection, type ConnectClient };
 
@@ -8,11 +13,9 @@ export { connectClientForSection, type ConnectClient };
  * firm code ("HT FALR Faler Roofing") or by its saved company name; Connect
  * matches those against its own client list, so there is no second list here.
  */
-export const CONNECT_ORIGIN = "https://elora-1.taila26515.ts.net:3463";
+export const CONNECT_ORIGIN = MAVIS_CONNECT_ORIGIN;
 /** Direct local link to RSQ Connect's Review Open Items screen. */
 export const CONNECT_REVIEW_OPEN_ITEMS_URL = "http://127.0.0.1:3462/#review-open-items";
-/** Elora's T3 on the tailnet, used when this window runs from the desktop's loopback server. */
-const ELORA_T3_ORIGIN = "https://elora-1.taila26515.ts.net:3774";
 
 export const CONNECT_LISTS = [
   { id: "tasks", label: "One-off tasks" },
@@ -76,14 +79,14 @@ export function chatUrlForConnect(
   threadId: string,
   currentOrigin: string | undefined,
 ): string {
-  let base = ELORA_T3_ORIGIN;
+  let base = MAVIS_T3_ORIGIN;
   if (currentOrigin) {
     try {
       const url = new URL(currentOrigin);
       const loopback = ["127.0.0.1", "localhost", "[::1]", "0.0.0.0"].includes(url.hostname);
       if ((url.protocol === "https:" || url.protocol === "http:") && !loopback) base = url.origin;
     } catch {
-      // Keep Elora's address.
+      // Keep Mavis's address.
     }
   }
   return `${base}/${encodeURIComponent(environmentId)}/${encodeURIComponent(threadId)}`;

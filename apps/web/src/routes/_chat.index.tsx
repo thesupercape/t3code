@@ -83,7 +83,7 @@ function TodayRoute() {
     query.error ||
     (environment && !connected.has(environment.environmentId) && !query.isPending)
   ) {
-    unavailable.add(environment?.label.includes("Millie") ? "Millie" : "Elora");
+    unavailable.add(environment?.label.includes("Millie") ? "Millie" : "Mavis");
   }
   const snapshot = query.data;
   const local = primary ? saved.get(primary) : undefined;

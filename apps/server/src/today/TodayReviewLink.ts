@@ -1,7 +1,8 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Open the workstation's existing private Review URL locally.
+/* oxlint-disable effecttsgo/node-builtin-import -- Open the workstation's existing private Review URL locally. */
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import { isMavisLocalHostname } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import type { AuthenticatedSession } from "../auth/EnvironmentAuth.ts";
 import type { ServerConfig } from "../config.ts";
@@ -13,7 +14,7 @@ export function openTodayReview(config: ServerConfig["Service"], session: Authen
     if (
       session.subject !== "desktop-bootstrap" ||
       session.method === "browser-session-cookie" ||
-      NodeOS.hostname().toLowerCase() !== "elora.local" ||
+      !isMavisLocalHostname(NodeOS.hostname()) ||
       NodeOS.userInfo().username !== "christinesmith" ||
       NodePath.resolve(config.baseDir) !== NodePath.join(home, ".t3")
     )

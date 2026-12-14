@@ -1,4 +1,4 @@
-// @effect-diagnostics globalFetch:off nodeBuiltinImport:off -- Host status comes from launchd and the existing Fleet collector.
+/* oxlint-disable effecttsgo/global-fetch -- Host status comes from launchd and the existing Fleet collector. */
 import * as DateTime from "effect/DateTime";
 import type { TodayEntry } from "@t3tools/contracts";
 import { emptyEntry, execute } from "./TodayT3.ts";
@@ -62,11 +62,15 @@ export async function readBackground(): Promise<TodaySource> {
   const fleet = (await response.json()) as { machines: FleetMac[] };
   const machines = await Promise.all(
     fleet.machines.map(async (mac) => {
-      const name = /^millie/i.test(mac.name) ? "Millie" : mac.name;
+      const name = /^millie/i.test(mac.name)
+        ? "Millie"
+        : /^(?:elora|mavis)/i.test(mac.name)
+          ? "Mavis"
+          : mac.name;
       const launchStatus = new Map<string, { pid: string; exit: string }>();
       try {
         const list =
-          name === "Elora"
+          name === "Mavis"
             ? await execute("/bin/launchctl", ["list"])
             : await execute("/usr/bin/ssh", [
                 "-o",
@@ -86,7 +90,7 @@ export async function readBackground(): Promise<TodaySource> {
       }
       const runner = mac.sources.find((source) => source.name === "Background runner");
       // Fleet represents Millie's unpublished history with an empty unavailable runner entry.
-      if (runner?.status !== "ok" && (name === "Elora" || runner?.detail)) {
+      if (runner?.status !== "ok" && (name === "Mavis" || runner?.detail)) {
         unavailable.push(`${name}’s background jobs`);
       }
       const services = [...new Set([...mac.services, ...launchStatus.keys()])]
