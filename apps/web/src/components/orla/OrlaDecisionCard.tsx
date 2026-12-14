@@ -1,5 +1,5 @@
 /* oxlint-disable t3code/no-untranslated-copy -- Orla's internal English decision card for Christine */
-import { type ScopedThreadRef } from "@t3tools/contracts";
+import { ORLA_THREAD_ID, type ScopedThreadRef } from "@t3tools/contracts";
 import {
   ArrowLeftIcon,
   BotIcon,
@@ -10,9 +10,9 @@ import {
   SendIcon,
   StarIcon,
 } from "lucide-react";
-import { memo, useEffect, useEffectEvent, useRef, useState } from "react";
+import { memo, useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
 import { cn, newMessageId } from "../../lib/utils";
-import { useThreadShell } from "../../state/entities";
+import { useQuietThreadShell, useThreadShell } from "../../state/entities";
 import { threadEnvironment } from "../../state/threads";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { Button } from "../ui/button";
@@ -28,6 +28,7 @@ import {
   type OrlaDecisionDeck,
   type OrlaDecisionSection,
 } from "./orlaDecisions.logic";
+import { isOrlaSideQuest } from "./orlaSideQuests.logic";
 
 interface StoredDecisionState {
   answers: OrlaDecisionAnswerMap;
@@ -87,6 +88,19 @@ export interface OrlaDecisionCardProps {
   readonly onSubmitAnswers?: ((formattedText: string) => Promise<boolean> | boolean) | undefined;
   /** Override auto-send delay in tests (default 1800ms). */
   readonly autoSendDelayMs?: number | undefined;
+}
+
+/** Renders `OrlaDecisionCard` on Orla main or an Orla Side Quest, else falls back to plain code. */
+export function OrlaDecisionCardGate({
+  fallback,
+  ...props
+}: OrlaDecisionCardProps & { readonly fallback: ReactNode }) {
+  const isMainOrla = props.threadRef.threadId === ORLA_THREAD_ID;
+  const shell = useQuietThreadShell(isMainOrla ? null : props.threadRef);
+  const allowed =
+    isMainOrla || (shell !== null && isOrlaSideQuest(shell, props.threadRef.environmentId));
+  if (!allowed) return fallback;
+  return <OrlaDecisionCard {...props} />;
 }
 
 export const OrlaDecisionCard = memo(function OrlaDecisionCard({

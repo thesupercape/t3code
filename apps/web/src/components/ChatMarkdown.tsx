@@ -21,7 +21,6 @@ import { usePullRequestLinking } from "~/hooks/usePullRequestLinking";
 import {
   AuthFilesystemReadScope,
   AuthOrchestrationOperateScope,
-  ORLA_THREAD_ID,
   SOURCE_CONTROL_MEDIA_ASSET,
 } from "@t3tools/contracts";
 import { chatMarkdownImageSource } from "@t3tools/shared/markdownHast";
@@ -230,7 +229,7 @@ import { matchInlineSkills } from "@t3tools/shared/inlineSkills";
 import { collectComposerModelMentions } from "@t3tools/client-runtime/composer-model-mentions";
 import { splitMarkdownBlocks } from "./chat/markdownStreamBlocks";
 import { MarkdownMermaidCodeBlock } from "./chat/MarkdownMermaidCodeBlock";
-import { OrlaDecisionCard } from "./orla/OrlaDecisionCard";
+import { OrlaDecisionCardGate } from "./orla/OrlaDecisionCard";
 import { MarkdownTable } from "./chat/MarkdownTable";
 import { MarkdownDetails } from "./chat/MarkdownDetails";
 import {
@@ -2067,16 +2066,24 @@ const CHAT_MARKDOWN_COMPONENTS = {
         </Suspense>
       </RenderErrorBoundary>
     );
-    if (
-      (language === "orla-decisions" || language === "orla-decision") &&
-      threadRef?.threadId === ORLA_THREAD_ID
-    ) {
+    if ((language === "orla-decisions" || language === "orla-decision") && threadRef) {
       return (
-        <OrlaDecisionCard
+        <OrlaDecisionCardGate
           code={codeBlock.code}
           threadRef={threadRef}
           canOperateHost={canOperateHost}
           isStreaming={isStreaming && !isClosedCodeFence(node, text, codeBlock.code)}
+          fallback={
+            <MarkdownCodeBlock
+              code={codeBlock.code}
+              language={language}
+              fenceTitle={fenceTitle}
+              theme={resolvedTheme}
+              isStreaming={isStreaming}
+            >
+              {highlightedCode}
+            </MarkdownCodeBlock>
+          }
         />
       );
     }
