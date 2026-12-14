@@ -67,6 +67,8 @@ import {
 import { T, useGT, Var } from "gt-react";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
+const ORLA_FULL_NAME = "Operational Rhythm and Life Anchor";
+
 interface ChatHeaderProps {
   activeThreadEnvironmentId: EnvironmentId;
   activeThreadId: ThreadId;
@@ -93,6 +95,53 @@ function resolveRenameCommit(input: {
   if (trimmed.length === 0) return { action: "reject-empty" };
   if (trimmed === input.originalTitle) return { action: "noop" };
   return { action: "commit", title: trimmed };
+}
+
+function OrlaTagline() {
+  const slotRef = useRef<HTMLSpanElement>(null);
+  const labelRef = useRef<HTMLSpanElement>(null);
+  const [widths, setWidths] = useState({ available: 0, natural: 0 });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- observes the remaining breadcrumb space and the intrinsic label width, including font changes
+  useEffect(() => {
+    const slot = slotRef.current;
+    const label = labelRef.current;
+    if (!slot || !label) return;
+    return observeResize([slot, label], () => {
+      setWidths({
+        available: slot.getBoundingClientRect().width,
+        natural: label.getBoundingClientRect().width,
+      });
+    });
+  }, []);
+
+  const breathingRoom = 20;
+  const maxWidth = Math.min(widths.natural, Math.max(0, widths.available - breathingRoom));
+  const progress = widths.natural > 0 ? maxWidth / widths.natural : 0;
+  const opacity = progress * progress * (3 - 2 * progress);
+  const fadeWidth = Math.min(20, widths.natural - maxWidth, maxWidth);
+  const maskImage =
+    fadeWidth > 0
+      ? `linear-gradient(to right, black calc(100% - ${fadeWidth}px), transparent)`
+      : undefined;
+
+  return (
+    <span ref={slotRef} className="min-w-0 flex-1 [contain:inline-size]">
+      <span
+        className="block w-max overflow-hidden text-xs font-normal text-orla-ink/85 motion-safe:transition-opacity motion-safe:duration-100 dark:text-orla-glow/85"
+        data-orla-tagline
+        dir="ltr"
+        aria-hidden={progress === 0}
+        style={{ maxWidth, opacity, maskImage }}
+      >
+        <span ref={labelRef} className="flex w-max items-center gap-1.5 whitespace-nowrap">
+          <span aria-hidden className="opacity-65">
+            ·
+          </span>
+          <span>{ORLA_FULL_NAME}</span>
+        </span>
+      </span>
+    </span>
+  );
 }
 
 export const ChatHeader = memo(function ChatHeader({
@@ -165,6 +214,10 @@ export const ChatHeader = memo(function ChatHeader({
       ? renaming.title
       : null;
   const isRenamingTitle = renamingTitle !== null;
+  const showOrlaTagline = isOrlaThread && renamingTitle === null;
+  const threadTitleTooltip = showOrlaTagline
+    ? `${activeThreadTitle} (${ORLA_FULL_NAME})`
+    : activeThreadTitle;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures the breadcrumb list DOM via ResizeObserver, a frame and font loads to collapse the parent title
   useEffect(() => {
     const list = breadcrumbContainerRef.current?.querySelector("ol");
@@ -197,14 +250,8 @@ export const ChatHeader = memo(function ChatHeader({
       document.fonts.removeEventListener("loadingdone", measure);
       stopObserving();
     };
-  }, [
-    // Title, font and rename changes resize the breadcrumb text without resizing the list, so it re-measures.
-    activeProjectName,
-    activeThreadTitle,
-    parentThreadLink,
-    interfaceFont,
-    isRenamingTitle,
-  ]);
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Title, font and rename changes can resize breadcrumb text while the list stays the same width.
+  }, [activeProjectName, activeThreadTitle, parentThreadLink, interfaceFont, isRenamingTitle]);
   const renameCommittedRef = useRef(false);
   const titleButtonRef = useRef<HTMLButtonElement>(null);
   const startRename = () => {
@@ -400,7 +447,10 @@ export const ChatHeader = memo(function ChatHeader({
             </WorkspaceBreadcrumbSeparator>
           </>
         ) : null}
-        <WorkspaceBreadcrumbItem current className="min-w-10 flex-1">
+        <WorkspaceBreadcrumbItem
+          current
+          className={cn("min-w-10 flex-1", showOrlaTagline && "min-w-max")}
+        >
           {renamingTitle !== null ? (
             <input
               autoFocus
@@ -435,7 +485,7 @@ export const ChatHeader = memo(function ChatHeader({
                   className="group/thread-title inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1 rounded-sm text-left focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                 />
               }
-              label={activeThreadTitle}
+              label={threadTitleTooltip}
             >
               <h2 className="min-w-0" dir={textDirection(activeThreadTitle)}>
                 <WorkspaceBreadcrumbText>{activeThreadTitle}</WorkspaceBreadcrumbText>
@@ -451,15 +501,16 @@ export const ChatHeader = memo(function ChatHeader({
               render={
                 <h2
                   aria-label={activeThreadTitle}
-                  className="min-w-0 flex-1"
+                  className={cn("min-w-0", !showOrlaTagline && "flex-1")}
                   dir={textDirection(activeThreadTitle)}
                 />
               }
-              label={activeThreadTitle}
+              label={threadTitleTooltip}
             >
               <WorkspaceBreadcrumbText>{activeThreadTitle}</WorkspaceBreadcrumbText>
             </SharedTooltipTrigger>
           )}
+          {showOrlaTagline ? <OrlaTagline /> : null}
           {renamingTitle === null && activeThreadLinkOrigin ? (
             <SharedTooltipTrigger
               render={<Badge variant="info" size="sm" />}

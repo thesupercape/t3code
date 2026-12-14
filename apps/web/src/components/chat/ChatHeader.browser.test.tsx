@@ -151,6 +151,96 @@ it.each(["blur", "Enter"] as const)(
   },
 );
 
+it("fades Orla's full name with the space left by the breadcrumb and header controls", async () => {
+  await page.viewport(1100, 844);
+  const environmentId = EnvironmentId.make("environment");
+  const container = document.createElement("div");
+  container.style.width = "1000px";
+  const header = (rightPanelOpen: boolean) => (
+    <ChatHeader
+      activeThreadEnvironmentId={environmentId}
+      activeThreadId={ThreadId.make(ORLA_THREAD_ID)}
+      activeThreadTitle="Orla"
+      isServerThread
+      activeProject={{
+        id: ProjectId.make("orla-project"),
+        environmentId,
+        title: "Codex Workroom",
+        workspaceRoot: "/workroom",
+        repositoryIdentity: null,
+        defaultModelSelection: null,
+        scripts: [],
+        createdAt: "2026-01-01T00:00:00.000Z",
+        updatedAt: "2026-01-01T00:00:00.000Z",
+      }}
+      parentThreadLink={null}
+      onOpenThread={() => {}}
+      rightPanelOpen={rightPanelOpen}
+      onNewThreadInProject={() => {}}
+    />
+  );
+  await using screen = await render(header(false), { container });
+  const tagline = screen.container.querySelector<HTMLElement>("[data-orla-tagline]")!;
+  const fullName = screen.getByText("Operational Rhythm and Life Anchor", { exact: true });
+  const title = screen.getByRole("button", { name: "Thread actions for Orla" });
+  const project = screen.getByRole("button", { name: "New thread in Codex Workroom" });
+  const review = screen.getByRole("link", { name: "Review Open Items in Connect" });
+  const pause = screen.getByRole("button", { name: "Pause thread" });
+
+  await expect.element(fullName).toBeInTheDocument();
+  await expect.element(fullName).toBeVisible();
+  await vi.waitFor(() => expect(getComputedStyle(tagline).opacity).toBe("1"));
+  expect(getComputedStyle(tagline).maskImage).toBe("none");
+  const fullWidth = tagline.getBoundingClientRect().width;
+  const titleWidth = title.element().getBoundingClientRect().width;
+  const projectWidth = project.element().getBoundingClientRect().width;
+
+  container.style.width = "730px";
+  await vi.waitFor(() => {
+    const opacity = Number(getComputedStyle(tagline).opacity);
+    expect(opacity).toBeGreaterThan(0);
+    expect(opacity).toBeLessThan(1);
+    expect(getComputedStyle(tagline).maskImage).toContain("linear-gradient");
+    expect(tagline.getBoundingClientRect().width).toBeLessThan(fullWidth);
+  });
+  expect(title.element().getBoundingClientRect().width).toBe(titleWidth);
+  expect(project.element().getBoundingClientRect().width).toBe(projectWidth);
+  expect(tagline.getBoundingClientRect().right).toBeLessThan(
+    review.element().getBoundingClientRect().left,
+  );
+  expect(review.element().getBoundingClientRect().right).toBeLessThan(
+    pause.element().getBoundingClientRect().left,
+  );
+
+  const midWidth = tagline.getBoundingClientRect().width;
+  await screen.rerender(header(true));
+  await vi.waitFor(() => expect(tagline.getBoundingClientRect().width).toBeGreaterThan(midWidth));
+  await screen.rerender(header(false));
+
+  container.style.width = "620px";
+  await vi.waitFor(() => {
+    expect(getComputedStyle(tagline).opacity).toBe("0");
+    expect(tagline.getBoundingClientRect().width).toBe(0);
+    expect(tagline).toHaveAttribute("aria-hidden", "true");
+  });
+  expect(title.element().getBoundingClientRect().width).toBe(titleWidth);
+  expect(container.scrollWidth).toBe(container.clientWidth);
+  await title.hover();
+  await expect
+    .element(page.getByText("Orla (Operational Rhythm and Life Anchor)", { exact: true }))
+    .toBeVisible();
+
+  container.style.width = "1000px";
+  await vi.waitFor(() => {
+    expect(getComputedStyle(tagline).opacity).toBe("1");
+    expect(tagline.getBoundingClientRect().width).toBe(fullWidth);
+    expect(tagline).toHaveAttribute("aria-hidden", "false");
+  });
+  await title.dblClick();
+  await expect.element(screen.getByRole("textbox", { name: "Thread title" })).toBeVisible();
+  await expect.element(fullName).not.toBeInTheDocument();
+});
+
 it("hides Add task in Connect on Orla's chat and shows Review Open Items link only on Orla", async () => {
   const environmentId = EnvironmentId.make("environment");
   await using screen = await render(
@@ -189,6 +279,9 @@ it("hides Add task in Connect on Orla's chat and shows Review Open Items link on
   await expect
     .element(screen.getByRole("button", { name: "Add task in Connect" }))
     .toBeInTheDocument();
+  await expect
+    .element(screen.getByText("Operational Rhythm and Life Anchor", { exact: true }))
+    .not.toBeInTheDocument();
   await expect
     .element(screen.getByRole("link", { name: "Review Open Items in Connect" }))
     .not.toBeInTheDocument();
