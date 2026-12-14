@@ -241,6 +241,8 @@ export interface FakeThread {
   readonly woke?: true;
   /** Makes this a thread deleted on the server: the shell leaves it out and its detail says so. */
   readonly deleted?: true;
+  /** Makes this a thread no one has sent a message to yet, as a side chat is right after its fork. */
+  readonly unused?: true;
   readonly id: ThreadId;
   readonly title: string;
   /** Defaults to GPT-5.4 on Codex. */
@@ -319,7 +321,7 @@ function shellOf(thread: FakeThread): OrchestrationV2ThreadShell {
     status: latest ? "completed" : "idle",
     pendingRuntimeRequest: null,
     latestVisibleMessage: null,
-    latestUserMessageAt: AT,
+    latestUserMessageAt: thread.unused ? null : AT,
     hasActionableProposedPlan: false,
     itemCount: thread.items.length,
     visibleItemCount: thread.items.length,
@@ -462,12 +464,29 @@ const handlers: Record<string, (input: never) => unknown> = {
     Effect.suspend(() => {
       dispatched.push(command);
       if (acceptCommands && !holdCommand(command)) {
+        // A side chat that is deleted or archived leaves the shell, as the server's own does.
+        const closedSideChat =
+          (command.type === "thread.delete" || command.type === "thread.archive") &&
+          shellSubscriber !== null
+            ? threads.find((thread) => thread.id === command.threadId && thread.sideChatOf)
+            : undefined;
+        if (closedSideChat !== undefined && shellSubscriber !== null) {
+          threads = threads.filter((thread) => thread !== closedSideChat);
+          sequence += 1;
+          return Queue.offer(shellSubscriber, {
+            kind: "thread.removed",
+            sequence,
+            location: "active",
+            threadId: closedSideChat.id,
+          }).pipe(Effect.as({ sequence }));
+        }
         if (command.type !== "thread.fork" || !command.sideChat || shellSubscriber === null)
           return Effect.succeed({ sequence: sequence + 1 });
         const fork: FakeThread = {
           id: command.targetThreadId,
           title: command.title ?? "Side chat",
           sideChatOf: command.sourceThreadId,
+          unused: true,
           runs: [],
           items: [],
         };

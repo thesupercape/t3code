@@ -30,7 +30,16 @@ vi.mock(import("~/hooks/useThreadActionMenu"), () => ({
   }),
 }));
 
+// Off unless a test turns it on, so the other headers here lay out as they did before side quests.
+const sideQuests = vi.hoisted(() => ({ offered: false, quests: [] as unknown[] }));
+vi.mock(import("../orla/useOrlaSideQuests"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  useOrlaSideQuestsOffered: () => sideQuests.offered,
+  useOrlaSideQuests: (() => sideQuests.quests) as never,
+}));
+
 import { render } from "../../../test/render";
+import { readOrlaSideQuestView, resetOrlaSideQuestViewsForTests } from "../orla/orlaSideQuestStore";
 import { ChatHeader } from "./ChatHeader";
 
 it("opens the chat's nested section as a right-panel tab from its chip at phone width", async () => {
@@ -285,4 +294,131 @@ it("hides Add task in Connect on Orla's chat and shows Review Open Items link on
   await expect
     .element(screen.getByRole("link", { name: "Review Open Items in Connect" }))
     .not.toBeInTheDocument();
+});
+
+function sideQuestHeader(threadId: string, key: string) {
+  return (
+    <ChatHeader
+      key={key}
+      activeThreadEnvironmentId={EnvironmentId.make("environment")}
+      activeThreadId={ThreadId.make(threadId)}
+      activeThreadTitle={threadId === ORLA_THREAD_ID ? "Orla" : "IT Ally monthly review"}
+      isServerThread
+      activeProject={null}
+      parentThreadLink={null}
+      onOpenThread={() => {}}
+      rightPanelOpen={false}
+      onNewThreadInProject={() => {}}
+    />
+  );
+}
+
+function offerSideQuests(quests: ReadonlyArray<unknown> = []): Disposable {
+  sideQuests.offered = true;
+  sideQuests.quests = [...quests];
+  return {
+    [Symbol.dispose]: () => {
+      sideQuests.offered = false;
+      sideQuests.quests = [];
+      resetOrlaSideQuestViewsForTests();
+    },
+  };
+}
+
+it("shows Side Quest beside Review Open Items only on Orla, and it opens and closes the drawer", async () => {
+  using _sideQuests = offerSideQuests();
+  const environmentId = EnvironmentId.make("environment");
+  const container = document.createElement("div");
+  container.style.width = "1000px";
+  await using screen = await render(sideQuestHeader(ORLA_THREAD_ID, "orla"), { container });
+  const button = screen.getByRole("button", { name: "Side Quest", exact: true });
+  await expect.element(button).toBeVisible();
+  await expect.element(button).toHaveAttribute("aria-pressed", "false");
+  const review = screen.getByRole("link", { name: "Review Open Items in Connect" });
+  const gap =
+    button.element().getBoundingClientRect().left - review.element().getBoundingClientRect().right;
+  expect(gap).toBeGreaterThanOrEqual(0);
+  expect(gap).toBeLessThanOrEqual(8);
+  expect(container.querySelector("[data-orla-side-quest-count]")).toBeNull();
+  expect(container.querySelector("[data-orla-side-quest-dot]")).toBeNull();
+
+  await button.click();
+  expect(readOrlaSideQuestView(environmentId).open).toBe(true);
+  await expect.element(button).toHaveAttribute("aria-pressed", "true");
+  await button.click();
+  expect(readOrlaSideQuestView(environmentId).open).toBe(false);
+  await expect.element(button).toHaveAttribute("aria-pressed", "false");
+
+  // The header never grows wider than a narrow Orla window.
+  container.style.width = "620px";
+  await vi.waitFor(() => expect(container.scrollWidth).toBe(container.clientWidth));
+  await expect.element(button).toBeVisible();
+
+  await screen.rerender(sideQuestHeader("client-thread", "client"));
+  await expect
+    .element(screen.getByRole("button", { name: "Add task in Connect" }))
+    .toBeInTheDocument();
+  await expect.element(screen.getByRole("button", { name: /Side Quest/ })).not.toBeInTheDocument();
+
+  // A server without side chats offers no side quests, on Orla either.
+  sideQuests.offered = false;
+  await screen.rerender(sideQuestHeader(ORLA_THREAD_ID, "orla-without-side-chats"));
+  await expect
+    .element(screen.getByRole("link", { name: "Review Open Items in Connect" }))
+    .toBeInTheDocument();
+  await expect.element(screen.getByRole("button", { name: /Side Quest/ })).not.toBeInTheDocument();
+});
+
+it("counts open side quests on the Side Quest button and marks one answering or waiting on her", async () => {
+  const quest = (id: string, overrides: Record<string, unknown> = {}) => ({
+    environmentId: EnvironmentId.make("environment"),
+    id: ThreadId.make(id),
+    title: id,
+    createdAt: "2026-12-14T09:00:00.000Z",
+    archivedAt: null,
+    latestUserMessageAt: "2026-12-14T09:05:00.000Z",
+    latestRun: { status: "completed" },
+    hasPendingApprovals: false,
+    hasPendingUserInput: false,
+    runtime: { status: "idle" },
+    lineage: { parentThreadId: ORLA_THREAD_ID, sideChat: true },
+    ...overrides,
+  });
+  const ready = quest("ready", { latestUserMessageAt: null, latestRun: null });
+  using _sideQuests = offerSideQuests([
+    quest("answering", { runtime: { status: "running" } }),
+    quest("quiet"),
+    ready,
+  ]);
+  await using screen = await render(sideQuestHeader(ORLA_THREAD_ID, "working"));
+  const count = () => screen.container.querySelector("[data-orla-side-quest-count]");
+  const dot = () => screen.container.querySelector<HTMLElement>("[data-orla-side-quest-dot]");
+  // A composer that is only ready is not an open side quest.
+  await expect
+    .element(screen.getByRole("button", { name: "Side Quest, 2 open", exact: true }))
+    .toBeVisible();
+  expect(count()?.textContent).toBe("2");
+  expect(dot()?.dataset.orlaSideQuestDot).toBe("working");
+
+  sideQuests.quests = [quest("asks", { hasPendingUserInput: true }), ready];
+  await screen.rerender(sideQuestHeader(ORLA_THREAD_ID, "needs-you"));
+  await expect
+    .element(screen.getByRole("button", { name: "Side Quest, 1 open", exact: true }))
+    .toBeVisible();
+  expect(count()?.textContent).toBe("1");
+  expect(dot()?.dataset.orlaSideQuestDot).toBe("needs-you");
+
+  sideQuests.quests = [quest("quiet")];
+  await screen.rerender(sideQuestHeader(ORLA_THREAD_ID, "quiet"));
+  await expect
+    .element(screen.getByRole("button", { name: "Side Quest, 1 open", exact: true }))
+    .toBeVisible();
+  expect(dot()).toBeNull();
+
+  sideQuests.quests = [ready];
+  await screen.rerender(sideQuestHeader(ORLA_THREAD_ID, "ready-only"));
+  await expect
+    .element(screen.getByRole("button", { name: "Side Quest", exact: true }))
+    .toBeVisible();
+  expect(count()).toBeNull();
 });

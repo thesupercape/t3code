@@ -207,6 +207,27 @@ describe("buildOrlaClientRailItems", () => {
     expect(ahs.connectReviewCount).toBe(1);
   });
 
+  it("leaves side chats out of a client's chats, Orla's side quests among them", () => {
+    const sideChat = (id: string, parentThreadId: string) =>
+      makeThread(id, "sec-ita", {
+        title: "Outlook keeps asking me to sign in",
+        lineage: { parentThreadId, relationshipToParent: "fork", sideChat: true },
+      });
+    const items = buildOrlaClientRailItems({
+      projects,
+      threads: [
+        makeThread("t-ita", "sec-ita"),
+        sideChat("orla-side-quest", ORLA_THREAD_ID),
+        sideChat("client-side-chat", "t-ita"),
+      ],
+    });
+    const ita = items.find((item) => item.sectionId === "sec-ita")!;
+    expect(ita.threads.map((thread) => thread.threadId)).toEqual(["t-ita"]);
+    expect(
+      items.flatMap((item) => item.threads).some((thread) => thread.title.includes("Outlook")),
+    ).toBe(false);
+  });
+
   it("filters by client code, subtitle, child section, or thread title", () => {
     const items = buildOrlaClientRailItems({
       projects,

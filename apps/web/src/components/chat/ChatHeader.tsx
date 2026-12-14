@@ -60,6 +60,7 @@ import {
   SendToConnectButton,
 } from "../ConnectButtons";
 import { contextMenuSourceOf } from "~/contextMenuSource";
+import { OrlaSideQuestButton } from "../orla/OrlaSideQuestButton";
 import {
   resolveProjectDisplayTitle,
   selectProjectGroupingSettings,
@@ -558,6 +559,9 @@ export const ChatHeader = memo(function ChatHeader({
       {isOrlaThread ? (
         <div className="flex shrink-0 items-center gap-1">
           <ReviewOpenItemsConnectLink variant="header" />
+          {isServerThread ? (
+            <OrlaSideQuestButton environmentId={activeThreadEnvironmentId} />
+          ) : null}
         </div>
       ) : null}
       {!isOrlaThread && (connectClient || isServerThread) ? (

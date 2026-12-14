@@ -138,6 +138,8 @@ export default function SideThreadPane(props: {
   readonly onClose: () => void;
   readonly onBackToSubagents?: (() => void) | undefined;
   readonly onOpenInMainView?: (() => void) | undefined;
+  /** Leaves out the title row where the host draws its own, as Orla's side quest drawer does. */
+  readonly hideHeader?: boolean;
 }) {
   const { parentRef, surface } = props;
   const { threadId } = surface;
@@ -346,7 +348,7 @@ export default function SideThreadPane(props: {
       data-testid="side-thread-pane"
       className="flex h-full min-h-0 flex-col"
     >
-      {isSideChat ? (
+      {props.hideHeader ? null : isSideChat ? (
         <div className="flex h-9 shrink-0 items-center gap-1 border-b border-border pr-1 pl-3">
           <h2 className="min-w-0 flex-1 truncate text-xs font-medium" dir={textDirection(title)}>
             {title}

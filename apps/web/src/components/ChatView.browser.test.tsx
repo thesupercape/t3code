@@ -1,6 +1,11 @@
 import { createMemoryHistory } from "@tanstack/react-router";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { ORCHESTRATION_V2_WS_METHODS, ThreadId, WS_METHODS } from "@t3tools/contracts";
+import {
+  ORCHESTRATION_V2_WS_METHODS,
+  ORLA_THREAD_ID,
+  ThreadId,
+  WS_METHODS,
+} from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
 import * as Schema from "effect/Schema";
@@ -10,6 +15,7 @@ import { expect, it, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
 
 import { AppRoot } from "~/AppRoot";
+import appStyles from "~/index.css?inline";
 // The route loads ChatView lazily, and its first transform (React Compiler over ~4k lines)
 // takes 6-11s; importing it here keeps that out of the test's timeout.
 import "~/components/ChatView";
@@ -20,6 +26,7 @@ import { getRouter } from "~/router";
 import { buildAskAboutPullRequestHandoff } from "~/components/pullRequest/pullRequestDetail.logic";
 import { writeHandoffToComposer } from "~/components/pullRequest/usePullRequestActions";
 import { openThreadPopout, threadPopoutWindow } from "~/threadPopoutStore";
+import { resetOrlaSideQuestViewsForTests } from "~/components/orla/orlaSideQuestStore";
 import {
   ENVIRONMENT_ID,
   PROJECT_ID,
@@ -29,6 +36,7 @@ import {
   rejectPendingCommand,
   threadWithHistory,
   type FakeDriver,
+  type FakeThread,
 } from "../../test/fakeEnvironment";
 import { act, render, stubGlobal } from "../../test/render";
 
@@ -1009,4 +1017,337 @@ it("a delegated thread names its source by the environment's current name in bot
   await expect
     .element(page.getByText(/^From /), { timeout: 5_000 })
     .toHaveTextContent("From Render scenarios");
+});
+
+const ORLA = ThreadId.make(ORLA_THREAD_ID);
+const orlaThread = (): FakeThread => ({ ...threadWithHistory(ORLA_THREAD_ID, 24), title: "Orla" });
+const sideQuestThread = (name: string, title: string): FakeThread => ({
+  ...threadWithHistory(name, 1),
+  title,
+  sideChatOf: ORLA,
+});
+
+/** Orla's chat scrolled to the middle of her history, with checks that nothing moved it since. */
+async function openOrlaMidHistory() {
+  await page.viewport(1400, 900);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+    confirmThreadArchive: false,
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${ORLA_THREAD_ID}`] }),
+  );
+  await router.load();
+  // These scenarios are about layout: the drawer lies over a chat that scrolls inside the window.
+  // The rest of this file runs unstyled, so the stylesheet is theirs alone and leaves with them.
+  const styles = document.createElement("style");
+  styles.textContent = appStyles;
+  document.head.append(styles);
+  const rendered = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  const app = {
+    [Symbol.asyncDispose]: async () => {
+      await rendered[Symbol.asyncDispose]();
+      styles.remove();
+    },
+  };
+  const drawer = () => document.querySelector<HTMLElement>("[data-orla-side-quest-drawer]");
+  const mainScroller = () =>
+    [...document.querySelectorAll<HTMLElement>(".messages-timeline-scroll")].find(
+      (candidate) => candidate.closest("[data-orla-side-quest-drawer]") === null,
+    );
+  // A failed setup still takes the app down, so the next test starts from an empty page.
+  const settled = await (async () => {
+    await expect.element(page.getByText(`Answer 23 for ${ORLA_THREAD_ID}.`)).toBeVisible();
+    await vi.waitFor(() => {
+      const candidate = mainScroller();
+      expect(candidate).toBeDefined();
+      expect(candidate!.scrollHeight - candidate!.clientHeight).toBeGreaterThan(800);
+    });
+    const scroller = mainScroller()!;
+    const middle = Math.round((scroller.scrollHeight - scroller.clientHeight) / 2);
+    // She scrolled up herself; the timeline only stops following the end for the reader's own input.
+    scroller.dispatchEvent(new WheelEvent("wheel", { deltaY: -400, bubbles: true }));
+    scroller.scrollTop = middle;
+    await vi.waitFor(() => expect(Math.abs(scroller.scrollTop - middle)).toBeLessThanOrEqual(2));
+    let line: HTMLElement | undefined;
+    // The list draws the rows for the new position a moment later; her line is one on screen.
+    await vi.waitFor(() => {
+      const view = scroller.getBoundingClientRect();
+      line = [...scroller.querySelectorAll<HTMLElement>("[data-timeline-row-id]")].find((row) => {
+        const { top, bottom } = row.getBoundingClientRect();
+        return top >= view.top && bottom <= view.bottom;
+      });
+      expect(line).toBeDefined();
+    });
+    return { scroller, line: line! };
+  })().catch(async (error: unknown) => {
+    await app[Symbol.asyncDispose]();
+    throw error;
+  });
+  const { scroller, line } = settled;
+  const before = {
+    scrollTop: scroller.scrollTop,
+    width: scroller.clientWidth,
+    lineTop: line.getBoundingClientRect().top,
+  };
+  return {
+    app,
+    router,
+    drawer,
+    sideQuestButton: () => page.getByRole("button", { name: /^Side Quest/ }),
+    sideQuestEditor: () => drawer()?.querySelector<HTMLElement>('[data-testid="composer-editor"]'),
+    forks: () => dispatchedCommands().filter((command) => command.type === "thread.fork"),
+    /** Same route, same mounted timeline, same line on screen. */
+    expectOrlaUnmoved: () => {
+      expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${ORLA_THREAD_ID}`);
+      expect(mainScroller()).toBe(scroller);
+      expect(scroller.isConnected).toBe(true);
+      expect(line.isConnected).toBe(true);
+      expect(Math.abs(scroller.scrollTop - before.scrollTop)).toBeLessThanOrEqual(1);
+      expect(scroller.clientWidth).toBe(before.width);
+      expect(Math.abs(line.getBoundingClientRect().top - before.lineTop)).toBeLessThanOrEqual(1);
+    },
+  };
+}
+
+it("Orla's Side Quest drawer opens over her chat without moving it and leaves no empty thread behind", async () => {
+  using _views = { [Symbol.dispose]: resetOrlaSideQuestViewsForTests };
+  using _environment = installFakeEnvironment([orlaThread(), threadWithHistory("client-chat", 1)], {
+    acceptCommands: true,
+  });
+  const orla = await openOrlaMidHistory();
+  await using _app = orla.app;
+  const { drawer, sideQuestEditor, forks, expectOrlaUnmoved } = orla;
+  const focusedInDrawer = () =>
+    vi.waitFor(() => {
+      expect(sideQuestEditor()).not.toBeNull();
+      expect(document.activeElement).toBe(sideQuestEditor());
+    });
+
+  // The first open starts one hidden side chat of Orla and puts the caret in its composer.
+  expect(drawer()).toBeNull();
+  await orla.sideQuestButton().click();
+  await vi.waitFor(() => expect(forks()).toHaveLength(1));
+  expect(forks()[0]).toMatchObject({
+    sideChat: true,
+    sourceThreadId: ORLA_THREAD_ID,
+    title: "Side quest",
+  });
+  const first = (forks()[0] as { targetThreadId: ThreadId }).targetThreadId;
+  await vi.waitFor(() => expect(drawer()?.textContent).toContain("New side quest"));
+  await focusedInDrawer();
+  await expect.element(orla.sideQuestButton()).toHaveAttribute("aria-pressed", "true");
+  // It lies over the chat, inside the chat's own column, at drawer width.
+  const width = drawer()!.getBoundingClientRect().width;
+  expect(width).toBeGreaterThanOrEqual(440);
+  expect(width).toBeLessThanOrEqual(520);
+  expectOrlaUnmoved();
+  // Nothing opened in the right panel, which would have resized her chat.
+  expect(
+    useRightPanelStore.getState().byThreadKey[`${ENVIRONMENT_ID}:${ORLA_THREAD_ID}`]?.surfaces ??
+      [],
+  ).toEqual([]);
+
+  // Escape closes it and deletes the side quest she never used.
+  await userEvent.keyboard("{Escape}");
+  await vi.waitFor(() => expect(drawer()).toBeNull());
+  expect(dispatchedCommands()).toContainEqual(
+    expect.objectContaining({ type: "thread.delete", threadId: first, onlyIfUnused: true }),
+  );
+  await expect.element(orla.sideQuestButton()).toHaveFocus();
+  await expect.element(orla.sideQuestButton()).toHaveAttribute("aria-pressed", "false");
+  expectOrlaUnmoved();
+
+  // Typing in a side quest keeps it: the header button closes the drawer and brings it back.
+  await orla.sideQuestButton().click();
+  await vi.waitFor(() => expect(forks()).toHaveLength(2));
+  const second = (forks()[1] as { targetThreadId: ThreadId }).targetThreadId;
+  await focusedInDrawer();
+  await insertText("Outlook is asking me to sign in");
+  await vi.waitFor(() =>
+    expect(readComposerDraftPrompt(scopeThreadRef(ENVIRONMENT_ID, second))).toBe(
+      "Outlook is asking me to sign in",
+    ),
+  );
+  expectOrlaUnmoved();
+  await orla.sideQuestButton().click();
+  await vi.waitFor(() => expect(drawer()).toBeNull());
+  expect(
+    dispatchedCommands().filter(
+      (command) => command.type === "thread.delete" && command.threadId === second,
+    ),
+  ).toEqual([]);
+  expectOrlaUnmoved();
+  await orla.sideQuestButton().click();
+  await focusedInDrawer();
+  expect(sideQuestEditor()?.textContent).toContain("Outlook is asking me to sign in");
+  expect(forks()).toHaveLength(2);
+
+  // Sending goes to the side quest, never to Orla's own thread.
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() =>
+    expect(dispatchedCommands()).toContainEqual(
+      expect.objectContaining({
+        type: "message.dispatch",
+        threadId: second,
+        text: "Outlook is asking me to sign in",
+      }),
+    ),
+  );
+  expect(
+    dispatchedCommands().filter(
+      (command) => command.type === "message.dispatch" && command.threadId === ORLA_THREAD_ID,
+    ),
+  ).toEqual([]);
+  expectOrlaUnmoved();
+
+  // The × closes it too, and her place in Orla is still the same line.
+  await page.getByRole("button", { name: "Close side quest" }).click();
+  await vi.waitFor(() => expect(drawer()).toBeNull());
+  expectOrlaUnmoved();
+});
+
+it("Orla's side quests switch, take a pasted screenshot, finish one at a time, and stay out of the sidebar", async () => {
+  using _views = { [Symbol.dispose]: resetOrlaSideQuestViewsForTests };
+  const outlook = sideQuestThread("quest-a-outlook", "Outlook keeps asking me to sign in");
+  const meaning = sideQuestThread("quest-b-meaning", "What Orla stands for");
+  using _environment = installFakeEnvironment(
+    [orlaThread(), threadWithHistory("client-chat", 1), outlook, meaning],
+    { acceptCommands: true },
+  );
+  const orla = await openOrlaMidHistory();
+  await using _app = orla.app;
+  using _uploads = acceptAttachmentUploads();
+  const { drawer, sideQuestEditor, forks, expectOrlaUnmoved } = orla;
+  const shownQuest = () =>
+    drawer()?.querySelector<HTMLElement>("[data-side-chat-pane]")?.dataset.sideChatPane;
+  const title = () => drawer()?.querySelector("[data-orla-side-quest-title]")?.textContent;
+  const switcher = () => page.getByRole("button", { name: /^Side quests\. Showing:/ });
+  const archived = () =>
+    dispatchedCommands().flatMap((command) =>
+      command.type === "thread.archive" ? [command.threadId] : [],
+    );
+
+  // Side quests are hidden threads: the sidebar and Orla's client rail list neither.
+  const sidebar = document.querySelector<HTMLElement>('[data-slot="sidebar"]')!;
+  await vi.waitFor(() => expect(sidebar.textContent).toContain("Thread client-chat"));
+  expect(sidebar.textContent).not.toContain(outlook.title);
+  expect(sidebar.textContent).not.toContain(meaning.title);
+  const rail = document.querySelector<HTMLElement>("[data-orla-client-rail]");
+  expect(rail?.textContent ?? "").not.toContain(outlook.title);
+
+  // The header counts the open ones, and the drawer opens on one without starting another.
+  await expect
+    .element(page.getByRole("button", { name: "Side Quest, 2 open", exact: true }))
+    .toBeVisible();
+  await orla.sideQuestButton().click();
+  await vi.waitFor(() => expect(shownQuest()).toBe(outlook.id));
+  expect(title()).toBe(outlook.title);
+  await expect.element(page.getByText(`Answer 0 for ${outlook.id}.`)).toBeVisible();
+  expect(forks()).toHaveLength(0);
+  expectOrlaUnmoved();
+
+  // The switcher lists both and jumps to the other.
+  await switcher().click();
+  await expect
+    .element(page.getByRole("menuitemradio", { name: outlook.title }))
+    .toHaveAttribute("aria-checked", "true");
+  await page.getByRole("menuitemradio", { name: meaning.title }).click();
+  await vi.waitFor(() => expect(shownQuest()).toBe(meaning.id));
+  expect(title()).toBe(meaning.title);
+  await expect.element(page.getByText(`Answer 0 for ${meaning.id}.`)).toBeVisible();
+  expectOrlaUnmoved();
+
+  // A pasted screenshot attaches in the side quest's own composer and sends with her words.
+  await vi.waitFor(() => expect(document.activeElement).toBe(sideQuestEditor()));
+  const clipboardData = new DataTransfer();
+  clipboardData.items.add(new File([PNG], "outlook-error.png", { type: "image/png" }));
+  sideQuestEditor()!.dispatchEvent(
+    new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }),
+  );
+  await vi.waitFor(() =>
+    expect(drawer()?.querySelector('img[alt="outlook-error.png"]')).not.toBeNull(),
+  );
+  await insertText("what does this error mean?");
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() =>
+    expect(dispatchedCommands()).toContainEqual(
+      expect.objectContaining({
+        type: "message.dispatch",
+        threadId: meaning.id,
+        text: "what does this error mean?",
+        attachments: [expect.objectContaining({ type: "image", id: "upload-1" })],
+      }),
+    ),
+  );
+  expectOrlaUnmoved();
+
+  // + New starts a fresh one; going back to another leaves no empty side quest behind.
+  await page.getByRole("button", { name: "New side quest", exact: true }).click();
+  await vi.waitFor(() => expect(forks()).toHaveLength(1));
+  const fresh = (forks()[0] as { targetThreadId: ThreadId }).targetThreadId;
+  await vi.waitFor(() => expect(shownQuest()).toBe(fresh));
+  expect(title()).toBe("New side quest");
+  // The ready composer is not counted as an open side quest.
+  await expect
+    .element(page.getByRole("button", { name: "Side Quest, 2 open", exact: true }))
+    .toBeVisible();
+  await switcher().click();
+  await page.getByRole("menuitemradio", { name: meaning.title }).click();
+  await vi.waitFor(() => expect(shownQuest()).toBe(meaning.id));
+  await vi.waitFor(() =>
+    expect(dispatchedCommands()).toContainEqual(
+      expect.objectContaining({ type: "thread.delete", threadId: fresh, onlyIfUnused: true }),
+    ),
+  );
+  expectOrlaUnmoved();
+
+  // Done finishes only the side quest on screen and moves to the one still open.
+  await page.getByRole("button", { name: "Done", exact: true }).click();
+  await vi.waitFor(() => expect(archived()).toEqual([meaning.id]));
+  await vi.waitFor(() => expect(shownQuest()).toBe(outlook.id));
+  await expect
+    .element(page.getByRole("button", { name: "Side Quest, 1 open", exact: true }))
+    .toBeVisible();
+  await switcher().click();
+  await expect.element(page.getByRole("menuitemradio", { name: outlook.title })).toBeVisible();
+  await expect
+    .element(page.getByRole("menuitemradio", { name: meaning.title }))
+    .not.toBeInTheDocument();
+  await userEvent.keyboard("{Escape}");
+  expect(drawer()).not.toBeNull();
+  expectOrlaUnmoved();
+
+  // Finishing the last one closes the drawer on the same line of Orla's chat.
+  await page.getByRole("button", { name: "Done", exact: true }).click();
+  await vi.waitFor(() => expect(archived()).toEqual([meaning.id, outlook.id]));
+  await vi.waitFor(() => expect(drawer()).toBeNull());
+  await expect.element(page.getByRole("button", { name: "Side Quest", exact: true })).toBeVisible();
+  expectOrlaUnmoved();
+  expect(sidebar.textContent).not.toContain(outlook.title);
+});
+
+it("offers no Side Quest outside Orla's chat", async () => {
+  const thread = threadWithHistory("client-chat", 1);
+  using _environment = installFakeEnvironment([orlaThread(), thread], { acceptCommands: true });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  await page.viewport(1400, 900);
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+  await expect.element(page.getByRole("button", { name: /^Side Quest/ })).not.toBeInTheDocument();
+  expect(document.querySelector("[data-orla-side-quest-drawer]")).toBeNull();
 });

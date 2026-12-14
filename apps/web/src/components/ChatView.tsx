@@ -1,6 +1,7 @@
 import { RunRecoveryStatus } from "./chat/RunRecoveryStatus";
 import { ORLA_THREAD_ID, OTIS_THREAD_ID } from "@t3tools/contracts";
 import { OrlaClientRail } from "./orla/OrlaClientRail";
+import { OrlaSideQuestDrawer } from "./orla/OrlaSideQuestDrawer";
 import { shouldInsertAskOrlaPrompt } from "./orla/orlaClientRail.logic";
 import { OtisChromeHost } from "./otis/OtisChromeHost";
 import { otisEnabled } from "./otis/otisEnabled";
@@ -4755,6 +4756,13 @@ export default function ChatView(props: ChatViewProps) {
               environmentId={activeThread.environmentId}
               rightPanelOpen={rightPanelOpen}
               onAskOrla={askOrlaAboutClientStable}
+            />
+          ) : null}
+          {!embedded && !poppedOut && isServerThread && activeThread.id === ORLA_THREAD_ID ? (
+            <OrlaSideQuestDrawer
+              parentRef={sideChatParentPanel.hostRef}
+              parentPanel={sideChatParentPanel}
+              runtimeMode={runtimeMode}
             />
           ) : null}
         </div>

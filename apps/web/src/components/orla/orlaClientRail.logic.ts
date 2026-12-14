@@ -49,6 +49,7 @@ export interface OrlaRailThreadInput {
   readonly lineage?: {
     readonly parentThreadId: string | null;
     readonly relationshipToParent: string | null;
+    readonly sideChat?: boolean | undefined;
   };
   readonly delegatedFrom?: unknown;
   readonly source?: {
@@ -439,6 +440,8 @@ export function buildOrlaClientRailItems(input: {
     if (thread.archivedAt !== null) continue;
     if (!thread.sectionId) continue;
     if (isSectionHelperThread(thread)) continue;
+    // Side chats, Orla's side quests among them, live inside their parent's view.
+    if (thread.lineage?.sideChat === true) continue;
     if (thread.source?.tags?.includes("otis-infrastructure")) continue;
 
     const sectionKey = `${thread.environmentId}:${thread.projectId}:${thread.sectionId}`;

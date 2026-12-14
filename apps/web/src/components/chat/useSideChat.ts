@@ -6,6 +6,7 @@ import {
   type ModelSelection,
   type RuntimeMode,
   type ScopedThreadRef,
+  type ThreadId,
 } from "@t3tools/contracts";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { StartThreadTurnInput } from "@t3tools/client-runtime/operations";
@@ -53,6 +54,10 @@ export function useSideChat(input: {
     readonly modelSelection: ModelSelection | undefined;
   };
   readonly onError: (message: string) => void;
+  /** The title a new side chat holds until its first message names it; "Side chat" by default. */
+  readonly title?: string;
+  /** Shows a started side chat; by default as a tab in its parent's panel. */
+  readonly show?: (threadRef: ScopedThreadRef, sideChatId: ThreadId) => void;
 }) {
   const pendingRef = useRef(false);
   const forkSideChat = useAtomCommand(threadEnvironment.forkSideChat, { reportFailure: false });
@@ -96,7 +101,7 @@ export function useSideChat(input: {
         sourceThreadId: threadRef.threadId,
         targetThreadId,
         // oxlint-disable-next-line t3code/no-untranslated-copy -- stored on the server as the thread title, shared by every viewer
-        title: "Side chat",
+        title: input.title ?? "Side chat",
       },
     });
     const outcomeUnknown =
@@ -168,7 +173,8 @@ export function useSideChat(input: {
       if (modelSelection !== undefined) drafts.setModelSelection(targetRef, modelSelection);
       if (draft !== undefined) drafts.setPrompt(targetRef, draft);
     }
-    useRightPanelStore.getState().openThread(threadRef, targetThreadId);
+    if (input.show) input.show(threadRef, targetThreadId);
+    else useRightPanelStore.getState().openThread(threadRef, targetThreadId);
     return true;
   };
   const begin = async (content: SideChatStart) => {
