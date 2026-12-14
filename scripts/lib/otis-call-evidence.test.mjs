@@ -402,14 +402,18 @@ NodeTest.test(
       seen.push([role, event.eventId]);
     });
     try {
-      for (const [index, sessionId] of sessions.entries())
+      for (const [index, sessionId] of sessions.entries()) {
         await NodeFSP.writeFile(
           NodePath.join(directory, `events.${sessionId}.log`),
           `[now] CANON: ${JSON.stringify({ threadId: sessionId, type: "turn.completed", eventId: `event-${index}` })}\n`,
         );
+        await watcher.drain();
+      }
       NodeAssert.equal((await watcher.completion).eventId, "event-1");
-      await watcher.drain();
-      NodeAssert.deepEqual(new Set(seen.map(([role]) => role)), new Set(["voice", "operator"]));
+      NodeAssert.deepEqual(seen, [
+        ["voice", "event-0"],
+        ["operator", "event-1"],
+      ]);
     } finally {
       watcher.close();
       await NodeFSP.rm(home, { recursive: true, force: true });

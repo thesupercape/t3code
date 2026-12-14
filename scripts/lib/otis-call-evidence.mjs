@@ -327,7 +327,8 @@ export async function watchLinkedCallReceipts(home, parentThreadId, onEvent) {
   return {
     completion,
     drain: async () => {
-      await Promise.all(opening.values());
+      // The operator can finish before the watcher reports the voice log's creation.
+      await Promise.all((await NodeFSP.readdir(directory)).map(open));
       await Promise.all([...readers.values()].map((reader) => reader.drain()));
     },
     close: () => {
