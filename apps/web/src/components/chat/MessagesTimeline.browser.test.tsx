@@ -1609,7 +1609,7 @@ it.each(["desktop", "web"])("lands the Deck %s link in the second environment", 
       ],
     }),
   });
-  await using _screen = await render(<RouterProvider router={router} />, {
+  await using screen = await render(<RouterProvider router={router} />, {
     container,
     // The thread route supplies the same scoped params as the application.
     router: false,
@@ -1617,6 +1617,7 @@ it.each(["desktop", "web"])("lands the Deck %s link in the second environment", 
   if (entry === "desktop") {
     await vi.waitFor(() => expect(setReady).toHaveBeenCalledWith(true));
     receive!(desktop);
+    await expect.element(screen.getByText("Question 70", { exact: true })).toBeInTheDocument();
   }
   await vi.waitFor(() => {
     expect(router.state.location.pathname).toBe(web.pathname);

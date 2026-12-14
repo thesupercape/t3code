@@ -345,6 +345,8 @@ export default defineConfig({
                         ...TEST_EXCLUDE,
                         ...TEST_CONFIG_PACKAGES.map((dir) => `${dir}/**`),
                         "native/kde-snap-shot/**",
+                        // Release checks use node:test before the workspace tests in CI.
+                        ".github/scripts/*.test.{cjs,mjs}",
                       ],
                     },
                   },

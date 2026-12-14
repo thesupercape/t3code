@@ -68,7 +68,8 @@ afterEach(async () => {
 });
 it("installs offline at a stable executable path and probes only capabilities", async () => {
   await setup.perform("install-hyprland-helper");
-  expect((await NodeFSP.stat(hyprlandCaptureExecutable(paths))).mode & 0o777).toBe(0o755);
+  const installed = await NodeFSP.stat(hyprlandCaptureExecutable(paths));
+  expect(installed.mode & 0o777).toBe(0o755 & ~process.umask());
   expect(await setup.state()).toMatchObject({ status: "ready", feedbackAvailable: true });
   expect(execute.mock.calls.map(([file, args]) => [file, args])).toEqual([
     [hyprlandCaptureExecutable(paths), ["check"]],

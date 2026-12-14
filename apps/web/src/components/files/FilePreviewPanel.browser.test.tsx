@@ -8,7 +8,7 @@ import {
 import { AsyncResult } from "effect/reactivity";
 import { StrictMode, type ReactNode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { cdp, userEvent } from "vite-plus/test/browser";
+import { cdp, page, userEvent } from "vite-plus/test/browser";
 import { act, fakeTimers, render } from "../../../test/render";
 import appCss from "~/index.css?inline";
 import { isMacPlatform } from "~/lib/utils";
@@ -942,18 +942,9 @@ describe("source file highlight quoting", () => {
       expect(root.querySelector("[data-caret]")).not.toBeNull();
     });
 
-    await userEvent.keyboard("{Shift>}{ArrowDown}{ArrowDown}{ArrowRight}{/Shift}");
-    const quoteButton = await vi.waitFor(() => {
-      const toolbar = document.querySelector("[data-file-selection-toolbar]");
-      expect(toolbar).not.toBeNull();
-      const button = toolbar!.querySelector<HTMLButtonElement>(
-        'button[aria-label="Quote selection in composer"]',
-      );
-      expect(button).not.toBeNull();
-      return button!;
-    });
-
-    await userEvent.click(quoteButton);
+    await userEvent.keyboard("{Home}{Shift>}{ArrowDown}{ArrowDown}{ArrowRight}{/Shift}");
+    const toolbar = page.getByRole("toolbar", { name: "Selection actions" });
+    await toolbar.getByRole("button", { name: "Quote selection in composer" }).click();
     await vi.waitFor(() => {
       const comments =
         useComposerDraftStore.getState().getComposerDraft(quoteThread)?.reviewComments ?? [];
@@ -968,25 +959,17 @@ describe("source file highlight quoting", () => {
         diff: "const alpha = 1;\nconst beta = 2;\nconst gamma = 3;",
       });
     });
-    await vi.waitFor(() =>
-      expect(document.querySelector("[data-file-selection-toolbar]")).toBeNull(),
-    );
+    await expect.element(toolbar).not.toBeInTheDocument();
 
     // Highlight again and click Comment -> inline form exposes zero-note Quote action.
-    await userEvent.click(firstLine);
+    const secondLine = root.querySelector<HTMLElement>('[data-line="2"]')!;
+    await userEvent.click(secondLine);
     await vi.waitFor(() => {
       expect(deepActiveElement()?.matches("[data-content]")).toBe(true);
       expect(root.querySelector("[data-caret]")).not.toBeNull();
     });
-    await userEvent.keyboard("{Shift>}{ArrowDown}{ArrowRight}{/Shift}");
-    const commentButton = await vi.waitFor(() => {
-      const button = document.querySelector<HTMLButtonElement>(
-        '[data-file-selection-toolbar] button[aria-label="Comment on selection"]',
-      );
-      expect(button).not.toBeNull();
-      return button!;
-    });
-    await userEvent.click(commentButton);
+    await userEvent.keyboard("{Home}{ArrowRight}{Shift>}{ArrowUp}{/Shift}");
+    await toolbar.getByRole("button", { name: "Comment on selection" }).click();
     const inlineQuoteButton = await vi.waitFor(() => {
       const annotation = screen.container.querySelector("[data-diff-comment-annotation]");
       expect(annotation).not.toBeNull();
@@ -1035,6 +1018,7 @@ describe("source file highlight quoting", () => {
       );
     };
 
+    const toolbar = page.getByRole("toolbar", { name: "Selection actions" });
     await using screen = await render(renderFile("const one = 1;\nconst two = 2;\n"));
     const root = await vi.waitFor(() => {
       const shadowRoot = screen.container.querySelector("diffs-container")?.shadowRoot;
@@ -1048,29 +1032,22 @@ describe("source file highlight quoting", () => {
       expect(root.querySelector("[data-caret]")).not.toBeNull();
     });
 
-    await userEvent.keyboard("{Shift>}{ArrowDown}{ArrowRight}{/Shift}");
-    await vi.waitFor(() =>
-      expect(document.querySelector("[data-file-selection-toolbar]")).not.toBeNull(),
-    );
+    await userEvent.keyboard("{Home}{Shift>}{ArrowDown}{ArrowRight}{/Shift}");
+    await expect.element(toolbar).toBeVisible();
 
     await userEvent.keyboard("{Escape}");
-    await vi.waitFor(() =>
-      expect(document.querySelector("[data-file-selection-toolbar]")).toBeNull(),
-    );
+    await expect.element(toolbar).not.toBeInTheDocument();
 
-    await userEvent.click(firstLine);
+    const secondLine = root.querySelector<HTMLElement>('[data-line="2"]')!;
+    await userEvent.click(secondLine);
     await vi.waitFor(() => {
       expect(deepActiveElement()?.matches("[data-content]")).toBe(true);
       expect(root.querySelector("[data-caret]")).not.toBeNull();
     });
-    await userEvent.keyboard("{Shift>}{ArrowDown}{ArrowRight}{/Shift}");
-    await vi.waitFor(() =>
-      expect(document.querySelector("[data-file-selection-toolbar]")).not.toBeNull(),
-    );
+    await userEvent.keyboard("{Home}{ArrowRight}{Shift>}{ArrowUp}{/Shift}");
+    await expect.element(toolbar).toBeVisible();
 
     await screen.rerender(renderFile("const one = 10;\nconst two = 20;\n"));
-    await vi.waitFor(() =>
-      expect(document.querySelector("[data-file-selection-toolbar]")).toBeNull(),
-    );
+    await expect.element(toolbar).not.toBeInTheDocument();
   });
 });
