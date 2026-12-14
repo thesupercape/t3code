@@ -127,8 +127,20 @@ import { TimelineSystemDivider } from "./TimelineSystemDivider";
 
 import { forwardWheelToTimeline } from "./timelineMinimapWheel";
 import { BookmarkRail, ThreadBookmarks } from "./ThreadBookmarks";
-import { ReadingBookmarkContext, ReadingBookmarkRow } from "./ReadingBookmark";
-import { captureReadingBookmark, type ReadingBookmark } from "./readingBookmark.logic";
+import {
+  ReadingBookmarkBlocks,
+  ReadingBookmarkContext,
+  ReadingBookmarkRow,
+} from "./ReadingBookmark";
+import {
+  captureReadingBlock,
+  captureReadingBookmark,
+  findReadingBlock,
+  READING_BLOCK_MARGIN,
+  type ReadingBookmark,
+} from "./readingBookmark.logic";
+import { revealFolded } from "./threadFindHighlights";
+import { flushSync } from "react-dom";
 import { TimelineMinimap } from "./TimelineMinimap";
 import {
   type TimelineRowSharedState,
@@ -508,13 +520,15 @@ const ConversationTimeline = memo(function ConversationTimeline({
     id: symbol;
     loading: boolean;
   } | null>(null);
-  const savedReadingSpot = readingBookmark?.bookmark;
+  const savedReadingSpot = readingTimeline ? readingBookmark?.bookmark : null;
   const pendingBookmarkJump =
     savedReadingSpot &&
     bookmarkJump?.threadKey === listIdentityKey &&
     bookmarkJump.spot.rowId === savedReadingSpot.rowId &&
     bookmarkJump.spot.offset === savedReadingSpot.offset &&
-    bookmarkJump.spot.scrollTop === savedReadingSpot.scrollTop
+    bookmarkJump.spot.scrollTop === savedReadingSpot.scrollTop &&
+    bookmarkJump.spot.block?.index === savedReadingSpot.block?.index &&
+    bookmarkJump.spot.block?.snippet === savedReadingSpot.block?.snippet
       ? bookmarkJump
       : null;
   const [expandedBookmarkJump, setExpandedBookmarkJump] = useState<symbol | null>(null);
@@ -914,13 +928,63 @@ const ConversationTimeline = memo(function ConversationTimeline({
       void list.scrollToOffset({ offset: spot.scrollTop, animated: !prefersReducedMotion });
       return;
     }
+    const getRow = () =>
+      viewport.querySelector<HTMLElement>(
+        `[data-timeline-row-id="${CSS.escape(spot.rowId ?? "")}"]`,
+      );
+    const block = spot.block;
+    if (block) {
+      // Materialize an older row first, then use the target's measured position at the current width.
+      const ready = getRow() ? Promise.resolve() : list.scrollToIndex({ index, animated: false });
+      void ready.then(async () => {
+        if (!isCurrentReadingJump(navigation, listIdentityKey)) return;
+        const row = getRow();
+        const target = row && findReadingBlock(row, block);
+        if (target) flushSync(() => revealFolded(target, row));
+        const visibleBlock = row && findReadingBlock(row, block);
+        const inner = visibleBlock?.closest<HTMLElement>("[data-reading-bookmark-scroll]");
+        if (visibleBlock && inner && inner.scrollHeight > inner.clientHeight) {
+          inner.scrollTop +=
+            visibleBlock.getBoundingClientRect().top - inner.getBoundingClientRect().top;
+        }
+        const top =
+          visibleBlock?.getBoundingClientRect().top ??
+          (row && row.getBoundingClientRect().top + Math.min(spot.offset, row.offsetHeight));
+        await list.scrollToOffset({
+          offset:
+            top === null
+              ? spot.scrollTop
+              : Math.max(
+                  0,
+                  viewport.scrollTop +
+                    top -
+                    viewport.getBoundingClientRect().top -
+                    viewport.clientTop -
+                    READING_BLOCK_MARGIN,
+                ),
+          animated: !prefersReducedMotion,
+        });
+        if (
+          visibleBlock?.isConnected &&
+          !prefersReducedMotion &&
+          isCurrentReadingJump(navigation, listIdentityKey)
+        ) {
+          visibleBlock.animate(
+            [
+              { backgroundColor: "color-mix(in oklab, var(--color-orla) 26%, transparent)" },
+              { backgroundColor: "transparent" },
+            ],
+            { duration: 1200, easing: "ease-out" },
+          );
+        }
+      });
+      return;
+    }
     void list
       .scrollToIndex({ index, viewOffset: -spot.offset, animated: !prefersReducedMotion })
       .then(() => {
         if (!isCurrentReadingJump(navigation, listIdentityKey)) return;
-        const row = viewport.querySelector(
-          `[data-timeline-row-id="${CSS.escape(spot.rowId ?? "")}"]`,
-        );
+        const row = getRow();
         const marker = row?.parentElement?.querySelector<HTMLElement>(
           "[data-reading-bookmark-marker]",
         );
@@ -940,9 +1004,10 @@ const ConversationTimeline = memo(function ConversationTimeline({
       });
   });
   useImperativeHandle(readingTimeline, () => ({
-    capture: (rowId) => {
+    capture: (rowId, block) => {
       const viewport = listRef.current?.getScrollableNode();
       if (!viewport || rows.length === 0) return null;
+      if (rowId !== undefined && block) return captureReadingBlock(viewport, rowId, block, rowId);
       return captureReadingBookmark(viewport, rowId, (id) => {
         const row = rows.find((candidate) => candidate.id === id);
         return row?.kind === "assistant-meta" ? row.message.id : id;
@@ -1778,11 +1843,16 @@ const ConversationTimeline = memo(function ConversationTimeline({
             />
           ))
       : null;
+  const canBookmarkRow = (row: MessagesTimelineRow) =>
+    isMessageRow(row) || row.kind === "sent-message";
   const renderItem = ({ item }: { item: MessagesTimelineRow }) => (
     <TimelineRowCtx value={sharedState}>
       {gapControls(item.id)}
       <div
-        className="messages-timeline-row-frame"
+        className={cn(
+          "messages-timeline-row-frame",
+          readingTimeline && "group/reading-frame relative",
+        )}
         onPlayCapture={(event) => onAudioPlaybackChange(item.id, event)}
         onPauseCapture={(event) => onAudioPlaybackChange(item.id, event)}
         onEndedCapture={(event) => onAudioPlaybackChange(item.id, event)}
@@ -1798,15 +1868,21 @@ const ConversationTimeline = memo(function ConversationTimeline({
           data-timeline-root="true"
         >
           {readingTimeline ? (
-            <ReadingBookmarkRow
-              rowId={item.id}
-              canBookmark={isMessageRow(item) || item.kind === "sent-message"}
-            />
+            <ReadingBookmarkRow rowId={item.id} canBookmark={canBookmarkRow(item)} />
           ) : null}
           <AudioPreviewUnmountContext value={onAudioUnmount}>
-            <TimelineRowContent row={item} />
+            <MarkdownFindContext
+              value={
+                findActive || Boolean(savedReadingSpot?.block && savedReadingSpot.rowId === item.id)
+              }
+            >
+              <TimelineRowContent row={item} />
+            </MarkdownFindContext>
           </AudioPreviewUnmountContext>
         </div>
+        {readingTimeline && canBookmarkRow(item) ? (
+          <ReadingBookmarkBlocks key={item.id} rowId={item.id} />
+        ) : null}
       </div>
     </TimelineRowCtx>
   );

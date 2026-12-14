@@ -31,6 +31,7 @@ import { useV2ItemSupport } from "../../state/v2ItemSupport";
 import { TimelineRowCtx, TimelineRowActivityCtx, type TimelineRow } from "./timelineRowContext";
 import { MESSAGE_HEADING_LEVEL, MessageAuthorHeading } from "./TimelineRowParts";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { findRevealRef } from "./markdownFindContext";
 
 export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" }> }) {
   const ctx = use(TimelineRowCtx);
@@ -56,12 +57,20 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
         <MessageAuthorHeading>T3 Code</MessageAuthorHeading>
         <div
           data-thread-find-text="true"
+          data-thread-find-fold={fold && !expanded ? "" : undefined}
           className={
             fold && !expanded
               ? "max-h-[236px] overflow-hidden [mask-image:linear-gradient(#000_62%,transparent)]"
               : undefined
           }
-          ref={readAloudHighlightRoot(readAloudId)}
+          ref={(element) => {
+            const releaseHighlight = readAloudHighlightRoot(readAloudId)(element);
+            const releaseReveal = findRevealRef(() => setExpanded(true))(element);
+            return () => {
+              releaseHighlight?.();
+              releaseReveal?.();
+            };
+          }}
           onMouseMove={(event) => hoverReadAloudWord(readAloudId, event.nativeEvent)}
           onMouseLeave={() => clearReadAloudHover(readAloudId)}
           onClick={(event) => {
@@ -79,6 +88,7 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
           >
             <ChatMarkdown
               text={messageText}
+              readingBookmarkBody
               renderInsights
               previewMarkdownFences
               cwd={ctx.markdownCwd}
@@ -154,6 +164,7 @@ export function SentMessageTimelineRow({
       >
         <ChatMarkdown
           text={row.text}
+          readingBookmarkBody
           previewMarkdownFences
           cwd={ctx.markdownCwd}
           threadRef={ctx.threadRef ?? undefined}

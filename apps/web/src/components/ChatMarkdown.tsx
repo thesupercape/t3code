@@ -262,6 +262,7 @@ const isAssetNotFoundError = Schema.is(AssetWorkspaceAssetNotFoundError);
 
 interface ChatMarkdownProps {
   renderInsights?: boolean;
+  readingBookmarkBody?: boolean;
   previewMarkdownFences?: boolean;
   /** Compact markdown transforms remove blocks before rendering inside a label. */
   inline?: boolean;
@@ -2365,6 +2366,7 @@ function ChatMarkdown({
   text,
   className,
   inline = false,
+  readingBookmarkBody = false,
   lineBreaks = false,
   parseRawHtml = true,
   extensions = NO_EXTENSIONS,
@@ -2412,6 +2414,7 @@ function ChatMarkdown({
       data-streaming={
         componentState.isStreaming && (!remounted || text !== textAtMount) ? "" : undefined
       }
+      data-reading-bookmark-body={readingBookmarkBody ? "" : undefined}
       onCopy={handleCopy}
     >
       <ChatMarkdownRendererContext value={componentState}>

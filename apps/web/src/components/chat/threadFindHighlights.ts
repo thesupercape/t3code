@@ -167,16 +167,18 @@ export function collectThreadFindRanges(container: HTMLElement, query: string): 
 
 const FOLD_SELECTOR = "[hidden], [data-thread-find-fold]";
 
-function foldsHiding(range: Range, container: HTMLElement): Element[] {
+function foldsHiding(target: Range | HTMLElement, container: HTMLElement): Element[] {
   const folds: Element[] = [];
+  const parent =
+    target instanceof HTMLElement ? target.parentElement : target.startContainer.parentElement;
   for (
-    let fold = range.startContainer.parentElement?.closest(FOLD_SELECTOR);
+    let fold = parent?.closest(FOLD_SELECTOR);
     fold && container.contains(fold);
     fold = fold.parentElement?.closest(FOLD_SELECTOR)
   ) {
     if (
       fold.hasAttribute("hidden") ||
-      range.getBoundingClientRect().bottom > fold.getBoundingClientRect().bottom
+      target.getBoundingClientRect().bottom > fold.getBoundingClientRect().bottom
     )
       folds.push(fold);
   }
@@ -184,8 +186,8 @@ function foldsHiding(range: Range, container: HTMLElement): Element[] {
 }
 
 /** Asks the folds hiding a match to open; true when the match was hidden. */
-export function revealFolded(range: Range, container: HTMLElement): boolean {
-  const folds = foldsHiding(range, container);
+export function revealFolded(target: Range | HTMLElement, container: HTMLElement): boolean {
+  const folds = foldsHiding(target, container);
   for (const fold of folds) fold.dispatchEvent(new Event("beforematch"));
   return folds.length > 0;
 }

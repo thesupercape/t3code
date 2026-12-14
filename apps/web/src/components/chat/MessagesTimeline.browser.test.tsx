@@ -62,7 +62,7 @@ import { act, fakeTimers, render, stubGlobal } from "../../../test/render";
 import { RevertConfirmHost, openRevertConfirm } from "./ChatOverlayHosts";
 import { MessagesTimeline } from "./MessagesTimeline";
 import { ComposerEmojiAndBookmark, ReadingBookmarkProvider } from "./ReadingBookmark";
-import { readingBookmarkStorageKey } from "./readingBookmark.logic";
+import { READING_BLOCK_MARGIN, readingBookmarkStorageKey } from "./readingBookmark.logic";
 import { OrlaClientRail } from "../orla/OrlaClientRail";
 import { TooltipProvider } from "../ui/tooltip";
 import { ScrollToEndButton } from "./TimelineOverlays";
@@ -450,14 +450,7 @@ describe("MessagesTimeline work rows", () => {
     const viewport = props.listRef.current!.getScrollableNode()!;
     const distanceFromEnd = () =>
       viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop;
-    const waitForEnd = async () => {
-      if (distanceFromEnd() >= 2) {
-        await new Promise<void>((resolve) =>
-          viewport.addEventListener("scrollend", () => resolve(), { once: true }),
-        );
-      }
-      expect(distanceFromEnd()).toBeLessThan(2);
-    };
+    const waitForEnd = () => vi.waitFor(() => expect(distanceFromEnd()).toBeLessThan(2));
     await waitForEnd();
     await heading.click();
     await screen.rerender(
@@ -1391,6 +1384,143 @@ it("loads the saved reading bookmark's history before jumping", async () => {
     },
     { timeout: 4000 },
   );
+});
+
+it("bookmarks individual Markdown blocks and jumps to them after reflow and remount", async () => {
+  const props = baseProps();
+  const threadKey = `${props.routeThreadKey}-blocks`;
+  const storageKey = readingBookmarkStorageKey(threadKey);
+  onTestFinished(() => localStorage.removeItem(storageKey));
+  const reply = message(
+    [
+      ...Array.from(
+        { length: 32 },
+        (_, i) => `Intro ${i} with enough context to wrap in a narrower chat window.`,
+      ),
+      "---",
+      "### Accounting catches",
+      "Each section can have its own place to resume.",
+      "1. Review reconciliations\n2. Match the December receipts\n   - Nested evidence",
+      ...Array.from({ length: 32 }, (_, i) => `Follow-up paragraph ${i}.`),
+    ].join("\n\n"),
+    { role: "assistant" },
+    "block-reply",
+  );
+  const entries = [
+    message("Before the bookmarked reply", {}, "before-bookmark"),
+    reply,
+    ...Array.from({ length: 140 }, (_, i) => message(`Newer message ${i}`, {}, `newer-${i}`)),
+  ];
+  const ui = (width: number) => (
+    <ReadingBookmarkProvider key={width} threadKey={threadKey}>
+      <div data-chat-canvas style={{ width }} className="h-[430px]">
+        <MessagesTimeline
+          {...props}
+          routeThreadKey={threadKey}
+          liveFollowEnabled={false}
+          timelineEntries={entries}
+        />
+      </div>
+      <TooltipProvider>
+        <div className="@container/composer-surface flex items-center gap-1" style={{ width }}>
+          <ComposerEmojiAndBookmark disabled={false} onInsert={() => true} />
+        </div>
+      </TooltipProvider>
+    </ReadingBookmarkProvider>
+  );
+  await using screen = await renderElement(ui(620));
+  const viewport = () => props.listRef.current!.getScrollableNode()!;
+  const marker = () =>
+    screen.container.querySelector<HTMLElement>("[data-reading-bookmark-block-marker]");
+  const replyRow = () =>
+    screen.container.querySelector<HTMLElement>('[data-message-id="block-reply"]');
+  const heading = () => replyRow()?.querySelector<HTMLElement>(".chat-markdown h3");
+  const bullet = () => replyRow()?.querySelector<HTMLElement>("ol > li:nth-child(2) > ul > li");
+  const saved = () => JSON.parse(localStorage.getItem(storageKey)!);
+  const jump = () => screen.button("Go to bookmark");
+  const expectAligned = (target: () => HTMLElement | null | undefined) =>
+    vi.waitFor(
+      () => {
+        expect(marker()?.textContent).toContain("Left off here");
+        const top = target()!.getBoundingClientRect().top;
+        expect(marker()!.getBoundingClientRect().top).toBeCloseTo(top, 0);
+        expect(
+          Math.abs(top - viewport().getBoundingClientRect().top - READING_BLOCK_MARGIN),
+        ).toBeLessThan(2);
+      },
+      { timeout: 4000 },
+    );
+  const hoverAndSave = async (element: HTMLElement) => {
+    const scroll = viewport();
+    scroll.scrollTop +=
+      element.getBoundingClientRect().top -
+      scroll.getBoundingClientRect().top -
+      scroll.clientHeight / 2;
+    const before = element.getBoundingClientRect();
+    const inset = before.left - replyRow()!.getBoundingClientRect().left;
+    await userEvent.hover(element);
+    const button = screen.button("Bookmark this line");
+    expect(button.getBoundingClientRect().top).toBeCloseTo(before.top, 0);
+    await userEvent.click(button);
+    const after = element.getBoundingClientRect();
+    expect(after.top).toBeCloseTo(before.top, 0);
+    expect(after.width).toBe(before.width);
+    expect(after.height).toBe(before.height);
+    expect(after.left - replyRow()!.getBoundingClientRect().left).toBe(inset);
+    expect(marker()!.getBoundingClientRect().top).toBeCloseTo(before.top, 0);
+  };
+
+  await vi.waitFor(() => expect(viewport().scrollTop).toBeGreaterThan(0));
+  await props.listRef.current!.scrollToIndex({ index: 1, animated: false });
+  await vi.waitFor(() => expect(heading()?.textContent).toBe("Accounting catches"));
+  expect(screen.buttons("Bookmark this line")).toHaveLength(0);
+  await hoverAndSave(heading()!);
+  expect(saved()).toMatchObject({
+    rowId: reply.id,
+    block: { messageId: "block-reply", tag: "h3", index: 33, snippet: "Accounting catches" },
+  });
+  expect(screen.button("Emoji").nextElementSibling?.contains(jump())).toBe(true);
+
+  jump().focus({ preventScroll: true });
+  await props.listRef.current!.scrollToIndex({ index: entries.length - 1, animated: false });
+  await vi.waitFor(() => {
+    const target = heading();
+    expect(
+      !target || target.getBoundingClientRect().bottom < viewport().getBoundingClientRect().top,
+    ).toBe(true);
+  });
+  await click(jump());
+  await expectAligned(heading);
+
+  await hoverAndSave(replyRow()!.querySelector<HTMLElement>("ol > li:first-child")!);
+  expect(saved().block).toMatchObject({ tag: "li", snippet: "Review reconciliations" });
+  await hoverAndSave(bullet()!);
+  const bulletBookmark = saved();
+  expect(bulletBookmark.block).toMatchObject({
+    messageId: "block-reply",
+    tag: "li",
+    snippet: "Nested evidence",
+  });
+  await screen.rerender(ui(360));
+  await vi.waitFor(() => expect(viewport().scrollTop).toBeGreaterThan(0));
+  await click(jump());
+  await expectAligned(bullet);
+  expect(saved()).toEqual(bulletBookmark);
+  expect(
+    Math.abs(
+      bullet()!.getBoundingClientRect().top -
+        replyRow()!.getBoundingClientRect().top -
+        bulletBookmark.offset,
+    ),
+  ).toBeGreaterThan(20);
+
+  const clear = marker()!.querySelector<HTMLButtonElement>(
+    'button[aria-label="Clear reading bookmark"]',
+  )!;
+  clear.focus();
+  await click(clear);
+  expect(localStorage.getItem(storageKey)).toBeNull();
+  expect(marker()).toBeNull();
 });
 
 it("scrolls stably at desktop size alongside the Orla rail and an active reading bookmark", async () => {

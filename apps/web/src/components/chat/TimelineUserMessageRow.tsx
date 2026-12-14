@@ -3,7 +3,7 @@ import { InlineAudioPreview } from "../files/InlineAudioPreview";
 import { filePreviewKind } from "@t3tools/shared/filePreview";
 import type { MarkdownExtensions } from "~/markdown/wordsHast";
 import { part, plural, T, useGT, useMessages, Var } from "gt-react";
-import { findRevealRef } from "./markdownFindContext";
+import { findRevealRef, MarkdownFindContext } from "./markdownFindContext";
 import {
   type EnvironmentId,
   isThreadMoveMessage,
@@ -409,6 +409,7 @@ function ThreadMovedRow(props: {
 /** Automation prompts are long, repeated runbooks; a folded bubble keeps them out of the way. */
 function AutomationMessageRow({ row }: { row: Extract<TimelineRow, { kind: "message" }> }) {
   const ctx = use(TimelineRowCtx);
+  const keepBodyMounted = use(MarkdownFindContext);
   const gt = useGT();
   const [manuallyExpanded, setExpanded] = useState(false);
   const expanded = manuallyExpanded || ctx.citationRequest?.citation.messageId === row.message.id;
@@ -422,7 +423,7 @@ function AutomationMessageRow({ row }: { row: Extract<TimelineRow, { kind: "mess
   const revertTurnCount = row.revertTurnCount;
   const promptLink = promptLinkFor(text);
   // Find reads the DOM, so a folded prompt stays mounted but hidden while find is open.
-  const bodyMounted = expanded || ctx.findActive;
+  const bodyMounted = expanded || keepBodyMounted;
 
   return (
     <div className="group flex flex-col items-end gap-1" data-user-message-attribution="automation">
@@ -456,6 +457,7 @@ function AutomationMessageRow({ row }: { row: Extract<TimelineRow, { kind: "mess
             ref={revealRef}
             hidden={!expanded}
             className={cn("px-3 pb-3", !ctx.findActive && "max-h-96 overflow-auto")}
+            data-reading-bookmark-scroll=""
             data-thread-find-text="true"
           >
             <AssistantCitationSource
@@ -616,6 +618,7 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
   const userMessage = resolveUserMessagePresentation(row.message);
   // Messages from other agents fold to one line so the user's own messages stay easy to find.
   const folded = userMessage.attribution === "agent";
+  const keepBodyMounted = use(MarkdownFindContext);
   const [manuallyExpanded, setExpanded] = useState(false);
   const expanded = manuallyExpanded || ctx.citationRequest?.citation.messageId === row.message.id;
   const revealFoldRef = findRevealRef(() => setExpanded(true));
@@ -1133,7 +1136,7 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
           />
         ) : null}
         {/* Find reads the DOM, so a folded message stays mounted but hidden while find is open. */}
-        {!folded || expanded || ctx.findActive ? (
+        {!folded || expanded || keepBodyMounted ? (
           <div
             ref={folded ? revealFoldRef : undefined}
             hidden={folded && !expanded}
@@ -1142,6 +1145,7 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
               folded && "px-3 pb-3",
               folded && !ctx.findActive && "max-h-96 overflow-auto",
             )}
+            data-reading-bookmark-scroll={folded ? "" : undefined}
           >
             {!mediaAboveText && mediaBlock}
             {userAudio.length > 0 ? (
@@ -1466,6 +1470,7 @@ const UserMessageBody = memo(function UserMessageBody(props: {
   return (
     <ChatMarkdown
       text={props.text}
+      readingBookmarkBody
       cwd={props.markdownCwd}
       threadRef={ctx.threadRef ?? undefined}
       skills={props.skills}
