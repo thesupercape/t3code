@@ -10,7 +10,7 @@ import {
   SendIcon,
   StarIcon,
 } from "lucide-react";
-import { memo, useRef, useState } from "react";
+import { memo, useEffect, useEffectEvent, useRef, useState } from "react";
 import { cn, newMessageId } from "../../lib/utils";
 import { useThreadShell } from "../../state/entities";
 import { threadEnvironment } from "../../state/threads";
@@ -76,6 +76,8 @@ function writeStoredState(storageKey: string, state: StoredDecisionState): void 
   }
 }
 
+const AUTO_SEND_DELAY_MS = 1800;
+
 export interface OrlaDecisionCardProps {
   readonly code: string;
   readonly threadRef: ScopedThreadRef;
@@ -83,6 +85,8 @@ export interface OrlaDecisionCardProps {
   readonly isStreaming?: boolean;
   /** Test seam to observe or intercept sending the formatted answers back to Orla. */
   readonly onSubmitAnswers?: ((formattedText: string) => Promise<boolean> | boolean) | undefined;
+  /** Override auto-send delay in tests (default 1800ms). */
+  readonly autoSendDelayMs?: number | undefined;
 }
 
 export const OrlaDecisionCard = memo(function OrlaDecisionCard({
@@ -91,6 +95,7 @@ export const OrlaDecisionCard = memo(function OrlaDecisionCard({
   canOperateHost = true,
   isStreaming = false,
   onSubmitAnswers,
+  autoSendDelayMs = AUTO_SEND_DELAY_MS,
 }: OrlaDecisionCardProps) {
   const deck = isStreaming ? null : parseOrlaDecisionDeck(code);
 
@@ -123,6 +128,7 @@ export const OrlaDecisionCard = memo(function OrlaDecisionCard({
       threadRef={threadRef}
       canOperateHost={canOperateHost}
       onSubmitAnswers={onSubmitAnswers}
+      autoSendDelayMs={autoSendDelayMs}
     />
   );
 });
@@ -132,11 +138,13 @@ function OrlaDecisionDeckView({
   threadRef,
   canOperateHost,
   onSubmitAnswers,
+  autoSendDelayMs,
 }: {
   readonly deck: OrlaDecisionDeck;
   readonly threadRef: ScopedThreadRef;
   readonly canOperateHost: boolean;
   readonly onSubmitAnswers?: ((formattedText: string) => Promise<boolean> | boolean) | undefined;
+  readonly autoSendDelayMs: number;
 }) {
   const storageKey = `${STORAGE_PREFIX}${threadRef.environmentId}:${threadRef.threadId}:${deck.id}`;
   const [stored, setStored] = useState<StoredDecisionState>(() => readStoredState(storageKey));
@@ -144,19 +152,34 @@ function OrlaDecisionDeckView({
   const [reopenedAfterSubmit, setReopenedAfterSubmit] = useState(false);
   const [showSentSummary, setShowSentSummary] = useState(false);
   const [submitState, setSubmitState] = useState<"idle" | "sending" | "failed">("idle");
+  const [autoSendPending, setAutoSendPending] = useState(false);
   const pendingMessageId = useRef(newMessageId());
+  const cardRef = useRef<HTMLElement>(null);
 
   const shell = useThreadShell(threadRef);
   const startTurn = useOrchestrationCommand(threadEnvironment.startTurn, { reportFailure: false });
 
   const answers = stored.answers;
   const progress = deriveOrlaDeckProgress(deck, answers);
+  const canSubmit = canOperateHost || Boolean(onSubmitAnswers);
   const activeSectionIndex =
     activeSectionId === null
       ? -1
       : deck.sections.findIndex((section) => section.id === activeSectionId);
   const activeSection =
     activeSectionIndex >= 0 ? (deck.sections[activeSectionIndex] ?? null) : null;
+
+  const scrollCardToTop = () => {
+    window.requestAnimationFrame(() => {
+      cardRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+  };
+
+  const openSection = (sectionId: string) => {
+    setAutoSendPending(false);
+    setActiveSectionId(sectionId);
+    scrollCardToTop();
+  };
 
   const persist = (updater: (current: StoredDecisionState) => StoredDecisionState) => {
     setStored((current) => {
@@ -174,6 +197,14 @@ function OrlaDecisionDeckView({
   ) => {
     const key = answerKeyForQuestion(sectionId, questionId);
     if (submitState === "failed") setSubmitState("idle");
+    const nextAnswers: OrlaDecisionAnswerMap = {
+      ...answers,
+      [key]: toggleOrlaOption(answers[key], optionId, multi),
+    };
+    const nextProgress = deriveOrlaDeckProgress(deck, nextAnswers);
+    const shouldAutoSend =
+      !multi && nextProgress.allComplete && stored.submittedAt === null && canSubmit;
+    setAutoSendPending(shouldAutoSend);
     persist((current) => ({
       ...current,
       answers: {
@@ -186,6 +217,7 @@ function OrlaDecisionDeckView({
   const updateNote = (sectionId: string, questionId: string, note: string) => {
     const key = answerKeyForQuestion(sectionId, questionId);
     if (submitState === "failed") setSubmitState("idle");
+    setAutoSendPending(false);
     persist((current) => ({
       ...current,
       answers: {
@@ -199,6 +231,7 @@ function OrlaDecisionDeckView({
   };
 
   const clearDrafts = () => {
+    setAutoSendPending(false);
     setSubmitState("idle");
     setActiveSectionId(null);
     persist((current) => ({
@@ -220,6 +253,7 @@ function OrlaDecisionDeckView({
 
   const sendAnswers = async () => {
     if (submitState === "sending" || !progress.hasAnyAnswer) return;
+    setAutoSendPending(false);
     const formatted = formatOrlaDecisionReply(deck, answers);
     if (!formatted) return;
 
@@ -266,6 +300,19 @@ function OrlaDecisionDeckView({
       submittedSummary: formatted,
     }));
   };
+
+  const triggerAutoSend = useEffectEvent(() => {
+    void sendAnswers();
+  });
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Owns the cancelable auto-send timer once all topics are answered.
+  useEffect(() => {
+    if (!autoSendPending || submitState !== "idle" || !progress.allComplete) return;
+    const timer = window.setTimeout(() => {
+      triggerAutoSend();
+    }, autoSendDelayMs);
+    return () => window.clearTimeout(timer);
+  }, [autoSendPending, autoSendDelayMs, submitState, progress.allComplete]);
 
   const isSubmittedCollapsed = stored.submittedAt !== null && !reopenedAfterSubmit;
   const progressPct =
@@ -321,10 +368,11 @@ function OrlaDecisionDeckView({
 
   return (
     <section
+      ref={cardRef}
       aria-label={deck.title}
       data-orla-decision-card={activeSection ? "section" : "list"}
       data-thread-find-ignore
-      className="my-3 overflow-hidden rounded-xl border border-orla/25 bg-card text-foreground shadow-xs"
+      className="my-3 scroll-mt-4 overflow-hidden rounded-xl border border-orla/25 bg-card text-foreground shadow-xs"
     >
       {/* Top header */}
       <div className="border-b border-orla/15 bg-orla/[0.07] px-4 py-3">
@@ -380,12 +428,22 @@ function OrlaDecisionDeckView({
           totalSections={deck.sections.length}
           answers={answers}
           isComplete={progress.bySectionId[activeSection.id]?.isComplete ?? false}
+          allComplete={progress.allComplete}
+          canSubmit={canSubmit}
+          submitState={submitState}
+          autoSendPending={autoSendPending}
           hasAnyAnswer={progress.bySectionId[activeSection.id]?.hasAnyAnswer ?? false}
           nextUnanswered={nextUnansweredSection(activeSectionIndex)}
           onToggleOption={updateOption}
           onChangeNote={updateNote}
-          onBack={() => setActiveSectionId(null)}
-          onOpenSection={(sectionId) => setActiveSectionId(sectionId)}
+          onFocusNote={() => setAutoSendPending(false)}
+          onCancelAutoSend={() => setAutoSendPending(false)}
+          onSendNow={() => void sendAnswers()}
+          onBack={() => {
+            setAutoSendPending(false);
+            setActiveSectionId(null);
+          }}
+          onOpenSection={openSection}
         />
       ) : (
         <div className="p-3 sm:p-4">
@@ -402,7 +460,7 @@ function OrlaDecisionDeckView({
                   type="button"
                   role="listitem"
                   data-orla-topic-id={section.id}
-                  onClick={() => setActiveSectionId(section.id)}
+                  onClick={() => openSection(section.id)}
                   className={cn(
                     "group flex w-full items-start gap-3 rounded-lg border px-3.5 py-3 text-left transition-colors",
                     isComplete
@@ -541,10 +599,17 @@ function OrlaSectionDetailView({
   totalSections,
   answers,
   isComplete,
+  allComplete,
+  canSubmit,
+  submitState,
+  autoSendPending,
   hasAnyAnswer,
   nextUnanswered,
   onToggleOption,
   onChangeNote,
+  onFocusNote,
+  onCancelAutoSend,
+  onSendNow,
   onBack,
   onOpenSection,
 }: {
@@ -553,6 +618,10 @@ function OrlaSectionDetailView({
   readonly totalSections: number;
   readonly answers: OrlaDecisionAnswerMap;
   readonly isComplete: boolean;
+  readonly allComplete: boolean;
+  readonly canSubmit: boolean;
+  readonly submitState: "idle" | "sending" | "failed";
+  readonly autoSendPending: boolean;
   readonly hasAnyAnswer: boolean;
   readonly nextUnanswered: OrlaDecisionSection | null;
   readonly onToggleOption: (
@@ -562,6 +631,9 @@ function OrlaSectionDetailView({
     multiSelect: boolean,
   ) => void;
   readonly onChangeNote: (sectionId: string, questionId: string, note: string) => void;
+  readonly onFocusNote: () => void;
+  readonly onCancelAutoSend: () => void;
+  readonly onSendNow: () => void;
   readonly onBack: () => void;
   readonly onOpenSection: (sectionId: string) => void;
 }) {
@@ -755,6 +827,7 @@ function OrlaSectionDetailView({
                   id={noteId}
                   rows={2}
                   value={note}
+                  onFocus={onFocusNote}
                   onChange={(event) => onChangeNote(section.id, question.id, event.target.value)}
                   placeholder={
                     question.notePlaceholder ??
@@ -768,27 +841,68 @@ function OrlaSectionDetailView({
         })}
       </div>
 
-      {/* Footer actions returning to the topic list */}
+      {/* Footer actions returning to the topic list or auto-sending once all topics are answered */}
       <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-3">
-        <Button
-          type="button"
-          size="sm"
-          variant={hasAnyAnswer ? "default" : "outline"}
-          onClick={onBack}
-        >
-          {hasAnyAnswer ? "Save & back to topics" : "Back to topics"}
-        </Button>
-        {nextUnanswered ? (
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            onClick={() => onOpenSection(nextUnanswered.id)}
-          >
-            Next: {nextUnanswered.title}
-            <ChevronRightIcon className="size-3.5" aria-hidden />
-          </Button>
-        ) : null}
+        {autoSendPending && allComplete && canSubmit ? (
+          <>
+            <span className="text-xs font-medium text-orla-ink dark:text-orla-glow" role="status">
+              All answered. Sending to Orla…
+            </span>
+            <div className="flex items-center gap-2">
+              <Button type="button" size="sm" variant="ghost" onClick={onCancelAutoSend}>
+                Wait / add note
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="default"
+                disabled={submitState === "sending"}
+                onClick={onSendNow}
+              >
+                <SendIcon className="size-3.5" aria-hidden />
+                Send now
+              </Button>
+            </div>
+          </>
+        ) : allComplete && canSubmit ? (
+          <>
+            <Button
+              type="button"
+              size="sm"
+              variant="default"
+              disabled={submitState === "sending"}
+              onClick={onSendNow}
+            >
+              <SendIcon className="size-3.5" aria-hidden />
+              {submitState === "sending" ? "Sending to Orla…" : "Send answers to Orla"}
+            </Button>
+            <Button type="button" size="sm" variant="outline" onClick={onBack}>
+              Review all topics
+            </Button>
+          </>
+        ) : (
+          <>
+            <Button
+              type="button"
+              size="sm"
+              variant={hasAnyAnswer ? "default" : "outline"}
+              onClick={onBack}
+            >
+              {hasAnyAnswer ? "Save & back to topics" : "Back to topics"}
+            </Button>
+            {nextUnanswered ? (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => onOpenSection(nextUnanswered.id)}
+              >
+                Next: {nextUnanswered.title}
+                <ChevronRightIcon className="size-3.5" aria-hidden />
+              </Button>
+            ) : null}
+          </>
+        )}
       </div>
     </div>
   );

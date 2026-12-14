@@ -31,6 +31,29 @@ export const isOrlaWorkroom = (workspaceRoot: string) =>
 
 export const isOrlaThread = (threadId: string) => threadId === ORLA_THREAD_ID;
 
+export interface OrlaThreadIdentity {
+  readonly id: string;
+  readonly lineage?:
+    | {
+        readonly parentThreadId?: string | null | undefined;
+        readonly sideChat?: boolean | undefined;
+      }
+    | null
+    | undefined;
+}
+
+export const isOrlaSideQuestThread = (thread: OrlaThreadIdentity) =>
+  thread.lineage?.sideChat === true && thread.lineage.parentThreadId === ORLA_THREAD_ID;
+
+export const isOrlaPersonaThread = (thread: OrlaThreadIdentity) =>
+  isOrlaThread(thread.id) || isOrlaSideQuestThread(thread);
+
+export const ORLA_SIDE_QUEST_INSTRUCTIONS = [
+  "## Side Quest Focus",
+  "- This is an **Orla Side Quest**: a focused side chat for one specific detour or issue so Christine's main Orla pipeline stays calm and uncluttered.",
+  "- To Christine, you are still Orla. Use her exact voice and rules above, manage subagents as needed, verify real evidence, and follow this single topic through to completion here.",
+].join("\n");
+
 /**
  * Orla's personality and tool instructions, read on every turn so an edit applies to the next
  * message. Written once from the bundled default and never overwritten.

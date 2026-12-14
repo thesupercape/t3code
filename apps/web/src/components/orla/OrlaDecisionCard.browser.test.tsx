@@ -4,16 +4,6 @@ import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 import "../../index.css";
 
-vi.mock(import("../../state/session"), async (importOriginal) => ({
-  ...(await importOriginal()),
-  useEnvironmentScope: () => true,
-  readEnvironmentScope: () => true,
-}));
-vi.mock(import("../../state/use-orchestration-command"), async (importOriginal) => ({
-  ...(await importOriginal()),
-  useOrchestrationCommand: (() => async () => ({ _tag: "Success" })) as never,
-}));
-
 import { render } from "../../../test/render";
 import ChatMarkdown from "../ChatMarkdown";
 import { OrlaDecisionCard } from "./OrlaDecisionCard";
@@ -120,7 +110,9 @@ it("drills into a topic, shows multiple recommended options + note box, returns 
 
   await userEvent.click(screen.getByText("Home: Vet visit"));
   await userEvent.click(screen.getByText("Thursday afternoon"));
-  await userEvent.click(screen.getByRole("button", { name: "Save & back to topics" }));
+  await expect.element(screen.getByText("All answered. Sending to Orla…")).toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: "Wait / add note" }));
+  await userEvent.click(screen.getByRole("button", { name: "Review all topics" }));
   await expect.element(screen.getByText("All 2 ready")).toBeInTheDocument();
 
   await userEvent.click(screen.getByRole("button", { name: "Send answers to Orla" }));
@@ -134,6 +126,94 @@ it("drills into a topic, shows multiple recommended options + note box, returns 
   expect(submitted[0]).toContain("Note: Keep Auto-post OFF and check December too.");
   expect(submitted[0]).toContain("### Home: Vet visit");
   expect(submitted[0]).toContain("Thursday afternoon");
+});
+
+it("scrolls the card to the top on opening a topic and auto-sends once all topics are answered", async () => {
+  using stack = new DisposableStack();
+  window.localStorage.clear();
+  stack.defer(() => window.localStorage.clear());
+
+  const scrollSpy = vi
+    .spyOn(HTMLElement.prototype, "scrollIntoView")
+    .mockImplementation(() => undefined);
+  stack.defer(() => scrollSpy.mockRestore());
+
+  const submitted: string[] = [];
+  const threadRef = scopeThreadRef(EnvironmentId.make("env-1"), ThreadId.make(ORLA_THREAD_ID));
+  await using screen = await render(
+    <OrlaDecisionCard
+      code={SAMPLE_DECK}
+      threadRef={threadRef}
+      autoSendDelayMs={60}
+      onSubmitAnswers={(text) => {
+        submitted.push(text);
+        return true;
+      }}
+    />,
+  );
+
+  await userEvent.click(screen.getByText("IT Ally: Wire fee rule"));
+  await vi.waitFor(() => {
+    expect(scrollSpy).toHaveBeenCalledWith({ behavior: "smooth", block: "start" });
+  });
+  await userEvent.click(screen.getByText("Code to Bank Charges & Fees"));
+
+  scrollSpy.mockClear();
+  await userEvent.click(screen.getByRole("button", { name: /Next: Home: Vet visit/ }));
+  await vi.waitFor(() => {
+    expect(scrollSpy).toHaveBeenCalledWith({ behavior: "smooth", block: "start" });
+  });
+
+  await userEvent.click(screen.getByText("Thursday afternoon"));
+  await expect
+    .element(screen.getByText("Decisions for Christine: Answers sent to Orla"))
+    .toBeInTheDocument();
+
+  expect(submitted).toHaveLength(1);
+  expect(submitted[0]).toContain("Code to Bank Charges & Fees");
+  expect(submitted[0]).toContain("Thursday afternoon");
+});
+
+it("pauses auto-send when focusing the optional note box so notes are never cut off", async () => {
+  using stack = new DisposableStack();
+  window.localStorage.clear();
+  stack.defer(() => window.localStorage.clear());
+
+  const submitted: string[] = [];
+  const threadRef = scopeThreadRef(EnvironmentId.make("env-1"), ThreadId.make(ORLA_THREAD_ID));
+  await using screen = await render(
+    <OrlaDecisionCard
+      code={SAMPLE_DECK}
+      threadRef={threadRef}
+      autoSendDelayMs={250}
+      onSubmitAnswers={(text) => {
+        submitted.push(text);
+        return true;
+      }}
+    />,
+  );
+
+  await userEvent.click(screen.getByText("IT Ally: Wire fee rule"));
+  await userEvent.click(screen.getByText("Code to Bank Charges & Fees"));
+  await userEvent.click(screen.getByRole("button", { name: /Next: Home: Vet visit/ }));
+  await userEvent.click(screen.getByText("Thursday afternoon"));
+
+  const noteBox = screen.getByLabelText("Add a note or extra details (optional)");
+  await noteBox.click();
+  await expect
+    .element(screen.getByRole("button", { name: "Send answers to Orla" }))
+    .toBeInTheDocument();
+  expect(screen.container.querySelector('[role="status"]')).toBeNull();
+  await noteBox.fill("After 2pm works best.");
+
+  expect(submitted).toHaveLength(0);
+
+  await userEvent.click(screen.getByRole("button", { name: "Send answers to Orla" }));
+  await expect
+    .element(screen.getByText("Decisions for Christine: Answers sent to Orla"))
+    .toBeInTheDocument();
+  expect(submitted).toHaveLength(1);
+  expect(submitted[0]).toContain("After 2pm works best.");
 });
 
 it("renders the interactive decision card only inside Orla's chat, never on client chats", async () => {

@@ -5,6 +5,8 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
 import {
+  isOrlaPersonaThread,
+  isOrlaSideQuestThread,
   isOrlaWorkroom,
   ORLA_MODEL_SELECTION,
   readOrlaInstructions,
@@ -40,5 +42,28 @@ describe("Orla instructions", () => {
     expect(isOrlaWorkroom("/Users/christinesmith/Codex_Workroom/HT_SEG_STEM")).toBe(false);
     expect(isOrlaWorkroom("/Users/christinesmith/Codex_Workroom_old")).toBe(false);
     expect(isOrlaWorkroom("/Users/christinesmith/OtisPrivate/t3-infrastructure")).toBe(false);
+  });
+
+  it("recognizes Orla main and Orla side quests, and excludes other threads", () => {
+    expect(isOrlaPersonaThread({ id: "orla-main" })).toBe(true);
+    expect(isOrlaSideQuestThread({ id: "orla-main" })).toBe(false);
+    const sideQuest = {
+      id: "side-quest-1",
+      lineage: { parentThreadId: "orla-main", sideChat: true },
+    };
+    expect(isOrlaSideQuestThread(sideQuest)).toBe(true);
+    expect(isOrlaPersonaThread(sideQuest)).toBe(true);
+    expect(
+      isOrlaPersonaThread({
+        id: "child-subagent",
+        lineage: { parentThreadId: "orla-main", sideChat: false },
+      }),
+    ).toBe(false);
+    expect(
+      isOrlaPersonaThread({
+        id: "other-side-chat",
+        lineage: { parentThreadId: "client-thread", sideChat: true },
+      }),
+    ).toBe(false);
   });
 });
