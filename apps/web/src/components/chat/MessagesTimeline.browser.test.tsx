@@ -1195,7 +1195,62 @@ describe("MessagesTimeline messages", () => {
   });
 });
 
-it("sets, moves, restores, and clears a reading bookmark at the exact timeline position", async () => {
+interface StoredBookmark {
+  id: string;
+  rowId: string;
+  offset: number;
+  label: string;
+  block?: { messageId: string; tag: string; index: number; snippet: string };
+}
+
+// The bookmark list opens in a portal, outside the rendered container.
+function bookmarkList(storageKey: string, screen: { button: (name: string) => HTMLElement }) {
+  const stored = () => JSON.parse(localStorage.getItem(storageKey) ?? "[]") as StoredBookmark[];
+  const popup = () => document.querySelector<HTMLElement>("[data-reading-bookmark-list]");
+  const names = (button: HTMLElement) =>
+    button.getAttribute("aria-label") ?? button.textContent ?? "";
+  const item = (name: string) => {
+    const match = [...popup()!.querySelectorAll<HTMLElement>("button")].find(
+      (button) => names(button) === name,
+    );
+    if (!match) throw new Error(`Missing bookmark list button: ${name}`);
+    return match;
+  };
+  return {
+    stored,
+    popup,
+    item,
+    rows: () =>
+      [...(popup()?.querySelectorAll<HTMLElement>("li > button:first-child") ?? [])].map(
+        (button) => button.textContent,
+      ),
+    open: async () => {
+      if (popup()) return;
+      await click(screen.button(`Bookmarks (${stored().length})`));
+      await vi.waitFor(() => expect(popup()).not.toBeNull());
+    },
+    expectClosed: () => vi.waitFor(() => expect(popup()).toBeNull()),
+  };
+}
+
+// A jump animates and then corrects itself, so the next step waits until the scroll position
+// has held still for several polls in a row.
+async function waitForRestingScroll(scroll: () => HTMLElement, check: () => void) {
+  let last = Number.NaN;
+  let restingPolls = 0;
+  await vi.waitFor(
+    () => {
+      const top = scroll().scrollTop;
+      restingPolls = top === last ? restingPolls + 1 : 0;
+      last = top;
+      check();
+      expect(restingPolls).toBeGreaterThanOrEqual(6);
+    },
+    { timeout: 6000, interval: 50 },
+  );
+}
+
+it("saves, lists, jumps to, and clears several reading bookmarks at exact timeline positions", async () => {
   const props = baseProps();
   const threadKey = props.routeThreadKey;
   const storageKey = readingBookmarkStorageKey(threadKey);
@@ -1227,10 +1282,17 @@ it("sets, moves, restores, and clears a reading bookmark at the exact timeline p
     </ReadingBookmarkProvider>
   );
   await using screen = await renderElement(ui());
+  const list = bookmarkList(storageKey, screen);
   const scroll = () => props.listRef.current!.getScrollableNode()!;
   const row = (id: string) =>
     screen.container.querySelector<HTMLElement>(`[data-message-id="${id}"]`);
-  const line = () => screen.container.querySelector<HTMLElement>("[data-reading-bookmark-marker]");
+  const lines = () => [
+    ...screen.container.querySelectorAll<HTMLElement>("[data-reading-bookmark-marker]"),
+  ];
+  const line = (id: string) =>
+    screen.container.querySelector<HTMLElement>(
+      `[data-reading-bookmark-marker][data-reading-bookmark-id="${id}"]`,
+    );
   const align = async (offset: number) => {
     await vi.waitFor(() => {
       const target = row("reading-long")!;
@@ -1243,16 +1305,23 @@ it("sets, moves, restores, and clears a reading bookmark at the exact timeline p
       ).toBeLessThan(2);
     });
   };
-  const expectLineAtTop = () =>
-    vi.waitFor(
-      () => {
-        expect(line()?.textContent).toContain("Left off here");
-        expect(
-          Math.abs(line()!.getBoundingClientRect().top - scroll().getBoundingClientRect().top),
-        ).toBeLessThan(2);
-      },
-      { timeout: 4000 },
-    );
+  const expectLineAtTop = (id: string) =>
+    waitForRestingScroll(scroll, () => {
+      expect(line(id)?.textContent).toContain("Left off here");
+      expect(
+        Math.abs(line(id)!.getBoundingClientRect().top - scroll().getBoundingClientRect().top),
+      ).toBeLessThan(2);
+    });
+  const scrollToEnd = async (id: string) => {
+    scroll().scrollTop = scroll().scrollHeight;
+    await vi.waitFor(() => {
+      const bookmarkLine = line(id);
+      expect(
+        bookmarkLine === null ||
+          bookmarkLine.getBoundingClientRect().top < scroll().getBoundingClientRect().top,
+      ).toBe(true);
+    });
+  };
 
   await vi.waitFor(() => expect(scroll().scrollTop).toBeGreaterThan(0));
   await props.listRef.current!.scrollToIndex({ index: 1, animated: false });
@@ -1261,46 +1330,75 @@ it("sets, moves, restores, and clears a reading bookmark at the exact timeline p
   expect(screen.button("Emoji").nextElementSibling?.contains(save)).toBe(true);
   await click(save);
   expect(screen.text()).toContain("Bookmarked");
-  const initial = JSON.parse(localStorage.getItem(storageKey)!);
-  expect(initial.rowId).toBe("entry-reading-long");
-  expect(initial.offset).toBeCloseTo(296, 0);
-  expect(screen.button("Emoji").nextElementSibling?.contains(screen.button("Go to bookmark"))).toBe(
+  expect(list.stored()).toHaveLength(1);
+  const first = list.stored()[0]!;
+  expect(first.rowId).toBe("entry-reading-long");
+  expect(first.offset).toBeCloseTo(296, 0);
+  expect(first.label).toMatch(/^Paragraph \d+ in the long reply\.$/);
+  expect(screen.button("Emoji").nextElementSibling?.contains(screen.button("Bookmarks (1)"))).toBe(
     true,
   );
-  await expectLineAtTop();
+  await expectLineAtTop(first.id);
 
-  scroll().scrollTop = scroll().scrollHeight;
-  await vi.waitFor(() => {
-    const bookmarkLine = line();
-    expect(
-      bookmarkLine === null ||
-        bookmarkLine.getBoundingClientRect().top < scroll().getBoundingClientRect().top,
-    ).toBe(true);
-  });
-  await click(screen.button("Go to bookmark"));
-  await expectLineAtTop();
+  await scrollToEnd(first.id);
+  await list.open();
+  expect(list.rows()).toEqual([first.label]);
+  await click(list.item(first.label));
+  await list.expectClosed();
+  await expectLineAtTop(first.id);
 
+  // A second bookmark joins the first instead of replacing it.
   await align(605);
-  await click(screen.button("Move bookmark here"));
-  expect(JSON.parse(localStorage.getItem(storageKey)!).offset).toBeCloseTo(605, 0);
+  await list.open();
+  await click(list.item("Bookmark here"));
+  await vi.waitFor(() => expect(list.stored()).toHaveLength(2));
+  const second = list.stored()[1]!;
+  expect(list.stored()[0]).toEqual(first);
+  expect(second.offset).toBeCloseTo(605, 0);
+  expect(second.label).toMatch(/^Paragraph \d+ in the long reply\.$/);
+  expect(second.label).not.toBe(first.label);
+  expect(list.rows()).toEqual([first.label, second.label]);
+  expect(lines()).toHaveLength(2);
+  // Saving the same place again keeps one bookmark for it.
+  await click(list.item("Bookmark here"));
+  expect(list.stored()).toHaveLength(2);
+
+  await click(list.item(first.label));
+  await expectLineAtTop(first.id);
+  await list.open();
+  await click(list.item(second.label));
+  await expectLineAtTop(second.id);
 
   await screen.rerender(ui(`${threadKey}-other`));
-  expect(screen.buttons("Go to bookmark")).toHaveLength(0);
+  expect(screen.buttons(/^Bookmarks/)).toHaveLength(0);
+  expect(screen.buttons("Bookmark where you left off")).toHaveLength(1);
   screen.container.style.width = "360px";
   await screen.rerender(ui(threadKey, "fresh-mount"));
   await vi.waitFor(() => expect(scroll().scrollTop).toBeGreaterThan(0));
-  const compactJump = screen.button("Go to bookmark");
-  expect(getComputedStyle(compactJump.querySelector("span")!).display).toBe("none");
-  scroll().scrollTop = scroll().scrollHeight;
-  await click(compactJump);
-  await expectLineAtTop();
+  const compactList = screen.button("Bookmarks (2)");
+  expect(getComputedStyle(compactList.querySelector("span")!).display).toBe("none");
+  expect(compactList.textContent).toBe("Bookmarks2");
+  await scrollToEnd(second.id);
+  await list.open();
+  await click(list.item(second.label));
+  await expectLineAtTop(second.id);
   expect(
-    line()!.getBoundingClientRect().top - row("reading-long")!.getBoundingClientRect().top,
+    line(second.id)!.getBoundingClientRect().top - row("reading-long")!.getBoundingClientRect().top,
   ).toBeCloseTo(605, 0);
 
-  await click(screen.button("Clear bookmark"));
+  // Removing one bookmark from the list keeps the other.
+  await list.open();
+  await click(list.item(`Remove bookmark: ${first.label}`));
+  expect(list.stored()).toEqual([second]);
+  expect(list.rows()).toEqual([second.label]);
+  expect(line(first.id)).toBeNull();
+  expect(line(second.id)).not.toBeNull();
+
+  await click(list.item("Clear all"));
+  await list.expectClosed();
   expect(localStorage.getItem(storageKey)).toBeNull();
-  expect(line()).toBeNull();
+  expect(lines()).toHaveLength(0);
+  expect(screen.buttons("Bookmark where you left off")).toHaveLength(1);
 
   await props.listRef.current!.scrollToIndex({ index: 0, animated: false });
   const userRow = row("reading-user")!;
@@ -1309,26 +1407,39 @@ it("sets, moves, restores, and clears a reading bookmark at the exact timeline p
     'button[aria-label="Bookmark here"]',
   )!;
   expect(topAction.getBoundingClientRect().top).toBe(userRow.getBoundingClientRect().top);
-  expect(
-    row("reading-long")?.parentElement?.querySelector('button[aria-label="Bookmark here"]'),
-  ).not.toBeNull();
+  const longAction = row("reading-long")?.parentElement?.querySelector<HTMLElement>(
+    'button[aria-label="Bookmark here"]',
+  );
+  expect(longAction).not.toBeNull();
   await click(topAction);
-  expect(JSON.parse(localStorage.getItem(storageKey)!)).toMatchObject({
-    rowId: "entry-reading-user",
-    offset: 0,
-  });
-  line()!.querySelector<HTMLButtonElement>('button[aria-label="Clear reading bookmark"]')!.focus();
-  await click(screen.button("Clear reading bookmark"));
+  await click(longAction!);
+  expect(list.stored()).toMatchObject([
+    { rowId: "entry-reading-user", offset: 0, label: "Before the long reply" },
+    { rowId: "entry-reading-long", offset: 0, label: "Paragraph 0 in the long reply." },
+  ]);
+  const [userBookmark, longBookmark] = list.stored();
+  const clearUser = line(userBookmark!.id)!.querySelector<HTMLButtonElement>(
+    'button[aria-label="Clear reading bookmark"]',
+  )!;
+  clearUser.focus();
+  await click(clearUser);
+  expect(list.stored()).toEqual([longBookmark]);
+  await click(
+    line(longBookmark!.id)!.querySelector<HTMLButtonElement>(
+      'button[aria-label="Clear reading bookmark"]',
+    )!,
+  );
   expect(localStorage.getItem(storageKey)).toBeNull();
   expect(screen.buttons("Bookmark where you left off")).toHaveLength(1);
 });
 
-it("loads the saved reading bookmark's history before jumping", async () => {
+it("keeps a bookmark saved before the upgrade and loads its history before jumping", async () => {
   const props = baseProps();
   const threadKey = props.routeThreadKey;
   const key = readingBookmarkStorageKey(threadKey);
   const saved = message("A reply in older history", { role: "assistant" }, "older-reply");
   const current = message("Recent message", {}, "recent");
+  // The single-bookmark shape stored before a thread could hold several.
   localStorage.setItem(
     key,
     JSON.stringify({
@@ -1370,8 +1481,11 @@ it("loads the saved reading bookmark's history before jumping", async () => {
   }
 
   await using screen = await renderElement(<Timeline />);
+  const list = bookmarkList(key, screen);
   expect(screen.container.querySelector("[data-reading-bookmark-marker]")).toBeNull();
-  await click(screen.button("Go to bookmark"));
+  await click(screen.button("Bookmarks (1)"));
+  await vi.waitFor(() => expect(list.rows()).toEqual(["Saved spot"]));
+  await click(list.item("Saved spot"));
   expect(loadEarlier).toHaveBeenCalledExactlyOnceWith(saved.id);
   await vi.waitFor(
     () => {
@@ -1384,9 +1498,16 @@ it("loads the saved reading bookmark's history before jumping", async () => {
     },
     { timeout: 4000 },
   );
+
+  // Adding a bookmark rewrites the old one into the list beside the new one.
+  await click(screen.button("Bookmarks (1)"));
+  await vi.waitFor(() => expect(list.popup()).not.toBeNull());
+  await click(list.item("Bookmark here"));
+  await vi.waitFor(() => expect(list.stored().length).toBeGreaterThanOrEqual(1));
+  expect(list.stored()[0]).toMatchObject({ id: "saved", rowId: saved.id, label: "" });
 });
 
-it("bookmarks individual Markdown blocks and jumps to them after reflow and remount", async () => {
+it("pins several Markdown blocks at once and jumps between them after reflow and remount", async () => {
   const props = baseProps();
   const threadKey = `${props.routeThreadKey}-blocks`;
   const storageKey = readingBookmarkStorageKey(threadKey);
@@ -1429,28 +1550,38 @@ it("bookmarks individual Markdown blocks and jumps to them after reflow and remo
     </ReadingBookmarkProvider>
   );
   await using screen = await renderElement(ui(620));
+  const list = bookmarkList(storageKey, screen);
   const viewport = () => props.listRef.current!.getScrollableNode()!;
-  const marker = () =>
-    screen.container.querySelector<HTMLElement>("[data-reading-bookmark-block-marker]");
+  const markers = () => [
+    ...screen.container.querySelectorAll<HTMLElement>("[data-reading-bookmark-block-marker]"),
+  ];
+  const marker = (id: string) =>
+    markers().find((candidate) => candidate.dataset.readingBookmarkId === id) ?? null;
+  const pinnedToggle = (id: string) =>
+    screen.container.querySelector<HTMLElement>(`button[data-reading-bookmark-toggle="${id}"]`);
   const replyRow = () =>
     screen.container.querySelector<HTMLElement>('[data-message-id="block-reply"]');
   const heading = () => replyRow()?.querySelector<HTMLElement>(".chat-markdown h3");
+  const firstStep = () => replyRow()?.querySelector<HTMLElement>("ol > li:first-child");
   const bullet = () => replyRow()?.querySelector<HTMLElement>("ol > li:nth-child(2) > ul > li");
-  const saved = () => JSON.parse(localStorage.getItem(storageKey)!);
-  const jump = () => screen.button("Go to bookmark");
-  const expectAligned = (target: () => HTMLElement | null | undefined) =>
-    vi.waitFor(
-      () => {
-        expect(marker()?.textContent).toContain("Left off here");
-        const top = target()!.getBoundingClientRect().top;
-        expect(marker()!.getBoundingClientRect().top).toBeCloseTo(top, 0);
-        expect(
-          Math.abs(top - viewport().getBoundingClientRect().top - READING_BLOCK_MARGIN),
-        ).toBeLessThan(2);
-      },
-      { timeout: 4000 },
-    );
-  const hoverAndSave = async (element: HTMLElement) => {
+  const expectAligned = (id: string, target: () => HTMLElement | null | undefined) =>
+    waitForRestingScroll(viewport, () => {
+      const top = target()!.getBoundingClientRect().top;
+      expect(marker(id)!.getBoundingClientRect().top).toBeCloseTo(top, 0);
+      expect(
+        Math.abs(top - viewport().getBoundingClientRect().top - READING_BLOCK_MARGIN),
+      ).toBeLessThan(2);
+    });
+  const scrollAway = async (target: () => HTMLElement | null | undefined) => {
+    await props.listRef.current!.scrollToIndex({ index: entries.length - 1, animated: false });
+    await vi.waitFor(() => {
+      const element = target();
+      expect(
+        !element || element.getBoundingClientRect().bottom < viewport().getBoundingClientRect().top,
+      ).toBe(true);
+    });
+  };
+  const hoverAndPin = async (element: HTMLElement) => {
     const scroll = viewport();
     scroll.scrollTop +=
       element.getBoundingClientRect().top -
@@ -1458,69 +1589,121 @@ it("bookmarks individual Markdown blocks and jumps to them after reflow and remo
       scroll.clientHeight / 2;
     const before = element.getBoundingClientRect();
     const inset = before.left - replyRow()!.getBoundingClientRect().left;
+    const count = list.stored().length;
     await userEvent.hover(element);
-    const button = screen.button("Bookmark this line");
+    const button = screen.container.querySelector<HTMLElement>(
+      'button[aria-label="Bookmark this line"][aria-pressed="false"]',
+    )!;
     expect(button.getBoundingClientRect().top).toBeCloseTo(before.top, 0);
     await userEvent.click(button);
+    expect(list.stored()).toHaveLength(count + 1);
+    const pinned = list.stored()[count]!;
     const after = element.getBoundingClientRect();
     expect(after.top).toBeCloseTo(before.top, 0);
     expect(after.width).toBe(before.width);
     expect(after.height).toBe(before.height);
     expect(after.left - replyRow()!.getBoundingClientRect().left).toBe(inset);
-    expect(marker()!.getBoundingClientRect().top).toBeCloseTo(before.top, 0);
+    expect(marker(pinned.id)!.getBoundingClientRect().top).toBeCloseTo(before.top, 0);
+    // The pinned line keeps its filled bookmark in place of the hover action.
+    expect(pinnedToggle(pinned.id)?.getAttribute("aria-pressed")).toBe("true");
+    expect(pinnedToggle(pinned.id)!.getBoundingClientRect().top).toBeCloseTo(before.top, 0);
+    expect(
+      screen.container.querySelector(
+        'button[aria-label="Bookmark this line"][aria-pressed="false"]',
+      ),
+    ).toBeNull();
+    return pinned;
   };
 
   await vi.waitFor(() => expect(viewport().scrollTop).toBeGreaterThan(0));
   await props.listRef.current!.scrollToIndex({ index: 1, animated: false });
   await vi.waitFor(() => expect(heading()?.textContent).toBe("Accounting catches"));
   expect(screen.buttons("Bookmark this line")).toHaveLength(0);
-  await hoverAndSave(heading()!);
-  expect(saved()).toMatchObject({
+  const headingPin = await hoverAndPin(heading()!);
+  expect(headingPin).toMatchObject({
     rowId: reply.id,
+    label: "Accounting catches",
     block: { messageId: "block-reply", tag: "h3", index: 33, snippet: "Accounting catches" },
   });
-  expect(screen.button("Emoji").nextElementSibling?.contains(jump())).toBe(true);
+  expect(screen.button("Emoji").nextElementSibling?.contains(screen.button("Bookmarks (1)"))).toBe(
+    true,
+  );
 
-  jump().focus({ preventScroll: true });
-  await props.listRef.current!.scrollToIndex({ index: entries.length - 1, animated: false });
-  await vi.waitFor(() => {
-    const target = heading();
-    expect(
-      !target || target.getBoundingClientRect().bottom < viewport().getBoundingClientRect().top,
-    ).toBe(true);
-  });
-  await click(jump());
-  await expectAligned(heading);
-
-  await hoverAndSave(replyRow()!.querySelector<HTMLElement>("ol > li:first-child")!);
-  expect(saved().block).toMatchObject({ tag: "li", snippet: "Review reconciliations" });
-  await hoverAndSave(bullet()!);
-  const bulletBookmark = saved();
-  expect(bulletBookmark.block).toMatchObject({
+  // Pinning more lines keeps every earlier pin and its marker.
+  const stepPin = await hoverAndPin(firstStep()!);
+  expect(stepPin.block).toMatchObject({ tag: "li", snippet: "Review reconciliations" });
+  const bulletPin = await hoverAndPin(bullet()!);
+  expect(bulletPin.block).toMatchObject({
     messageId: "block-reply",
     tag: "li",
     snippet: "Nested evidence",
   });
+  expect(list.stored().map((bookmark) => bookmark.id)).toEqual([
+    headingPin.id,
+    stepPin.id,
+    bulletPin.id,
+  ]);
+  expect(markers()).toHaveLength(3);
+  expect(marker(headingPin.id)!.getBoundingClientRect().top).toBeCloseTo(
+    heading()!.getBoundingClientRect().top,
+    0,
+  );
+  expect(marker(stepPin.id)!.getBoundingClientRect().top).toBeCloseTo(
+    firstStep()!.getBoundingClientRect().top,
+    0,
+  );
+
+  // The list names each pin and jumps to the one picked.
+  await scrollAway(heading);
+  await list.open();
+  expect(list.rows()).toEqual(["Accounting catches", "Review reconciliations", "Nested evidence"]);
+  await click(list.item("Accounting catches"));
+  await list.expectClosed();
+  await expectAligned(headingPin.id, heading);
+  await list.open();
+  await click(list.item("Nested evidence"));
+  await expectAligned(bulletPin.id, bullet);
+
+  const beforeReflow = list.stored();
   await screen.rerender(ui(360));
   await vi.waitFor(() => expect(viewport().scrollTop).toBeGreaterThan(0));
-  await click(jump());
-  await expectAligned(bullet);
-  expect(saved()).toEqual(bulletBookmark);
+  await list.open();
+  await click(list.item("Nested evidence"));
+  await expectAligned(bulletPin.id, bullet);
+  expect(list.stored()).toEqual(beforeReflow);
+  expect(markers()).toHaveLength(3);
   expect(
     Math.abs(
       bullet()!.getBoundingClientRect().top -
         replyRow()!.getBoundingClientRect().top -
-        bulletBookmark.offset,
+        bulletPin.offset,
     ),
   ).toBeGreaterThan(20);
+  await list.open();
+  await click(list.item("Accounting catches"));
+  await expectAligned(headingPin.id, heading);
 
-  const clear = marker()!.querySelector<HTMLButtonElement>(
-    'button[aria-label="Clear reading bookmark"]',
-  )!;
-  clear.focus();
-  await click(clear);
+  // Clicking a pinned line's bookmark takes only that pin away.
+  await click(pinnedToggle(stepPin.id)!);
+  expect(list.stored().map((bookmark) => bookmark.id)).toEqual([headingPin.id, bulletPin.id]);
+  await vi.waitFor(() => expect(markers()).toHaveLength(2));
+  expect(marker(stepPin.id)).toBeNull();
+  expect(marker(headingPin.id)).not.toBeNull();
+  expect(marker(bulletPin.id)).not.toBeNull();
+
+  // So does its × in the list.
+  await list.open();
+  await click(list.item("Remove bookmark: Accounting catches"));
+  expect(list.stored().map((bookmark) => bookmark.id)).toEqual([bulletPin.id]);
+  expect(list.rows()).toEqual(["Nested evidence"]);
+  await vi.waitFor(() => expect(markers()).toHaveLength(1));
+  expect(marker(bulletPin.id)).not.toBeNull();
+
+  await click(list.item("Clear all"));
+  await list.expectClosed();
   expect(localStorage.getItem(storageKey)).toBeNull();
-  expect(marker()).toBeNull();
+  await vi.waitFor(() => expect(markers()).toHaveLength(0));
+  expect(screen.buttons("Bookmark where you left off")).toHaveLength(1);
 });
 
 it("scrolls stably at desktop size alongside the Orla rail and an active reading bookmark", async () => {

@@ -1,4 +1,5 @@
 import { Schema } from "effect";
+import * as SchemaTransformation from "effect/SchemaTransformation";
 
 const ReadingBlockSchema = Schema.Struct({
   messageId: Schema.String,
@@ -15,9 +16,98 @@ const TimelinePositionSchema = Schema.Struct({
   block: Schema.optionalKey(ReadingBlockSchema),
 });
 
-export const ReadingBookmarkSchema = Schema.NullOr(TimelinePositionSchema);
-export type ReadingBookmark = typeof TimelinePositionSchema.Type;
+const SavedBookmarkSchema = Schema.Struct({
+  ...TimelinePositionSchema.fields,
+  id: Schema.String,
+  label: Schema.String,
+  createdAt: Schema.Finite,
+});
+
+/** A place in the timeline, before it is saved. */
+type ReadingSpot = typeof TimelinePositionSchema.Type;
+/** A spot with the words that name it in the bookmark list. */
+export type ReadingSpotCapture = ReadingSpot & { readonly label: string };
+export type ReadingBookmark = typeof SavedBookmarkSchema.Type;
 export type ReadingBlock = typeof ReadingBlockSchema.Type;
+
+export const READING_BOOKMARK_LABEL_LENGTH = 64;
+const LEGACY_BOOKMARK_ID = "saved";
+
+export function readingBookmarkLabel(text: string) {
+  const label = text.replace(/\s+/g, " ").trim();
+  return label.length <= READING_BOOKMARK_LABEL_LENGTH
+    ? label
+    : `${label.slice(0, READING_BOOKMARK_LABEL_LENGTH - 1).trimEnd()}…`;
+}
+
+const StoredBookmarksSchema = Schema.Union([
+  Schema.Null,
+  Schema.Array(SavedBookmarkSchema),
+  // One bookmark per thread, as saved before a thread could hold several.
+  TimelinePositionSchema,
+]);
+type StoredBookmarks = typeof StoredBookmarksSchema.Type;
+
+const fromStoredBookmarks = (stored: StoredBookmarks): ReadonlyArray<ReadingBookmark> | null => {
+  if (stored === null) return null;
+  if ("rowId" in stored) {
+    return [
+      {
+        ...stored,
+        id: LEGACY_BOOKMARK_ID,
+        label: readingBookmarkLabel(stored.block?.snippet ?? ""),
+        createdAt: 0,
+      },
+    ];
+  }
+  return stored.length === 0 ? null : stored;
+};
+
+/** A thread's bookmarks in the order they were saved, or null when it has none. */
+export const ReadingBookmarksSchema = StoredBookmarksSchema.pipe(
+  Schema.decodeTo(
+    Schema.NullOr(Schema.Array(Schema.toType(SavedBookmarkSchema))),
+    SchemaTransformation.transform<ReadonlyArray<ReadingBookmark> | null, StoredBookmarks>({
+      decode: fromStoredBookmarks,
+      encode: (bookmarks) => bookmarks,
+    }),
+  ),
+);
+
+function sameReadingSpot(saved: ReadingSpot, spot: ReadingSpot) {
+  if (saved.rowId !== spot.rowId) return false;
+  if (!saved.block || !spot.block) {
+    return !saved.block && !spot.block && Math.abs(saved.offset - spot.offset) < 1;
+  }
+  return (
+    saved.block.messageId === spot.block.messageId &&
+    saved.block.index === spot.block.index &&
+    saved.block.tag === spot.block.tag &&
+    // A streamed reply can finish a bookmarked paragraph after it was saved.
+    spot.block.snippet.startsWith(saved.block.snippet)
+  );
+}
+
+/** The bookmark already saved at `spot`, so one place never holds two. */
+function findReadingBookmarkAt(bookmarks: ReadonlyArray<ReadingBookmark>, spot: ReadingSpot) {
+  return bookmarks.find((bookmark) => sameReadingSpot(bookmark, spot)) ?? null;
+}
+
+export function addReadingBookmark(
+  bookmarks: ReadonlyArray<ReadingBookmark>,
+  spot: ReadingSpotCapture,
+  saved: Pick<ReadingBookmark, "id" | "createdAt">,
+): ReadonlyArray<ReadingBookmark> {
+  return findReadingBookmarkAt(bookmarks, spot) ? bookmarks : [...bookmarks, { ...spot, ...saved }];
+}
+
+export function removeReadingBookmark(
+  bookmarks: ReadonlyArray<ReadingBookmark>,
+  id: string,
+): ReadonlyArray<ReadingBookmark> {
+  const next = bookmarks.filter((bookmark) => bookmark.id !== id);
+  return next.length === bookmarks.length ? bookmarks : next;
+}
 
 const BLOCK_SELECTOR = "h1, h2, h3, h4, h5, h6, p, li, hr";
 const BODY_SELECTOR = "[data-reading-bookmark-body]";
@@ -99,11 +189,24 @@ export function readingBookmarkAnchor(
   return anchor && { rowId: anchor.id, offset: viewportTop - anchor.top };
 }
 
+// The first line still on screen names a spot saved by position.
+function spotLabel(viewport: HTMLElement, rowId: string | undefined, top: number) {
+  const row = [...viewport.querySelectorAll<HTMLElement>("[data-timeline-row-id]")].find(
+    (candidate) =>
+      candidate.dataset.timelineRowId === rowId &&
+      candidate.closest(".messages-timeline-scroll") === viewport,
+  );
+  if (!row) return "";
+  const blocks = readingBlocks(row);
+  const block = blocks.find((element) => element.getBoundingClientRect().bottom > top) ?? blocks[0];
+  return block ? readingBookmarkLabel(blockText(block)) : "";
+}
+
 export function captureReadingBookmark(
   viewport: HTMLElement,
   rowId: string | undefined,
   entryIdForRow: (id: string) => string | null,
-): ReadingBookmark | null {
+): ReadingSpotCapture | null {
   const bounds = viewport.getBoundingClientRect();
   const top = bounds.top + viewport.clientTop;
   const rows = [...viewport.querySelectorAll<HTMLElement>("[data-timeline-row-id]")]
@@ -122,6 +225,7 @@ export function captureReadingBookmark(
     offset: anchor?.offset ?? 0,
     scrollTop: Math.max(0, viewport.scrollTop + (row ? row.top - top : 0)),
     entryId: anchor ? entryIdForRow(anchor.rowId) : null,
+    label: spotLabel(viewport, anchor?.rowId, row ? row.top : top),
   };
 }
 
@@ -130,7 +234,7 @@ export function captureReadingBlock(
   rowId: string,
   element: HTMLElement,
   entryId: string | null,
-): ReadingBookmark | null {
+): ReadingSpotCapture | null {
   const row = element.closest<HTMLElement>("[data-timeline-row-id]");
   if (row?.dataset.timelineRowId !== rowId || row.closest(".messages-timeline-scroll") !== viewport)
     return null;
@@ -150,5 +254,6 @@ export function captureReadingBlock(
     ),
     entryId,
     block: { messageId: row.dataset.messageId ?? rowId, index, ...describeBlock(element) },
+    label: readingBookmarkLabel(blockText(element)),
   };
 }

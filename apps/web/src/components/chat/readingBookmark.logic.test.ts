@@ -1,9 +1,14 @@
 import { describe, expect, it } from "vite-plus/test";
 import { Schema } from "effect";
 import {
+  addReadingBookmark,
+  READING_BOOKMARK_LABEL_LENGTH,
   readingBookmarkAnchor,
-  ReadingBookmarkSchema,
+  readingBookmarkLabel,
+  ReadingBookmarksSchema,
+  removeReadingBookmark,
   resolveReadingBlockIndex,
+  type ReadingSpotCapture,
 } from "./readingBookmark.logic";
 
 describe("readingBookmarkAnchor", () => {
@@ -53,11 +58,127 @@ describe("reading block anchors", () => {
       ]),
     ).toBe(2);
   });
+});
 
-  it("reads old pixel bookmarks alongside block bookmarks", () => {
-    const saved = { rowId: "reply-row", entryId: "reply-row", offset: 125, scrollTop: 635 };
-    const decode = Schema.decodeUnknownSync(ReadingBookmarkSchema);
-    expect(decode(saved)).toEqual(saved);
-    expect(decode({ ...saved, block: anchor })).toEqual({ ...saved, block: anchor });
+describe("stored reading bookmarks", () => {
+  const anchor = { messageId: "reply", index: 2, tag: "li", snippet: "Review receipts" };
+  const position = { rowId: "reply-row", entryId: "reply-row", offset: 125, scrollTop: 635 };
+  const codec = Schema.fromJsonString(ReadingBookmarksSchema);
+  const decode = Schema.decodeUnknownSync(codec);
+  const encode = Schema.encodeSync(codec);
+
+  it("keeps the single bookmark saved before a thread could hold several", () => {
+    expect(decode(JSON.stringify(position))).toEqual([
+      { ...position, id: "saved", label: "", createdAt: 0 },
+    ]);
+    expect(decode(JSON.stringify({ ...position, block: anchor }))).toEqual([
+      { ...position, block: anchor, id: "saved", label: "Review receipts", createdAt: 0 },
+    ]);
+  });
+
+  it("writes a migrated bookmark back as a list that reads the same", () => {
+    const migrated = decode(JSON.stringify({ ...position, block: anchor }));
+    const stored = encode(migrated);
+    expect(JSON.parse(stored)).toEqual(migrated);
+    expect(decode(stored)).toEqual(migrated);
+  });
+
+  it("reads a list in saved order and treats none as empty", () => {
+    const list = [
+      { ...position, id: "b", label: "Second saved first", createdAt: 20 },
+      { ...position, offset: 300, block: anchor, id: "a", label: "Review receipts", createdAt: 10 },
+    ];
+    expect(decode(JSON.stringify(list))).toEqual(list);
+    expect(decode("null")).toBeNull();
+    expect(decode("[]")).toBeNull();
+  });
+
+  it("rejects a list entry that is missing its position", () => {
+    expect(() => decode(JSON.stringify([{ id: "a", label: "x", createdAt: 1 }]))).toThrow();
+  });
+});
+
+describe("reading bookmark lists", () => {
+  const block = (index: number, snippet: string) => ({
+    messageId: "reply",
+    index,
+    tag: "li",
+    snippet,
+  });
+  const spot = (
+    offset: number,
+    label: string,
+    saved?: ReturnType<typeof block>,
+  ): ReadingSpotCapture => ({
+    rowId: "reply-row",
+    entryId: "reply",
+    offset,
+    scrollTop: offset + 500,
+    label,
+    ...(saved ? { block: saved } : {}),
+  });
+  const receipts = spot(40, "Review receipts", block(2, "Review receipts"));
+  const payroll = spot(90, "Run payroll", block(3, "Run payroll"));
+  const first = addReadingBookmark([], receipts, { id: "one", createdAt: 1 });
+  const both = addReadingBookmark(first, payroll, { id: "two", createdAt: 2 });
+
+  it("adds each new place after the ones already saved", () => {
+    expect(both.map((bookmark) => [bookmark.id, bookmark.label, bookmark.createdAt])).toEqual([
+      ["one", "Review receipts", 1],
+      ["two", "Run payroll", 2],
+    ]);
+  });
+
+  it("keeps one bookmark for a block saved twice, even after its text grew", () => {
+    expect(addReadingBookmark(both, receipts, { id: "three", createdAt: 3 })).toBe(both);
+    const grown = spot(
+      40,
+      "Review receipts for December",
+      block(2, "Review receipts for December"),
+    );
+    expect(addReadingBookmark(both, grown, { id: "three", createdAt: 3 })).toBe(both);
+  });
+
+  it("tells apart blocks, rows and positions", () => {
+    const saved = { id: "three", createdAt: 3 };
+    expect(addReadingBookmark(both, spot(40, "Other", block(2, "Other text")), saved)).toHaveLength(
+      3,
+    );
+    expect(addReadingBookmark(both, { ...receipts, rowId: "other-row" }, saved)).toHaveLength(3);
+    // A position in the same row is its own bookmark, not the block's.
+    const withPosition = addReadingBookmark(both, spot(40, "Top of reply"), saved);
+    expect(withPosition).toHaveLength(3);
+    const again = { id: "four", createdAt: 4 };
+    expect(addReadingBookmark(withPosition, spot(40.4, "Top of reply"), again)).toBe(withPosition);
+    expect(addReadingBookmark(withPosition, spot(42, "Top of reply"), again)).toHaveLength(4);
+  });
+
+  it("takes a block's bookmark off and puts it back without touching the others", () => {
+    const off = removeReadingBookmark(both, "one");
+    expect(off.map((bookmark) => bookmark.id)).toEqual(["two"]);
+    const on = addReadingBookmark(off, receipts, { id: "three", createdAt: 3 });
+    expect(on.map((bookmark) => bookmark.id)).toEqual(["two", "three"]);
+  });
+
+  it("removes one bookmark and leaves an unknown id alone", () => {
+    expect(removeReadingBookmark(both, "one").map((bookmark) => bookmark.id)).toEqual(["two"]);
+    expect(removeReadingBookmark(both, "missing")).toBe(both);
+    expect(removeReadingBookmark(removeReadingBookmark(both, "one"), "two")).toEqual([]);
+  });
+});
+
+describe("readingBookmarkLabel", () => {
+  it("collapses whitespace and keeps short text whole", () => {
+    expect(readingBookmarkLabel("  Accounting\n   catches \t")).toBe("Accounting catches");
+    expect(readingBookmarkLabel("   ")).toBe("");
+  });
+
+  it("cuts long text to the label length with an ellipsis", () => {
+    const label = readingBookmarkLabel(`${"Reconcile the December statement ".repeat(4)}end`);
+    expect(label).toHaveLength(READING_BOOKMARK_LABEL_LENGTH);
+    expect(label.endsWith("…")).toBe(true);
+    expect(label.startsWith("Reconcile the December statement Reconcile")).toBe(true);
+    const exact = "x".repeat(READING_BOOKMARK_LABEL_LENGTH);
+    expect(readingBookmarkLabel(exact)).toBe(exact);
   });
 });

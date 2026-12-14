@@ -520,17 +520,18 @@ const ConversationTimeline = memo(function ConversationTimeline({
     id: symbol;
     loading: boolean;
   } | null>(null);
-  const savedReadingSpot = readingTimeline ? readingBookmark?.bookmark : null;
+  const savedBookmarks = readingTimeline ? readingBookmark?.bookmarks : undefined;
+  // A jump waiting on history stops when its bookmark is removed.
   const pendingBookmarkJump =
-    savedReadingSpot &&
     bookmarkJump?.threadKey === listIdentityKey &&
-    bookmarkJump.spot.rowId === savedReadingSpot.rowId &&
-    bookmarkJump.spot.offset === savedReadingSpot.offset &&
-    bookmarkJump.spot.scrollTop === savedReadingSpot.scrollTop &&
-    bookmarkJump.spot.block?.index === savedReadingSpot.block?.index &&
-    bookmarkJump.spot.block?.snippet === savedReadingSpot.block?.snippet
+    savedBookmarks?.some((bookmark) => bookmark.id === bookmarkJump.spot.id)
       ? bookmarkJump
       : null;
+  const blockBookmarkRowIds = new Set(
+    savedBookmarks?.flatMap((bookmark) =>
+      bookmark.block && bookmark.rowId !== null ? [bookmark.rowId] : [],
+    ),
+  );
   const [expandedBookmarkJump, setExpandedBookmarkJump] = useState<symbol | null>(null);
   const completedBookmarkJump = useRef<symbol | null>(null);
   // LegendList keys its WeakMap size cache by keyExtractor; a per-mount instance lets
@@ -985,8 +986,9 @@ const ConversationTimeline = memo(function ConversationTimeline({
       .then(() => {
         if (!isCurrentReadingJump(navigation, listIdentityKey)) return;
         const row = getRow();
+        // A row can hold several bookmarks; this one's line is the target.
         const marker = row?.parentElement?.querySelector<HTMLElement>(
-          "[data-reading-bookmark-marker]",
+          `[data-reading-bookmark-marker][data-reading-bookmark-id="${CSS.escape(spot.id)}"]`,
         );
         if (!marker) return;
         // The measured DOM includes history seams and the marker's clamp if a row shrank.
@@ -1871,11 +1873,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
             <ReadingBookmarkRow rowId={item.id} canBookmark={canBookmarkRow(item)} />
           ) : null}
           <AudioPreviewUnmountContext value={onAudioUnmount}>
-            <MarkdownFindContext
-              value={
-                findActive || Boolean(savedReadingSpot?.block && savedReadingSpot.rowId === item.id)
-              }
-            >
+            <MarkdownFindContext value={findActive || blockBookmarkRowIds.has(item.id)}>
               <TimelineRowContent row={item} />
             </MarkdownFindContext>
           </AudioPreviewUnmountContext>
