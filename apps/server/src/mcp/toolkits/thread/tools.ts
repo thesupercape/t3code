@@ -106,6 +106,7 @@ const BookmarkListTool = Tool.make("t3_bookmark_list", {
   parameters: Schema.Struct(bookmarkTarget),
   success: Schema.Struct({ bookmarks: Schema.Array(ThreadReadingBookmark) }),
 })
+  .annotate(Tool.Strict, true)
   .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false);
 

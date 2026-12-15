@@ -5334,6 +5334,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           (latest.status !== "completed" ||
             thread.settledOverride != null ||
             thread.pinnedAt != null ||
+            projection.runs.some((run) => run.status === "queued") ||
             projection.runtimeRequests.some((request) => request.status === "pending"))
         ) {
           return yield* new OrchestratorDispatchError({
