@@ -302,6 +302,7 @@ import {
 import {
   canFollowUp,
   groupRecentThreads,
+  isRecentDateScope,
   isRecentFinished,
   recentFollowUpCount,
   type RecentScope,
@@ -1558,7 +1559,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   );
   const recentVisible = sectionLayoutEnabled && recentViewRequested;
   const archivedRecent = useArchivedThreadSnapshots(
-    recentVisible && showRecentSettled && recentScope !== "followup" ? connectedEnvironmentIds : [],
+    recentVisible && showRecentSettled && isRecentDateScope(recentScope)
+      ? connectedEnvironmentIds
+      : [],
   );
   const recentProjects = new Set(
     sectionProjects.map((project) => `${project.environmentId}:${project.id}`),
@@ -4885,6 +4888,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               <T>Loading archived threads</T>
                             ) : recentScope === "followup" ? (
                               <T>No chats marked for follow-up</T>
+                            ) : recentScope === "all_unsettled" ? (
+                              <T>No unsettled chats</T>
                             ) : (
                               <T>No recent chats</T>
                             )}

@@ -2,7 +2,11 @@ import { isDelegatedAppThread } from "@t3tools/contracts";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { isSectionHelperThread } from "./projectSections.logic";
 
-export type RecentScope = "today_yesterday" | "last_3_days" | "followup";
+export type RecentScope = "today_yesterday" | "last_3_days" | "all_unsettled" | "followup";
+
+export function isRecentDateScope(scope: RecentScope) {
+  return scope === "today_yesterday" || scope === "last_3_days";
+}
 
 type RecentThread = Pick<
   EnvironmentThreadShell,
@@ -90,22 +94,24 @@ export function groupRecentThreads<Thread extends RecentThread>(
   showSettled: boolean,
   now: number,
 ) {
+  const dateScope = isRecentDateScope(scope);
   const today = centralDay(now);
   // Monday's three-day review includes Friday, even when the weekend was quiet.
   const range =
     scope === "today_yesterday" ? 1 : new Date(today * DAY_MS).getUTCDay() === 1 ? 3 : 2;
   const candidates = threads.flatMap((thread) => {
-    if (thread.deletedAt || !isHumanChat(thread) || (!showSettled && isRecentFinished(thread))) {
-      return [];
-    }
-    const marked = thread.followUpAt != null && !isRecentFinished(thread);
+    if (thread.deletedAt || !isHumanChat(thread)) return [];
+    const finished = isRecentFinished(thread);
+    if (finished && !(dateScope && showSettled)) return [];
+    const marked = thread.followUpAt != null && !finished;
+    if (scope === "followup" && !marked) return [];
+    const pinned = marked && scope === "today_yesterday";
     const touchedAt = recentTouch(thread);
-    const age = Number.isFinite(touchedAt) ? today - centralDay(touchedAt) : Infinity;
-    const inWindow = age >= 0 && age <= range;
-    if (scope === "followup" ? !marked : !inWindow && !(scope === "today_yesterday" && marked)) {
-      return [];
+    if (dateScope && !pinned) {
+      const age = Number.isFinite(touchedAt) ? today - centralDay(touchedAt) : Infinity;
+      if (age < 0 || age > range) return [];
     }
-    return [{ thread, touchedAt, pinned: marked && scope === "today_yesterday" }];
+    return [{ thread, touchedAt, pinned }];
   });
   candidates.sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.touchedAt - a.touchedAt);
   const groups = new Map<string, { key: string; sectionId: string | null; threads: Thread[] }>();

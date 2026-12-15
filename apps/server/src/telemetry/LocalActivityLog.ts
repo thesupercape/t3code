@@ -36,6 +36,7 @@ const buttonNames: ReadonlySet<string> = new Set([
   "recent_toggle",
   "recent_chip_today_yesterday",
   "recent_chip_last_3_days",
+  "recent_chip_all_unsettled",
   "recent_chip_followup",
   "recent_show_settled",
   "waiting_group",

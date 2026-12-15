@@ -2938,6 +2938,7 @@ export default function ChatView(props: ChatViewProps) {
   });
   const pullRequestSurfaceAvailable = supportsPullRequests && pullRequestPanelTarget !== null;
   const {
+    activeThreadLastVisitedAt,
     acknowledgeActiveThreadWoke,
     activeBranchMismatchKey,
     attentionNow,
@@ -4237,6 +4238,14 @@ export default function ChatView(props: ChatViewProps) {
               <WorkspaceMutationIdContext value={workspaceMutationId}>
                 <ThreadTimeline
                   byClient={grouped}
+                  unreadControls={
+                    isServerThread
+                      ? {
+                          lastVisitedAt: activeThreadLastVisitedAt ?? null,
+                          bottom: scrollToEndClearance + 4 + (showScrollToBottom ? 34 : 0),
+                        }
+                      : undefined
+                  }
                   pendingApprovals={pendingApprovals}
                   heldApprovalRequestIds={heldApprovalRequestIds}
                   respondingRequestIds={respondingRequestIds}

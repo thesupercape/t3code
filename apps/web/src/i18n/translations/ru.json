@@ -25219,11 +25219,13 @@
   "b8aac8ea6197bcf0": "Could not update follow-up",
   "1ff03d557c26c9d4": "Unsorted",
   "864e96aec8bd75ce": "No chats marked for follow-up",
+  "ed00280d05f3e97f": "Нет незавершённых чатов",
   "be1763d5098f0bd3": "No recent chats",
   "77694a82600ce18e": "Clear follow-up",
   "b1ae00fe38f83ae0": "Mark for follow-up",
   "0b62684cd19357ac": "Today & Yesterday",
   "72c58042ad30b44c": "Last 3 days",
+  "11bfdfe91f5b3b7e": "Все незавершённые",
   "9c998ab344a3c3b5": ["Follow-up (", ["count"], ")"],
   "eaf782a43e86a473": "Recent chat filters",
   "09a67dc0433ff745": "Recent",
@@ -25375,5 +25377,8 @@
   "88a26041d53cbae2": "Поставить закладку здесь",
   "f30a241696af535c": "Bookmark this line",
   "8a645ab9a99ca960": "Место остановки",
-  "9de73f1739560f7a": "Удалить закладку чтения"
+  "9de73f1739560f7a": "Удалить закладку чтения",
+  "f370724d9843cb0f": ["Отсюда не прочитано · ", ["count"], " новых"],
+  "661d217e254bf7b9": "Отметить как прочитанное",
+  "6d92b479022389de": "К первому непрочитанному сообщению"
 }

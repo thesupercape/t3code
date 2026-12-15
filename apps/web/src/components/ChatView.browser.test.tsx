@@ -19,6 +19,7 @@ import * as Stream from "effect/Stream";
 import { expect, it, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
 
+import { readPositionKey, recordAcceptedSend } from "./chat/unreadMessages.logic";
 import { AppRoot } from "~/AppRoot";
 import appStyles from "~/index.css?inline";
 // The route loads ChatView lazily, and its first transform (React Compiler over ~4k lines)
@@ -567,9 +568,13 @@ it("a draft opened with a pull request chip starts with the caret after the chip
 
 it("a rejected send leaves the timeline when a new draft was typed meanwhile", async () => {
   const thread = threadWithHistory("rejected-send", 1);
+  const key = scopedThreadKey(scopeThreadRef(ENVIRONMENT_ID, thread.id));
+  using _position = { [Symbol.dispose]: () => removeLocalStorageItem(readPositionKey(key)) };
+  recordAcceptedSend(key, "rejected-send-user-0", "2026-03-17T19:12:28.000Z");
+  let hold = true;
   using _environment = installFakeEnvironment([thread], {
     acceptCommands: true,
-    holdCommand: (command) => command.type === "message.dispatch",
+    holdCommand: (command) => hold && command.type === "message.dispatch",
   });
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
@@ -587,6 +592,8 @@ it("a rejected send leaves the timeline when a new draft was typed meanwhile", a
 
   const editor = page.getByTestId("composer-editor");
   await userEvent.click(editor);
+  const unread = page.getByRole("button", { name: "Mark read" });
+  await expect.element(unread).toBeVisible();
   await userEvent.keyboard("Failed prompt{Enter}");
   await vi.waitFor(() =>
     expect(dispatchedCommands().map((command) => command.type)).toContain("message.dispatch"),
@@ -601,6 +608,13 @@ it("a rejected send leaves the timeline when a new draft was typed meanwhile", a
     .toBeVisible();
   await expect.element(page.getByText("Failed prompt")).not.toBeInTheDocument();
   expect(editor.element().textContent).toContain("Next draft");
+  await expect.element(unread).toBeVisible();
+  hold = false;
+  await userEvent.keyboard("{Enter}");
+  await expect.element(unread).not.toBeInTheDocument();
+  expect(dispatchedCommands()).toContainEqual(
+    expect.objectContaining({ type: "message.dispatch", text: "Next draft" }),
+  );
 });
 
 it("Enter on an empty prompt resumes an interrupted thread", async () => {

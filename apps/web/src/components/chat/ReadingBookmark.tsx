@@ -4,16 +4,18 @@ import { BookmarkIcon, PlusIcon, XIcon } from "lucide-react";
 import {
   Fragment,
   createContext,
+  startTransition,
   use,
   useEffect,
   useLayoutEffect,
+  useOptimistic,
   useRef,
   useState,
   type ReactNode,
 } from "react";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { observeResize } from "~/lib/observeResize";
-import { randomUUID } from "~/lib/utils";
+import { cn, randomUUID } from "~/lib/utils";
 import { ComposerEmojiPicker } from "./ComposerEmojiPicker";
 import { Button } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
@@ -59,7 +61,7 @@ export function ReadingBookmarkProvider({
   synced?:
     | {
         marks: readonly ThreadReadingBookmark[];
-        remove: (ids: readonly MessageId[]) => void;
+        remove: (ids: readonly MessageId[]) => void | Promise<void>;
       }
     | undefined;
   children: ReactNode;
@@ -69,7 +71,11 @@ export function ReadingBookmarkProvider({
     null,
     ReadingBookmarksSchema,
   );
-  const bookmarks = mergeReadingBookmarks(stored ?? NO_BOOKMARKS, synced?.marks);
+  const [syncedMarks, hideSynced] = useOptimistic(
+    synced?.marks,
+    (marks, removed: ThreadReadingBookmark) => marks?.filter((mark) => mark !== removed),
+  );
+  const bookmarks = mergeReadingBookmarks(stored ?? NO_BOOKMARKS, syncedMarks);
   const timeline = useRef<ReadingBookmarkTimeline>(null);
   const [feedback, setFeedback] = useState<{ threadKey: string } | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Owns the timer for the brief save confirmation.
@@ -97,7 +103,10 @@ export function ReadingBookmarkProvider({
           const mark = bookmarks.find((bookmark) => bookmark.id === id)?.synced;
           setFeedback(null);
           if (mark) {
-            synced?.remove([mark.messageId]);
+            startTransition(async () => {
+              hideSynced(mark);
+              await synced?.remove([mark.messageId]);
+            });
             if (!stored?.some((bookmark) => bookmark.id === id)) return;
           }
           setStored((current) => {
@@ -280,6 +289,77 @@ function ComposerReadingBookmark() {
   );
 }
 
+function ReadingBookmarkMarker({
+  id,
+  top,
+  fallback,
+  block,
+  onClear,
+}: {
+  id: string;
+  top?: number | undefined;
+  fallback?: boolean;
+  block?: boolean;
+  onClear: () => void;
+}) {
+  const gt = useGT();
+  return (
+    <div
+      data-reading-bookmark-marker=""
+      data-reading-bookmark-id={id}
+      data-reading-bookmark-block-marker={block ? "" : undefined}
+      className={cn(
+        "pointer-events-none z-10 flex h-8 justify-center border-t-3 border-orla select-none",
+        top === undefined ? "relative" : "absolute inset-x-0",
+        block && "chat-content-lane",
+        fallback && "group-has-[[data-reading-bookmark-block-marker]]/reading-frame:hidden",
+      )}
+      style={top === undefined ? undefined : { top: `min(${top}px, 100%)` }}
+    >
+      <span className="pointer-events-auto flex h-6 items-center gap-2 rounded-b-xl bg-orla-ink ps-4 pe-2 text-xs font-semibold whitespace-nowrap text-white">
+        {gt`Left off here`}
+        <Button
+          aria-label={gt`Clear reading bookmark`}
+          title={gt`Clear bookmark`}
+          variant="ghost-muted"
+          size="icon-micro"
+          onClick={onClear}
+        >
+          <XIcon aria-hidden="true" className="text-white [button:hover_&]:text-foreground" />
+        </Button>
+      </span>
+    </div>
+  );
+}
+
+function ReadingBookmarkToggle({
+  active,
+  block,
+  onToggle,
+}: {
+  active: boolean;
+  block?: { id: string | undefined; onFocus: () => void };
+  onToggle: () => void;
+}) {
+  const gt = useGT();
+  const label = active ? gt`Remove bookmark` : block ? gt`Bookmark this line` : gt`Bookmark here`;
+  return (
+    <Button
+      type="button"
+      aria-label={label}
+      title={label}
+      aria-pressed={active}
+      data-reading-bookmark-toggle={block?.id}
+      variant="ghost-muted"
+      size="icon-micro"
+      onFocus={block?.onFocus}
+      onClick={onToggle}
+    >
+      <BookmarkIcon aria-hidden="true" className={cn("size-4", active && "fill-orla text-orla")} />
+    </Button>
+  );
+}
+
 export function ReadingBookmarkRow({
   rowId,
   canBookmark,
@@ -287,62 +367,49 @@ export function ReadingBookmarkRow({
   rowId: string;
   canBookmark: boolean;
 }) {
-  const gt = useGT();
   const reading = use(ReadingBookmarkContext);
   if (!reading) return null;
   const { bookmarks, add, remove } = reading;
-  const bookmarkHere = gt`Bookmark here`;
+  const matches = bookmarks.filter((bookmark) => bookmark.rowId === rowId);
+  const isBookmarked = matches.length > 0;
   return (
     <>
-      {bookmarks.map((bookmark) =>
-        bookmark.rowId === rowId ? (
-          <div
-            key={bookmark.id}
-            data-reading-bookmark-marker=""
-            data-reading-bookmark-id={bookmark.id}
-            className={
-              bookmark.block
-                ? // A saved block shows its own marker; this line stands in while the block is out of reach.
-                  "group/reading-marker pointer-events-none absolute inset-x-0 z-10 flex items-start justify-center border-t border-orla/75 text-orla-ink group-has-[[data-reading-bookmark-block-marker]]/reading-frame:hidden dark:text-orla-glow"
-                : "group/reading-marker pointer-events-none absolute inset-x-0 z-10 flex items-start justify-center border-t border-orla/75 text-orla-ink dark:text-orla-glow"
-            }
-            style={{ top: `min(${bookmark.offset}px, 100%)` }}
-          >
-            <span className="pointer-events-auto flex h-5 items-center rounded-b-md bg-popover ps-2 pe-1 text-2xs font-medium">
-              {gt`Left off here`}
-              <span className="ms-0.5 opacity-0 group-hover/reading-marker:opacity-100 focus-within:opacity-100 pointer-coarse:opacity-100">
-                <Button
-                  aria-label={gt`Clear reading bookmark`}
-                  title={gt`Clear bookmark`}
-                  variant="ghost-muted"
-                  size="icon-tiny"
-                  onClick={() => remove(bookmark.id)}
-                >
-                  <XIcon aria-hidden="true" />
-                </Button>
-              </span>
-            </span>
-          </div>
-        ) : null,
-      )}
+      {matches.map((bookmark) => (
+        <ReadingBookmarkMarker
+          key={bookmark.id}
+          id={bookmark.id}
+          top={bookmark.block || bookmark.offset !== 0 ? bookmark.offset : undefined}
+          fallback={!!bookmark.block}
+          onClear={() => remove(bookmark.id)}
+        />
+      ))}
       {canBookmark ? (
-        <span className="pointer-events-none absolute end-0 top-0 z-10 flex rounded-sm bg-background/90 opacity-0 group-hover/reading-row:pointer-events-auto group-hover/reading-row:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100 pointer-coarse:pointer-events-auto pointer-coarse:opacity-100">
-          <Button
-            aria-label={bookmarkHere}
-            title={bookmarkHere}
-            variant="ghost-muted"
-            size="icon-micro"
-            onClick={() => add(rowId)}
-          >
-            <BookmarkIcon aria-hidden="true" />
-          </Button>
+        <span
+          className={cn(
+            "absolute end-0 top-0 z-20 flex rounded-sm bg-background/90",
+            isBookmarked
+              ? "pointer-events-auto opacity-100"
+              : "pointer-events-none opacity-0 group-hover/reading-row:pointer-events-auto group-hover/reading-row:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100 pointer-coarse:pointer-events-auto pointer-coarse:opacity-100",
+          )}
+        >
+          <ReadingBookmarkToggle
+            active={isBookmarked}
+            onToggle={() => {
+              if (!isBookmarked) return add(rowId);
+              for (const bookmark of matches) remove(bookmark.id);
+            }}
+          />
         </span>
       ) : null}
     </>
   );
 }
 
+// Keep the focused button mounted when a hover target becomes a saved block, including after reflow.
+const blockKeys = new WeakMap<HTMLElement, string>();
+
 interface BlockPosition {
+  key: string;
   element: HTMLElement;
   top: number;
   left: number;
@@ -365,7 +432,13 @@ function blockPosition(element: HTMLElement | null, frame: HTMLElement): BlockPo
   const viewportLeft = viewport
     ? viewport.getBoundingClientRect().left + viewport.clientLeft
     : frameRect.left;
+  let key = blockKeys.get(element);
+  if (!key) {
+    key = randomUUID();
+    blockKeys.set(element, key);
+  }
   return {
+    key,
     element,
     top: rect.top - frameRect.top,
     left: rect.left - frameRect.left,
@@ -398,7 +471,6 @@ function sameBlockMarkers(before: ReadonlyArray<BlockMarker>, after: ReadonlyArr
 }
 
 export function ReadingBookmarkBlocks({ rowId }: { rowId: string }) {
-  const gt = useGT();
   const reading = use(ReadingBookmarkContext);
   const overlayRef = useRef<HTMLDivElement>(null);
   const [hovered, setHovered] = useState<HTMLElement | null>(null);
@@ -439,6 +511,12 @@ export function ReadingBookmarkBlocks({ rowId }: { rowId: string }) {
     const resolve = () =>
       saved.map(({ id, block }) => ({ id, element: findReadingBlock(row, block) }));
     let targets = resolve();
+    const reserveSpace = (enabled: boolean) => {
+      for (const { element } of targets) {
+        element?.toggleAttribute("data-reading-bookmark-space", enabled);
+      }
+    };
+    reserveSpace(true);
     const update = () => {
       const nextAction = blockPosition(hovered, frame);
       const nextMarkers = targets.flatMap(({ id, element }) => {
@@ -450,7 +528,9 @@ export function ReadingBookmarkBlocks({ rowId }: { rowId: string }) {
     };
     const stopResize = observeResize(hovered ? [row, hovered] : row, update);
     const observer = new MutationObserver(() => {
+      reserveSpace(false);
       targets = resolve();
+      reserveSpace(true);
       update();
     });
     observer.observe(row, {
@@ -473,6 +553,7 @@ export function ReadingBookmarkBlocks({ rowId }: { rowId: string }) {
     frame.addEventListener("scroll", update, true);
     update();
     return () => {
+      reserveSpace(false);
       stopResize();
       observer.disconnect();
       frame.ownerDocument.removeEventListener("pointerdown", dismissTouch);
@@ -483,65 +564,45 @@ export function ReadingBookmarkBlocks({ rowId }: { rowId: string }) {
   // A marker outlives its bookmark until the next layout pass, so only saved ones show.
   const shownMarkers = markers.filter((marker) => pinned.some(({ id }) => id === marker.id));
   const hoveredAction = hovered && action?.element === hovered ? action : null;
-  // A saved block keeps its own filled bookmark in the gutter, hovered or not.
-  const showAction =
-    hoveredAction && !shownMarkers.some((marker) => marker.element === hoveredAction.element)
-      ? hoveredAction
-      : null;
-  const bookmarkLine = gt`Bookmark this line`;
-  const removeBookmark = gt`Remove bookmark`;
+  const controls = new Map<HTMLElement, BlockPosition>();
+  for (const marker of shownMarkers) controls.set(marker.element, marker);
+  if (hoveredAction) controls.set(hoveredAction.element, hoveredAction);
+
   return (
     <div ref={overlayRef} data-thread-find-ignore>
-      {shownMarkers.map((marker) => (
-        <Fragment key={marker.id}>
-          <div
-            data-reading-bookmark-block-marker=""
-            data-reading-bookmark-marker=""
-            data-reading-bookmark-id={marker.id}
-            className="pointer-events-none absolute z-10 h-5 border-s-2 border-orla/80"
-            style={{ top: marker.top, left: marker.left - 3 }}
-          />
-          <div
-            className="absolute z-20 flex h-5 items-start text-orla-ink dark:text-orla-glow"
-            style={{ top: marker.top, left: marker.gutter }}
-          >
-            <Button
-              type="button"
-              aria-label={bookmarkLine}
-              aria-pressed
-              data-reading-bookmark-toggle={marker.id}
-              title={removeBookmark}
-              variant="reading-bookmark"
-              size="icon-tiny"
-              onClick={() => reading?.remove(marker.id)}
+      {[...controls.values()].map((position) => {
+        const matches = shownMarkers.filter((marker) => marker.element === position.element);
+        const saved = matches[0];
+        return (
+          <Fragment key={position.key}>
+            {saved ? (
+              <ReadingBookmarkMarker
+                id={saved.id}
+                top={position.top}
+                block
+                onClear={() => reading?.remove(saved.id)}
+              />
+            ) : null}
+            <div
+              className="pointer-events-auto absolute z-20 flex h-5 items-start opacity-100"
+              style={{
+                top: position.top,
+                left: position.gutter,
+                minWidth: saved ? 0 : Math.max(0, position.left - position.gutter),
+              }}
             >
-              <BookmarkIcon aria-hidden="true" className="size-3 fill-current" />
-            </Button>
-          </div>
-        </Fragment>
-      ))}
-      {showAction ? (
-        <div
-          className="absolute z-20 flex h-5 items-start text-orla-ink dark:text-orla-glow"
-          style={{
-            top: showAction.top,
-            left: showAction.gutter,
-            minWidth: Math.max(0, showAction.left - showAction.gutter),
-          }}
-        >
-          <Button
-            type="button"
-            aria-label={bookmarkLine}
-            aria-pressed={false}
-            title={bookmarkLine}
-            variant="reading-bookmark"
-            size="icon-tiny"
-            onClick={() => reading?.add(rowId, showAction.element)}
-          >
-            <BookmarkIcon aria-hidden="true" className="size-3" />
-          </Button>
-        </div>
-      ) : null}
+              <ReadingBookmarkToggle
+                active={!!saved}
+                block={{ id: saved?.id, onFocus: () => setHovered(position.element) }}
+                onToggle={() => {
+                  if (!saved) return reading?.add(rowId, position.element);
+                  for (const marker of matches) reading?.remove(marker.id);
+                }}
+              />
+            </div>
+          </Fragment>
+        );
+      })}
     </div>
   );
 }

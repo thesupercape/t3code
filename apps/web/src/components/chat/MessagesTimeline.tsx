@@ -128,6 +128,7 @@ import { type HandoffTimelineRun } from "./V2LifecycleRow";
 import { TimelineSystemDivider } from "./TimelineSystemDivider";
 
 import { forwardWheelToTimeline } from "./timelineMinimapWheel";
+import { UnreadDivider, UnreadNavigation, useUnreadMessages } from "./UnreadMessages";
 import { BookmarkRail, ThreadBookmarks } from "./ThreadBookmarks";
 import {
   ReadingBookmarkBlocks,
@@ -284,6 +285,7 @@ export interface MessagesTimelineHistoryControls {
 
 interface MessagesTimelineProps {
   byClient?: boolean;
+  unreadControls?: { lastVisitedAt: string | null; bottom: number } | undefined;
   messageLink?: MessageLink | null;
   pendingApprovals?: ReadonlyArray<PendingApproval>;
   heldApprovalRequestIds?: ReadonlySet<string> | undefined;
@@ -430,6 +432,7 @@ export function MessagesTimeline(props: MessagesTimelineProps) {
 
 const ConversationTimeline = memo(function ConversationTimeline({
   byClient = false,
+  unreadControls,
   pendingApprovals = EMPTY_PENDING_APPROVALS,
   heldApprovalRequestIds,
   respondingRequestIds = EMPTY_RESPONDING_REQUEST_IDS,
@@ -857,6 +860,14 @@ const ConversationTimeline = memo(function ConversationTimeline({
     revealedMessageId,
   });
   const rows = useStableRows(rawRows, listIdentityKey);
+  const { unread, markRead } = useUnreadMessages(
+    listIdentityKey,
+    rows,
+    unreadControls?.lastVisitedAt,
+    syncing,
+    byClient ? undefined : historyControls,
+  );
+  const [unreadMarker, setUnreadMarker] = useState<HTMLDivElement | null>(null);
   // A long turn can page its user message out; that thread opens at the end like any other.
   const anchorLastUserMessage =
     openAtLastUserMessage &&
@@ -2020,6 +2031,9 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const renderItem = ({ item }: { item: MessagesTimelineRow }) => (
     <TimelineRowCtx value={sharedState}>
       {!byClient && gapControls(item.id)}
+      {!byClient && unread?.rowId === item.id ? (
+        <UnreadDivider ref={setUnreadMarker} count={unread.count} onMarkRead={markRead} />
+      ) : null}
       <div
         className={cn(
           "messages-timeline-row-frame",
@@ -2035,7 +2049,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
           className={cn(
             "chat-content-lane",
             item.kind !== "html-render" && "overflow-x-clip",
-            readingTimeline && "group/reading-row relative",
+            readingTimeline && "group/reading-row relative [&_[data-reading-bookmark-space]]:pt-8",
           )}
           data-timeline-root="true"
         >
@@ -2057,6 +2071,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const listExtraData = {
     identity: listIdentityKey,
     rowCount: rows.length,
+    unreadRowId: unread?.rowId,
+    unreadCount: unread?.count,
     sharedState,
     gapRowsKey,
     gapLoading: gapSeamsByRow.size > 0 && historyLoading,
@@ -2227,6 +2243,33 @@ const ConversationTimeline = memo(function ConversationTimeline({
                 ListHeaderComponent={listHeader}
                 ListFooterComponent={timelineListFooter}
               />
+              {unread && unreadControls && attachedViewport && !byClient && !findOpen ? (
+                <UnreadNavigation
+                  key={`${listIdentityKey}:${unread.rowId}`}
+                  viewport={attachedViewport}
+                  marker={unreadMarker}
+                  bottom={unreadControls.bottom}
+                  inset={contentInsetEndAdjustment}
+                  latestId={unread.latest.id}
+                  paused={
+                    syncing ||
+                    unread.streaming ||
+                    historyLoading ||
+                    settlingListIdentity !== null ||
+                    restoringThreadPosition ||
+                    citationPositioning
+                  }
+                  onMarkRead={markRead}
+                  onJump={() => {
+                    navigateTimeline();
+                    void listRef.current?.scrollToIndex({
+                      index: unread.index,
+                      animated: !prefersReducedMotion,
+                      viewOffset: TIMELINE_MINIMAP_TARGET_OFFSET,
+                    });
+                  }}
+                />
+              ) : null}
               <TimelineMinimap
                 items={minimapItems}
                 hasPersistentGutter={minimapHasPersistentGutter}

@@ -188,7 +188,8 @@ describe("sidebar project sections", () => {
       ...fixture("follow-up", "Waiting for a reply", "2026-11-01T18:00:00Z"),
       followUpAt: "2026-12-07T18:00:00Z",
     };
-    let shells = [today, older, done, delegated, old];
+    const fortnight = fixture("fortnight", "Client review", "2026-11-25T18:00:00Z");
+    let shells = [today, older, done, delegated, old, fortnight];
     vi.mocked(useQuietThreadShells).mockImplementation(() => shells);
     const updateFollowUp = vi.fn(
       async ({
@@ -220,9 +221,28 @@ describe("sidebar project sections", () => {
     expect(screen.container.querySelector('[data-thread-item$=":older"]')).toBeNull();
     expect(screen.container.querySelector('[data-thread-item$=":child"]')).toBeNull();
     expect(screen.container.querySelector('[data-thread-item$=":done"]')).toBeNull();
-    await expect.element(screen.getByRole("button", { name: "Last 3 days" })).toBeVisible();
-    await expect.element(screen.getByRole("checkbox", { name: "Show settled" })).toBeVisible();
+    const settled = screen.getByRole("checkbox", { name: "Show settled" });
+    const client = group.getByRole("button", { name: /Client review/ });
+    const finished = group.getByRole("button", { name: /Settled chat/ });
+    await screen.getByRole("button", { name: "Last 3 days" }).click();
+    await expect.element(group.getByRole("button", { name: /Earlier chat/ })).toBeVisible();
+    await expect.element(client).not.toBeInTheDocument();
+    await settled.click();
+    await expect.element(finished).toBeVisible();
+
+    const all = screen.getByRole("button", { name: "All unsettled" });
+    await all.click();
+    await expect.element(all).toHaveAttribute("aria-pressed", "true");
+    await expect.element(client).toBeVisible();
+    await expect.element(finished).not.toBeInTheDocument();
+    await expect.element(settled).not.toBeInTheDocument();
+    await screen.getByRole("button", { name: "Today & Yesterday" }).click();
+    await expect.element(settled).toBeChecked();
+    await expect.element(finished).toBeVisible();
+    await expect.element(client).not.toBeInTheDocument();
     await screen.getByRole("button", { name: "Follow-up (1)" }).click();
+    await expect.element(settled).not.toBeInTheDocument();
+    await expect.element(finished).not.toBeInTheDocument();
     await expect.element(group.getByRole("button", { name: /Waiting for a reply/ })).toBeVisible();
     await screen.getByRole("button", { name: "Clear follow-up" }).click();
     expect(updateFollowUp).toHaveBeenCalledWith({
