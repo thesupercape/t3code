@@ -4,7 +4,7 @@ import { ClockIcon } from "lucide-react";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { SidebarMenuButton } from "../ui/sidebar";
-import type { RecentScope } from "./recentActivity.logic";
+import { isRecentDateScope, type RecentScope } from "./recentActivity.logic";
 
 export function SidebarRecentToggle(props: {
   active: boolean;
@@ -37,6 +37,7 @@ export function SidebarRecentFilters(props: {
   const scopes = [
     ["today_yesterday", gt`Today & Yesterday`],
     ["last_3_days", gt`Last 3 days`],
+    ["all_unsettled", gt`All unsettled`],
     ["followup", gt`Follow-up (${{ count: props.followUpCount }})`],
   ] as const;
   return (
@@ -56,10 +57,12 @@ export function SidebarRecentFilters(props: {
           {label}
         </Button>
       ))}
-      <label className="mx-1 inline-flex items-center gap-1.5 py-1 text-xs text-sidebar-muted-foreground">
-        <input type="checkbox" checked={props.showSettled} onChange={props.onToggleSettled} />
-        <T>Show settled</T>
-      </label>
+      {isRecentDateScope(props.scope) ? (
+        <label className="mx-1 inline-flex items-center gap-1.5 py-1 text-xs text-sidebar-muted-foreground">
+          <input type="checkbox" checked={props.showSettled} onChange={props.onToggleSettled} />
+          <T>Show settled</T>
+        </label>
+      ) : null}
     </div>
   );
 }

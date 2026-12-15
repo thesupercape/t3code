@@ -2035,7 +2035,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
           className={cn(
             "chat-content-lane",
             item.kind !== "html-render" && "overflow-x-clip",
-            readingTimeline && "group/reading-row relative",
+            readingTimeline && "group/reading-row relative [&_[data-reading-bookmark-space]]:pt-8",
           )}
           data-timeline-root="true"
         >

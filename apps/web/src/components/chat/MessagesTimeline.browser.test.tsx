@@ -1494,6 +1494,23 @@ async function waitForRestingScroll(scroll: () => HTMLElement, check: () => void
   );
 }
 
+function expectActiveBookmark(toggle: HTMLElement, marker: HTMLElement, row: HTMLElement) {
+  expect(toggle.getAttribute("aria-pressed")).toBe("true");
+  expect(toggle.getAttribute("aria-label")).toBe("Remove bookmark");
+  expect(toggle.title).toBe("Remove bookmark");
+  expect(getComputedStyle(toggle.parentElement!).opacity).toBe("1");
+  expect(getComputedStyle(toggle.parentElement!).pointerEvents).toBe("auto");
+  const icon = getComputedStyle(toggle.querySelector("svg")!);
+  const line = getComputedStyle(marker);
+  expect(icon.fill).toBe("rgb(139, 92, 246)");
+  expect(icon.color).toBe(icon.fill);
+  expect(line.borderTopColor).toBe(icon.fill);
+  expect(line.borderTopWidth).toBe("3px");
+  expect(marker.getBoundingClientRect().width).toBeCloseTo(row.getBoundingClientRect().width, 0);
+  expect(marker.textContent).toContain("Left off here");
+  expect(marker.firstElementChild!.getBoundingClientRect().width).toBeGreaterThan(100);
+}
+
 it("saves, lists, jumps to, and clears several reading bookmarks at exact timeline positions", async () => {
   const props = baseProps();
   const threadKey = props.routeThreadKey;
@@ -1655,7 +1672,25 @@ it("saves, lists, jumps to, and clears several reading bookmarks at exact timeli
     'button[aria-label="Bookmark here"]',
   );
   expect(longAction).not.toBeNull();
-  await click(topAction);
+  await userEvent.click(topAction);
+  await userEvent.hover(screen.button("Emoji"));
+  topAction.blur();
+  const userMarker = lines()[0]!;
+  expectActiveBookmark(topAction, userMarker, userRow);
+  expect(userMarker.getBoundingClientRect().bottom).toBeLessThanOrEqual(
+    userRow.getBoundingClientRect().top,
+  );
+  await userEvent.click(topAction);
+  expect(lines()).toHaveLength(0);
+  expect(topAction.getAttribute("aria-pressed")).toBe("false");
+  expect(topAction.getAttribute("aria-label")).toBe("Bookmark here");
+  expect(getComputedStyle(topAction.querySelector("svg")!).fill).toBe("none");
+  topAction.focus();
+  await userEvent.keyboard("{Enter}");
+  expect(list.stored()).toHaveLength(1);
+  await userEvent.keyboard(" ");
+  expect(list.stored()).toHaveLength(0);
+  await userEvent.keyboard("{Enter}");
   await click(longAction!);
   expect(list.stored()).toMatchObject([
     { rowId: "entry-reading-user", offset: 0, label: "Before the long reply" },
@@ -1684,8 +1719,9 @@ it("shows a live agent bookmark beside a local spot and removes it through the t
   const local = JSON.stringify({ rowId: "first", entryId: "first", offset: 0, scrollTop: 0 });
   localStorage.setItem(key, local);
   onTestFinished(() => localStorage.removeItem(key));
-  const remove = vi.fn();
-  const mark = { messageId: MessageId.make("second"), label: "Review later", createdAt: 42 };
+  const pending = Promise.withResolvers<void>();
+  const remove = vi.fn(() => pending.promise);
+  const mark = { messageId: MessageId.make("entry-second"), label: "Review later", createdAt: 42 };
   const entries = [message("First", {}, "first"), message("Second", {}, "second")];
   const ui = (present: boolean) => (
     <ReadingBookmarkProvider
@@ -1706,8 +1742,20 @@ it("shows a live agent bookmark beside a local spot and removes it through the t
   await screen.rerender(ui(true));
   await click(screen.button("Bookmarks (2)"));
   await vi.waitFor(() => expect(list.rows()).toEqual(["Saved spot", "Review later"]));
-  await click(list.item("Remove bookmark: Review later"));
+  await userEvent.keyboard("{Escape}");
+  await list.expectClosed();
+  const toggle = screen.button("Remove bookmark");
+  await userEvent.click(toggle);
   expect(remove).toHaveBeenCalledExactlyOnceWith([mark.messageId]);
+  expect(toggle.getAttribute("aria-pressed")).toBe("false");
+  expect(screen.container.querySelector("[data-reading-bookmark-marker]")).toBeNull();
+  // If the server still has the bookmark, restore it and allow removal from the list.
+  await act(async () => pending.resolve());
+  await vi.waitFor(() => expect(toggle.getAttribute("aria-pressed")).toBe("true"));
+  await click(screen.button("Bookmarks (2)"));
+  await vi.waitFor(() => expect(list.rows()).toEqual(["Saved spot", "Review later"]));
+  await click(list.item("Remove bookmark: Review later"));
+  expect(remove).toHaveBeenCalledTimes(2);
   await screen.rerender(ui(false));
   await vi.waitFor(() => expect(list.rows()).toEqual(["Saved spot"]));
   expect(localStorage.getItem(key)).toBe(local);
@@ -1881,11 +1929,15 @@ it("pins several Markdown blocks at once and jumps between them after reflow and
     const after = element.getBoundingClientRect();
     expect(after.top).toBeCloseTo(before.top, 0);
     expect(after.width).toBe(before.width);
-    expect(after.height).toBe(before.height);
+    const space = parseFloat(getComputedStyle(element).paddingTop);
+    expect(after.height - space).toBeCloseTo(before.height, 0);
+    expect(marker(pinned.id)!.getBoundingClientRect().bottom).toBeLessThanOrEqual(
+      after.top + space,
+    );
     expect(after.left - replyRow()!.getBoundingClientRect().left).toBe(inset);
     expect(marker(pinned.id)!.getBoundingClientRect().top).toBeCloseTo(before.top, 0);
     // The pinned line keeps its filled bookmark in place of the hover action.
-    expect(pinnedToggle(pinned.id)?.getAttribute("aria-pressed")).toBe("true");
+    expectActiveBookmark(pinnedToggle(pinned.id)!, marker(pinned.id)!, replyRow()!);
     expect(pinnedToggle(pinned.id)!.getBoundingClientRect().top).toBeCloseTo(before.top, 0);
     expect(
       screen.container.querySelector(
@@ -1899,6 +1951,26 @@ it("pins several Markdown blocks at once and jumps between them after reflow and
   await props.listRef.current!.scrollToIndex({ index: 1, animated: false });
   await vi.waitFor(() => expect(heading()?.textContent).toBe("Accounting catches"));
   expect(screen.buttons("Bookmark this line")).toHaveLength(0);
+  const initial = await hoverAndPin(heading()!);
+  const toggle = pinnedToggle(initial.id)!;
+  toggle.focus();
+  await userEvent.keyboard(" ");
+  expect(list.stored()).toHaveLength(0);
+  expect(markers()).toHaveLength(0);
+  expect(toggle.getAttribute("aria-pressed")).toBe("false");
+  expect(getComputedStyle(toggle.querySelector("svg")!).fill).toBe("none");
+  await userEvent.keyboard("{Enter}");
+  expect(list.stored()).toHaveLength(1);
+  await hoverAndPin(firstStep()!);
+  const rowToggle = replyRow()!.parentElement!.querySelector<HTMLElement>(
+    'button[aria-label="Remove bookmark"]',
+  )!;
+  expect(rowToggle.getAttribute("aria-pressed")).toBe("true");
+  await click(rowToggle);
+  expect(list.stored()).toHaveLength(0);
+  expect(markers()).toHaveLength(0);
+  expect(rowToggle.getAttribute("aria-pressed")).toBe("false");
+
   const headingPin = await hoverAndPin(heading()!);
   expect(headingPin).toMatchObject({
     rowId: reply.id,

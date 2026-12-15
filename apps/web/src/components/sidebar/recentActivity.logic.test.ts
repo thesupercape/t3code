@@ -53,7 +53,9 @@ describe("Recent chats", () => {
     };
     const fixture = chat("system", "A", yesterday);
     const automated = { ...fixture, source: { ...fixture.source, createdBy: "system" as const } };
-    const threads = [active, done, archived, mark, helper, automated];
+    const older = chat("older", "A", "2026-11-25T19:00:00Z");
+    const deleted = { ...chat("deleted", "A", yesterday), deletedAt: yesterday };
+    const threads = [older, active, done, archived, mark, helper, automated, deleted];
     expect(recentFollowUpCount(threads)).toBe(1);
     expect(ids(groupRecentThreads(threads, "today_yesterday", false, now))).toEqual([
       ["B", ["mark"]],
@@ -61,6 +63,10 @@ describe("Recent chats", () => {
     ]);
     expect(ids(groupRecentThreads(threads, "last_3_days", true, now))).toEqual([
       ["A", ["active", "done", "archived"]],
+    ]);
+    expect(ids(groupRecentThreads(threads, "all_unsettled", true, now))).toEqual([
+      ["A", ["active", "older"]],
+      ["B", ["mark"]],
     ]);
     expect(ids(groupRecentThreads(threads, "followup", true, now))).toEqual([["B", ["mark"]]]);
   });
