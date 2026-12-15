@@ -332,17 +332,15 @@ export const layer: Layer.Layer<
       function* (
         input: ProviderEventIngestInput,
         providerTurnId: ProviderTurnId,
-        status: OrchestrationV2ProviderTurn["status"],
         threadId = input.threadId,
         retained: ReadonlyArray<RuntimeRequestId> = [],
       ) {
-        // Completed turns may retain background work that still needs approval.
         const pending = yield* projections.getPendingNativeRequests(
           threadId,
           providerTurnId,
-          status !== "completed",
           retained,
         );
+        if (pending.runtimeRequests.length === 0) return [];
         const now = yield* DateTime.now;
         const requests = yield* Effect.forEach(pending.runtimeRequests, (request) =>
           makeDomainEvent(input, {
@@ -697,7 +695,6 @@ export const layer: Layer.Layer<
                   ? yield* dismissNativeRequests(
                       input,
                       input.event.providerTurn.id,
-                      input.event.providerTurn.status,
                       input.event.threadId,
                       input.event.retainedRuntimeRequestIds,
                     )
@@ -836,7 +833,6 @@ export const layer: Layer.Layer<
                 ...(yield* dismissNativeRequests(
                   input,
                   input.event.providerTurnId,
-                  input.event.status,
                   undefined,
                   input.event.retainedRuntimeRequestIds,
                 )),
