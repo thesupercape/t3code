@@ -69,15 +69,41 @@ class ProbeTests(unittest.TestCase):
             self.assertFalse(guard.probe_t3())
 
 
+class RouteTests(unittest.TestCase):
+    def test_renamed_host_without_tty_does_not_rewrite_the_route(self):
+        status = {'Self': {'DNSName': 'renamed.example.'}, 'BackendState': 'Running'}
+        routes = {'TCP': {'3774': {'HTTPS': True}}, 'Web': {'renamed.example:3774': {
+                  'Handlers': {'/': {'Proxy': guard.SERVE_TARGET}}}}}
+        with patch.object(guard.subprocess, 'run', side_effect=[
+                SimpleNamespace(stdout=json.dumps(x)) for x in (status, routes)]) as call:
+            self.assertTrue(guard.ensure_serve_route())
+            self.assertEqual(call.call_count, 2)
+            self.assertEqual(call.call_args.kwargs['env']['TAILSCALE_BE_CLI'], '1')
+        routes['Web'] = {}
+        with patch.object(guard.subprocess, 'run', side_effect=[
+                SimpleNamespace(stdout=json.dumps(x)) for x in (status, routes)]) as call:
+            self.assertFalse(guard.ensure_serve_route())
+            self.assertEqual(call.call_count, 2)
+
+    def test_wait_for_keepalive_and_retain_failed_recovery(self):
+        with patch.object(guard.subprocess, 'check_output', return_value='properties = keepalive'), \
+             patch.object(guard.subprocess, 'run') as restart:
+            self.assertEqual(guard.recover_tunnel(guard.T3_LABEL), 'retrying')
+            restart.assert_not_called()
+        with patch.object(guard.subprocess, 'check_output', return_value='pid = 42'), \
+             patch.object(guard.subprocess, 'run', side_effect=guard.subprocess.TimeoutExpired('test', 40)):
+            self.assertEqual(guard.recover_tunnel(guard.T3_LABEL), 'failed')
+
+
 class RecoveryCycleTests(unittest.TestCase):
     def test_persisted_failures_restart_only_t3_then_recover(self):
-        with tempfile.TemporaryDirectory() as root, patch.object(guard, 'ROOT', Path(root)), patch.object(guard, 'LOG'), patch.object(guard, 'probe_t3', side_effect=[False, False, True]), patch.object(guard, 'clean_orphans'), patch.object(guard.time, 'time', side_effect=[0, 60, 120]), patch.object(guard.subprocess, 'run', return_value=SimpleNamespace(returncode=0)) as restart, contextlib.redirect_stdout(io.StringIO()):
-            guard.cycle()
+        with tempfile.TemporaryDirectory() as root, patch.object(guard, 'ROOT', Path(root)), patch.object(guard, 'LOG'), patch.object(guard, 'probe_t3', side_effect=[False, False, True]), patch.object(guard, 'clean_orphans'), patch.object(guard, 'ensure_serve_route', return_value=True), patch.object(guard.subprocess, 'check_output', return_value='pid = 42'), patch.object(guard.time, 'time', side_effect=[0, 60, 120]), patch.object(guard.subprocess, 'run', return_value=SimpleNamespace(returncode=0)) as restart, contextlib.redirect_stdout(io.StringIO()):
+            self.assertFalse(guard.cycle())
             restart.assert_not_called()
-            guard.cycle()
+            self.assertFalse(guard.cycle())
             restart.assert_called_once()
             self.assertEqual(restart.call_args.args[0][-1], 'gui/%s/%s' % (guard.os.getuid(), guard.T3_LABEL))
-            guard.cycle()
+            self.assertTrue(guard.cycle())
             state = json.loads((Path(root) / 'state.json').read_text())
             self.assertTrue(state['observations'][guard.T3_LABEL])
             self.assertEqual(state[guard.T3_LABEL]['failures'], 0)
