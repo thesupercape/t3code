@@ -1627,6 +1627,34 @@ it.effect("repairs only the exact legacy schedule after its held occurrence is d
         assert.equal(Number(status), day === "03" || day === "17" ? 0 : 1);
       }
     }
+    // The weekday schedule keeps its timing and isolated workspace. A held
+    // occurrence or any started turn prevents moving the binding.
+    yield* sql`UPDATE scheduled_tasks SET thread_id = ${thread}, gate_script = NULL,
+      created_at = '2026-12-03T14:16:31.815Z', workspace_strategy_json = '{"type":"worktree","baseRef":"nas/main","startFromOrigin":true}',
+      schedule_json = '{"type":"fixed_time","timeOfDay":"09:30","weekdays":[1,2,3,4,5]}'`;
+    const weekday = yield* read();
+    const fixWeekday = ScheduledTaskService.repairLegacySchedule(
+      weekday,
+      now,
+      "8b2a845f47331a0a4b9e0c857336de8fa99c589211d8d5697cb7681e4d069067",
+    );
+    yield* sql`UPDATE orchestration_v2_projection_runs SET status = 'queued' WHERE run_id = 'second'`;
+    assert.equal(yield* fixWeekday, "blocked");
+    yield* sql`UPDATE orchestration_v2_projection_runs SET status = 'cancelled',
+      payload_json = '{"startedAt":"2026-12-04T14:30:00Z"}' WHERE run_id = 'second'`;
+    assert.equal(yield* fixWeekday, "blocked");
+    yield* sql`UPDATE orchestration_v2_projection_runs SET payload_json = '{"startedAt":null}' WHERE run_id = 'second'`;
+    assert.equal(yield* fixWeekday, "repaired");
+    assert.deepEqual(yield* read(), {
+      ...weekday,
+      threadId: null,
+      updatedAt: now,
+      workspaceStrategy: {
+        type: "worktree",
+        baseRef: "shared/shared-workspace",
+        startFromOrigin: true,
+      },
+    });
     assert.equal(yield* repair, "blocked");
   }).pipe(
     Effect.provide(

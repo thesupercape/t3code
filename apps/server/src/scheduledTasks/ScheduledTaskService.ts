@@ -536,10 +536,14 @@ export const listDueTasks = Effect.fn("ScheduledTaskService.listDueTasks")(funct
   return tasks;
 });
 
-// One Elora schedule predates gate scripts. Identify the original definition without
+// Identify the two original failed Workroom bindings by their definitions without
 // publishing its client, thread or instructions. Never move a live queue to another thread.
 const legacyScheduleFingerprint =
   "3dafb57912566833b8b1fbc8a6ef8fcc4aa95dc7a0ebc08c2b55db29abd8e095";
+
+const weekdayScheduleCreated = "2026-12-03T14:16:31.815Z";
+const weekdayScheduleFingerprint =
+  "f94074375e4604767f34c3b4966d2bcf01c42b5b7d33aed88a92f1416cc5bdcb";
 
 export const repairLegacySchedule = Effect.fn("ScheduledTaskService.repairLegacySchedule")(
   function* (task: ScheduledTask, now: string, fingerprint: string) {
@@ -556,16 +560,24 @@ export const repairLegacySchedule = Effect.fn("ScheduledTaskService.repairLegacy
     if (hash !== fingerprint) return "unrelated" as const;
 
     const sql = yield* SqlClient.SqlClient;
-    const gate =
-      'case "$(TZ=America/New_York /bin/date +%d)" in 03|17) exit 0 ;; *) exit 1 ;; esac';
+    const weekday = task.createdAt === weekdayScheduleCreated;
+    const schedule = weekday
+      ? '{"type":"fixed_time","timeOfDay":"09:30","weekdays":[1,2,3,4,5]}'
+      : '{"type":"fixed_time","timeOfDay":"09:00"}';
+    const workspace = weekday
+      ? '{"type":"worktree","baseRef":"shared/shared-workspace","startFromOrigin":true}'
+      : '{"type":"root"}';
+    const gate = weekday
+      ? null
+      : 'case "$(TZ=America/New_York /bin/date +%d)" in 03|17) exit 0 ;; *) exit 1 ;; esac';
     const rows = yield* sql`
-      UPDATE scheduled_tasks SET thread_id = NULL, workspace_strategy_json = '{"type":"root"}',
+      UPDATE scheduled_tasks SET thread_id = NULL, workspace_strategy_json = ${workspace},
         gate_script = ${gate}, updated_at = ${now}
       WHERE task_id = ${task.id} AND project_id = ${task.projectId} AND thread_id = ${task.threadId}
         AND created_at = ${task.createdAt} AND updated_at = ${task.updatedAt}
         AND enabled = 1 AND thread_mode = 'fresh_session' AND last_run_status <> 'running'
         AND next_run_at = ${task.nextRunAt} AND gate_script IS NULL
-        AND schedule_json = '{"type":"fixed_time","timeOfDay":"09:00"}'
+        AND schedule_json = ${schedule}
         AND workspace_strategy_json = '{"type":"worktree","baseRef":"nas/main","startFromOrigin":true}'
         AND EXISTS (
           SELECT 1 FROM orchestration_v2_projection_threads
@@ -1548,7 +1560,8 @@ export const layer = Layer.effect(
         }
         if (
           trigger === "scheduled" &&
-          active.createdAt === "2026-12-05T16:41:42.948Z" &&
+          (active.createdAt === "2026-12-05T16:41:42.948Z" ||
+            active.createdAt === weekdayScheduleCreated) &&
           active.threadId !== null &&
           active.workspaceStrategy.type === "worktree" &&
           active.gateScript === undefined
@@ -1556,7 +1569,9 @@ export const layer = Layer.effect(
           const repair = yield* repairLegacySchedule(
             active,
             startedAtIso,
-            legacyScheduleFingerprint,
+            active.createdAt === weekdayScheduleCreated
+              ? weekdayScheduleFingerprint
+              : legacyScheduleFingerprint,
           ).pipe(
             Effect.provideService(SqlClient.SqlClient, sql),
             Effect.provideService(Digest.Digest, digest),
@@ -1576,7 +1591,12 @@ export const layer = Layer.effect(
           if (repair === "repaired") {
             yield* notifyChanged;
             const saved = yield* findTask(task.id);
-            if (saved?.updatedAt !== startedAtIso || !saved.enabled || !saved.gateScript) {
+            if (
+              saved?.updatedAt !== startedAtIso ||
+              !saved.enabled ||
+              saved.threadId !== null ||
+              (active.createdAt !== weekdayScheduleCreated && !saved.gateScript)
+            ) {
               return { task: active, threadId: null, dispatchFailed: false };
             }
             active = saved;
