@@ -535,6 +535,8 @@ const cleanupFixture = (
       } as unknown as TerminalManager.TerminalManager["Service"]),
       Effect.provideService(PendingSettleScripts.PendingSettleScripts, {
         has: (threadId) => pendingSettleThreadIds.includes(threadId),
+        isQueued: (threadId) => pendingSettleThreadIds.includes(threadId),
+        isPersisted: (threadId) => Effect.succeed(pendingSettleThreadIds.includes(threadId)),
         track: () => (effect) => effect,
         unstarted: [],
         enqueue: () => Effect.succeed(true),

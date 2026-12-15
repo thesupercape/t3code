@@ -3825,7 +3825,7 @@ describe("OpenCodeAdapterV2", () => {
         assert.equal(attempts, edited ? 1 : 2);
         assert.isTrue(sessions?.has("bg-retry"));
         assert.equal(sessions?.has("bg-retry-copy"), edited || outcome === "replaced");
-      }),
+      }).pipe(Effect.provide(layerSession)),
   );
 
   it.effect("releases only unused compaction forks before the provider disconnects", () =>
@@ -3875,7 +3875,7 @@ describe("OpenCodeAdapterV2", () => {
           action === "apply" || action === "edited",
         );
       }
-    }),
+    }).pipe(Effect.provide(layerSession)),
   );
 
   it.effect("moves the thread to the compacted copy with the work done since the cut", () =>
