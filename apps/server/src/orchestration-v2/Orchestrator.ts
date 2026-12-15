@@ -15,7 +15,12 @@ import {
   runRanAfter,
   usageLimitBlockedRun,
 } from "@t3tools/shared/orchestrationV2ThreadError";
-import { threadIssueKeysEqual } from "@t3tools/contracts";
+import {
+  ASSISTANT_CITATION_MAX_ID_LENGTH,
+  readingBookmarkLabel,
+  threadIssueKeysEqual,
+} from "@t3tools/contracts";
+import { withoutWebhookUrlToken } from "../scheduledTasks/webhookUrlToken.ts";
 import { canonicalizeGitCafePullRequestUrl } from "@t3tools/source-control-definitions/registry";
 import { threadPullRequestsOf } from "../sourceControl/threadPullRequests.ts";
 import {
@@ -5072,8 +5077,54 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
     }
     let bookmarks = thread.bookmarks;
-    if (command.type === "thread.metadata.update" && command.bookmark) {
-      const change = command.bookmark;
+    let readingBookmarks = thread.readingBookmarks;
+    const change = command.type === "thread.metadata.update" ? command.bookmark : undefined;
+    if (change && "addReading" in change) {
+      const { messageId, label, note } = change.addReading;
+      const { messages } = yield* loadProjectionForCommand(command, ["messages"], {
+        messageRoles: ["user", "assistant"],
+        ...(messageId === undefined ? { recentMessageLimit: 20 } : { messageIds: [messageId] }),
+      });
+      const message = messages.findLast(
+        (row) =>
+          !row.streaming &&
+          !row.notification &&
+          !row.delegatedCompletion &&
+          !row.idleCompaction &&
+          !row.workflowScript &&
+          row.id.length <= ASSISTANT_CITATION_MAX_ID_LENGTH &&
+          row.text.trim().length > 0,
+      );
+      if (!message) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: "No matching user or assistant message to bookmark in this thread.",
+        });
+      }
+      const saved = readingBookmarks ?? [];
+      if (!saved.some((mark) => mark.messageId === message.id)) {
+        if (saved.length >= 100) {
+          return yield* new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: "Remove a reading bookmark before saving more than 100 in one thread.",
+          });
+        }
+        readingBookmarks = [
+          ...saved,
+          {
+            messageId: message.id,
+            label: label ?? readingBookmarkLabel(withoutWebhookUrlToken(message.text)),
+            ...(note === undefined ? {} : { note }),
+            createdAt: DateTime.toEpochMillis(yield* DateTime.now),
+          },
+        ];
+      }
+    } else if (change && "removeReading" in change) {
+      const ids = new Set(change.removeReading);
+      readingBookmarks = readingBookmarks?.filter((mark) => !ids.has(mark.messageId));
+    } else if (change) {
       const key = "save" in change ? change.save : change.remove;
       const remaining = (bookmarks ?? []).filter(
         (mark) => mark.messageId !== key.messageId || mark.start !== key.start,
@@ -6005,6 +6056,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 ? { titleRegeneration: null }
                 : {}),
             ...(bookmarks === undefined ? {} : { bookmarks }),
+            ...(readingBookmarks === undefined ? {} : { readingBookmarks }),
             updatedAt: layoutOnly ? thread.updatedAt : now,
           };
         }

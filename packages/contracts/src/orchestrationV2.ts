@@ -1,7 +1,7 @@
 import { SubagentBackend } from "./model.ts";
 import { ProjectSectionScope } from "./project.ts";
 import { OrchestrationMessageContext } from "./composerContext.ts";
-import { BookmarkChange, ThreadBookmark } from "./assistantCitations.ts";
+import { BookmarkChange, ThreadBookmark, ThreadReadingBookmark } from "./assistantCitations.ts";
 import { withRecordIdTable } from "./orchestrationV2IdTable.ts";
 import { withCompactShellWire } from "./orchestrationV2ShellWire.ts";
 import * as DateTime from "effect/DateTime";
@@ -660,6 +660,7 @@ export const OrchestrationV2AppThread = Schema.Struct({
   activeOrderKey: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
   activeOrderAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   bookmarks: Schema.optional(Schema.Array(ThreadBookmark)),
+  readingBookmarks: Schema.optional(Schema.Array(ThreadReadingBookmark)),
   /** Absent on threads written before tags existed; read as empty. */
   tags: Schema.optional(StoredThreadTags),
   group: Schema.optional(Schema.NullOr(ThreadGroup)),

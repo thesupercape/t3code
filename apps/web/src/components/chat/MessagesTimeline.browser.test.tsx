@@ -1433,6 +1433,42 @@ it("saves, lists, jumps to, and clears several reading bookmarks at exact timeli
   expect(screen.buttons("Bookmark where you left off")).toHaveLength(1);
 });
 
+it("shows a live agent bookmark beside a local spot and removes it through the thread", async () => {
+  const props = baseProps();
+  const threadKey = props.routeThreadKey;
+  const key = readingBookmarkStorageKey(threadKey);
+  const local = JSON.stringify({ rowId: "first", entryId: "first", offset: 0, scrollTop: 0 });
+  localStorage.setItem(key, local);
+  onTestFinished(() => localStorage.removeItem(key));
+  const remove = vi.fn();
+  const mark = { messageId: MessageId.make("second"), label: "Review later", createdAt: 42 };
+  const entries = [message("First", {}, "first"), message("Second", {}, "second")];
+  const ui = (present: boolean) => (
+    <ReadingBookmarkProvider
+      threadKey={threadKey}
+      synced={{ marks: present ? [mark] : [], remove }}
+    >
+      <div className="h-80">
+        <MessagesTimeline {...props} timelineEntries={entries} liveFollowEnabled={false} />
+      </div>
+      <TooltipProvider>
+        <ComposerEmojiAndBookmark disabled={false} onInsert={() => true} />
+      </TooltipProvider>
+    </ReadingBookmarkProvider>
+  );
+  await using screen = await renderElement(ui(false));
+  const list = bookmarkList(key, screen);
+  expect(screen.button("Bookmarks (1)")).toBeDefined();
+  await screen.rerender(ui(true));
+  await click(screen.button("Bookmarks (2)"));
+  await vi.waitFor(() => expect(list.rows()).toEqual(["Saved spot", "Review later"]));
+  await click(list.item("Remove bookmark: Review later"));
+  expect(remove).toHaveBeenCalledExactlyOnceWith([mark.messageId]);
+  await screen.rerender(ui(false));
+  await vi.waitFor(() => expect(list.rows()).toEqual(["Saved spot"]));
+  expect(localStorage.getItem(key)).toBe(local);
+});
+
 it("keeps a bookmark saved before the upgrade and loads its history before jumping", async () => {
   const props = baseProps();
   const threadKey = props.routeThreadKey;
