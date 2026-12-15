@@ -45,12 +45,17 @@ const ThreadOrganizeTool = Tool.make("t3_thread_organize", {
       "snooze",
       "unsnooze",
       "settle",
+      "settle_completed_run",
       "unsettle",
       "archive",
       "unarchive",
       "mark_unread",
     ]),
     snoozedUntil: Schema.optional(IsoDateTime),
+    runId: Schema.optional(RunId).annotate({
+      description:
+        "Required for settle_completed_run. Only settle if this is the latest run, completed with no pending requests.",
+    }),
   }),
   success: Schema.Union([
     OrchestrationV2DispatchCommandResult,

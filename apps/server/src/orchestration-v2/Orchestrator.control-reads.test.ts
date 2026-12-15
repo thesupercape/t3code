@@ -1364,6 +1364,121 @@ it.effect("persists independent spawn lineage and expansion through event replay
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect.each([
+  { status: "completed", enabled: true, pending: null, settles: true },
+  { status: "completed", enabled: undefined, pending: null, settles: false },
+  { status: "completed", enabled: "inherit", pending: null, settles: true },
+  { status: "completed", enabled: false, pending: null, settles: false },
+  { status: "completed", enabled: true, pending: "user_input", settles: false },
+  { status: "completed", enabled: true, pending: "command", settles: false },
+  { status: "failed", enabled: true, pending: null, settles: false },
+  { status: "cancelled", enabled: true, pending: null, settles: false },
+  { status: "interrupted", enabled: true, pending: null, settles: false },
+] as const)(
+  "delegate settlement for $status, enabled=$enabled, pending=$pending",
+  ({ status, enabled, pending, settles }) =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const sink = yield* EventSink.EventSinkV2;
+      const threadId = ThreadId.make("thread:settlement-parent");
+      const settings = {
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+      } as const;
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("create"),
+        threadId,
+        projectId: ProjectId.make("project:settlement"),
+        title: "Parent",
+        ...settings,
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("start"),
+        threadId,
+        messageId: MessageId.make("message:start"),
+        text: "Research",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const delegate = (parent: OrchestrationV2Run, key: string, flag?: boolean) =>
+        orchestrator.dispatch({
+          type: "delegated_task.request",
+          commandId: CommandId.make(key),
+          parentThreadId: parent.threadId,
+          parentRunId: parent.id,
+          parentNodeId: parent.rootNodeId!,
+          task: "Research",
+          ...settings,
+          createdBy: "agent",
+          creationSource: "mcp",
+          ...(flag === undefined ? {} : { autoSettleOnComplete: flag }),
+        });
+      let parent = (yield* projections.getThreadProjection(threadId)).runs[0]!;
+      if (enabled === "inherit" || enabled === false) {
+        yield* delegate(parent, "coordinator", true);
+        const coordinator = (yield* projections.getThreadProjection(threadId)).subagents[0]!;
+        parent = (yield* projections.getThreadProjection(coordinator.childThreadId!)).runs[0]!;
+      }
+      yield* delegate(parent, "child", enabled === "inherit" ? undefined : enabled);
+      const task = (yield* projections.getThreadProjection(parent.threadId)).subagents[0]!;
+      const childId = task.childThreadId!;
+      const run = (yield* projections.getThreadProjection(childId)).runs[0]!;
+      const now = yield* DateTime.now;
+      const events: OrchestrationV2DomainEvent[] = [];
+      if (pending !== null)
+        events.push({
+          id: EventId.make("event:question"),
+          type: "runtime-request.updated",
+          threadId: childId,
+          runId: run.id,
+          occurredAt: now,
+          payload: {
+            id: RuntimeRequestId.make("request:question"),
+            nodeId: run.rootNodeId!,
+            providerTurnId: null,
+            nativeRequestRef: null,
+            kind: pending,
+            status: "pending",
+            responseCapability: { type: "message" },
+            createdAt: now,
+            resolvedAt: null,
+          },
+        });
+      events.push({
+        id: EventId.make("event:finished"),
+        type: "run.updated",
+        threadId: childId,
+        runId: run.id,
+        occurredAt: now,
+        payload: { ...run, status, completedAt: now },
+      });
+      // Recovery runs the same finalizer synchronously, including after a missed terminal event.
+      yield* sink.write({
+        commandId: CommandId.make("command:runtime-reconcile:settlement"),
+        events,
+      });
+      yield* orchestrator.recoverDelegatedTasks;
+      const child = yield* projections.getThreadProjection(childId);
+      assert.equal(
+        (yield* projections.getThreadProjection(parent.threadId)).subagents[0]?.status,
+        status,
+      );
+      assert.equal(child.thread.settledOverride, settles ? "settled" : null);
+      assert.equal(child.thread.settledAt !== null, settles);
+      if (pending) assert.equal(child.runtimeRequests[0]?.status, "pending");
+    }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("wakes the parent once when its delegated task asks a question", () =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;

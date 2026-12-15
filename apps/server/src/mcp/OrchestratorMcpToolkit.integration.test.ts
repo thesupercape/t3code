@@ -212,7 +212,8 @@ describe("orchestrator MCP toolkit", () => {
   it.live.each([
     { label: "distinct", result: queuedFollowupResult, latestSummary: queuedFollowupResult },
     { label: "long", result: longFollowupResult, latestSummary: longFollowupResult },
-  ])("reports $label child results", ({ result, latestSummary }) =>
+    { label: "auto-settled", result: queuedFollowupResult, latestSummary: queuedFollowupResult },
+  ])("reports $label child results", ({ label, result, latestSummary }) =>
     Effect.gen(function* () {
       const cwd = yield* checkpointWorkspace("delegated-task-status");
       const rawTranscript = yield* readDelegatedTaskStatusTranscript(result);
@@ -383,6 +384,7 @@ describe("orchestrator MCP toolkit", () => {
             model: codexModel,
           },
           mode: "async",
+          ...(label === "auto-settled" ? { autoSettleOnComplete: true } : {}),
           clientRequestId: "delegate-codex-replay-1",
         });
         const delegatedStart = yield* decodeDelegateTaskResult(
@@ -428,6 +430,20 @@ describe("orchestrator MCP toolkit", () => {
         });
         expect(delegated.resultContextTransferId).not.toBeNull();
 
+        if (label === "auto-settled") {
+          yield* orchestrator
+            .streamStoredEventsFrom({
+              threadId: localChild(delegated.childThreadId),
+              afterSequence: 0,
+              eventType: "thread.settled",
+            })
+            .pipe(Stream.runHead);
+          expect(
+            (yield* orchestrator.getThreadProjection(localChild(delegated.childThreadId))).thread
+              .settledOverride,
+          ).toBe("settled");
+          return;
+        }
         const delegatedChild = yield* orchestrator.getThreadProjection(
           localChild(delegated.childThreadId),
         );

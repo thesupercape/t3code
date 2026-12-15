@@ -510,6 +510,13 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
       }
       let command: OrchestrationV2Command;
       switch (input.action) {
+        case "settle_completed_run":
+          command = {
+            ...common,
+            type: "thread.settle",
+            completedRunId: yield* required(input.runId, "runId"),
+          };
+          break;
         case "snooze":
           if (input.snoozedUntil === undefined) {
             return yield* new OrchestratorMcpFailure({

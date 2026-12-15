@@ -5264,18 +5264,33 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           turnItemStatuses: ["pending", "running", "waiting"],
         },
       );
-      if (
-        command.expectedLatestRunId !== undefined &&
-        projection.runs.reduce<OrchestrationV2Run | undefined>(
+      const expected = command.completedRunId ?? command.expectedLatestRunId;
+      if (expected !== undefined) {
+        const latest = projection.runs.reduce<OrchestrationV2Run | undefined>(
           (latest, run) => (latest === undefined || run.ordinal > latest.ordinal ? run : latest),
           undefined,
-        )?.id !== command.expectedLatestRunId
-      ) {
-        return yield* new OrchestratorDispatchError({
-          commandId: command.commandId,
-          commandType: command.type,
-          cause: "The thread received another run before settlement.",
-        });
+        );
+        if (latest?.id !== expected) {
+          return yield* new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: "The thread received another run before settlement.",
+          });
+        }
+        // Manual settlement can dismiss message-mode questions. A delegate must leave them open.
+        if (
+          command.completedRunId !== undefined &&
+          (latest.status !== "completed" ||
+            thread.settledOverride != null ||
+            thread.pinnedAt != null ||
+            projection.runtimeRequests.some((request) => request.status === "pending"))
+        ) {
+          return yield* new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: "The delegated thread is no longer ready to settle.",
+          });
+        }
       }
       const queuedMessages = yield* projectionStore
         .getMessagesById(
@@ -11222,6 +11237,32 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ),
     );
 
+  const delegateSettlement = Effect.fn("Orchestrator.delegateSettlement")(function* (
+    parent: OrchestrationV2AppThread,
+    requested: boolean | undefined,
+  ) {
+    if (requested !== undefined) return { autoSettleOnComplete: requested };
+    if (
+      parent.lineage.relationshipToParent === "subagent" &&
+      parent.lineage.parentThreadId !== null &&
+      parent.forkedFrom?.type === "node"
+    ) {
+      const { subagents } = yield* projectionStore
+        .getThreadRecords(parent.lineage.parentThreadId, ["subagents"], {
+          subagentIds: [parent.forkedFrom.nodeId],
+        })
+        .pipe(
+          Effect.mapError(
+            (cause) => new OrchestratorProjectionError({ threadId: parent.id, cause }),
+          ),
+        );
+      const owner = subagents[0];
+      if (owner?.childThreadId === parent.id && owner.result === null && owner.autoSettleOnComplete)
+        return { autoSettleOnComplete: true };
+    }
+    return {};
+  });
+
   const dispatchDelegatedTaskRequest = Effect.fn("orchestrationV2.dispatch.delegatedTaskRequest")(
     function* (
       command: Extract<OrchestrationV2Command, { readonly type: "delegated_task.request" }>,
@@ -11334,6 +11375,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         model: command.modelSelection.model,
         modelSelection: command.modelSelection,
         ...(command.completionWake === undefined ? {} : { completionWake: command.completionWake }),
+        ...(yield* delegateSettlement(parentProjection.thread, command.autoSettleOnComplete)),
         status: "running",
         result: null,
         startedAt: now,
@@ -12015,6 +12057,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         model: command.modelSelection.model,
         modelSelection: command.modelSelection,
         ...(command.completionWake === undefined ? {} : { completionWake: command.completionWake }),
+        ...(yield* delegateSettlement(parentProjection.thread, command.autoSettleOnComplete)),
         status,
         result: null,
         startedAt: now,
@@ -17856,6 +17899,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ];
       yield* writeSystemEvents(completionEvents, [], { updateDelegatedCompletionOnly: true });
       yield* releaseFinishedDelegateSessions(childThreadId, childRun.id, task.id);
+      if (updatedTask.autoSettleOnComplete && updatedTask.status === "completed") {
+        yield* dispatchWithReceipt({
+          type: "thread.settle",
+          commandId: CommandId.make(`command:system:delegate-settle:${task.id}`),
+          threadId: childThreadId,
+          completedRunId: childRun.id,
+        }).pipe(
+          Effect.catchCause((cause) =>
+            Effect.logDebug("Left a completed delegate open", { childThreadId, cause }),
+          ),
+        );
+      }
 
       if (completionPlan.offer && completionPlan.parentRun !== undefined) {
         yield* offerDelegatedCompletionDelivery(parentThreadId, completionPlan.parentRun.id);

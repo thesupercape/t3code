@@ -192,6 +192,10 @@ export type OrchestratorMcpTerminalDelegatedTaskStatus =
 
 export const OrchestratorMcpDelegateTaskInput = Schema.Struct({
   task: OrchestratorMcpPrompt,
+  autoSettleOnComplete: Schema.optional(Schema.Boolean).annotate({
+    description:
+      "Settle the child only on clean completion. Defaults to false. Local children inherit it when delegating unless they pass false.",
+  }),
   // Some providers send the whole target object as JSON text.
   target: Schema.optional(
     Schema.Union([OrchestratorMcpTarget, Schema.fromJsonString(OrchestratorMcpTarget)]),

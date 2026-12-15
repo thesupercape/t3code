@@ -145,6 +145,7 @@ interface BoxThread {
   readonly runless: Ref.Ref<boolean>;
   /** Completed on the first interrupt there. */
   readonly interruptedOnce: Deferred.Deferred<void>;
+  readonly settledRun: Deferred.Deferred<RunId>;
   readonly finished: Deferred.Deferred<void>;
   /** Ends the later run a message sent there started, for a wait pinned to it. */
   readonly laterFinished: Deferred.Deferred<void>;
@@ -196,6 +197,7 @@ const makeBoxThread = Effect.gen(function* () {
     stops: yield* Ref.make<ReadonlyArray<"interrupt" | "thread.stop" | "delegated-tasks">>([]),
     runless: yield* Ref.make(false),
     interruptedOnce: yield* Deferred.make<void>(),
+    settledRun: yield* Deferred.make<RunId>(),
     finished: yield* Deferred.make<void>(),
     laterFinished: yield* Deferred.make<void>(),
     holdRead: yield* Ref.make(false),
@@ -576,7 +578,11 @@ const boxToolkitLayer = (thread: BoxThread) => {
             ),
             Effect.as({ sequence: 0, storedEvents: [] } as never),
           )
-        : Effect.die(`The box does not expect ${command.type}`),
+        : command.type === "thread.settle" && command.completedRunId !== undefined
+          ? Deferred.succeed(thread.settledRun, command.completedRunId).pipe(
+              Effect.as({ sequence: 1, storedEvents: [] } as never),
+            )
+          : Effect.die(`The box does not expect ${command.type}`),
     stopDelegatedTasks: (input) => recordStop(input.commandId, "delegated-tasks"),
     sendToThread: (input) =>
       Ref.update(thread.sent, (seen) => [...seen, input.text]).pipe(
@@ -1016,10 +1022,14 @@ const seedParent = (
     });
   });
 
-const delegateToBox = (laptopEnv: Effect.Success<ReturnType<typeof makeLaptop>>) =>
+const delegateToBox = (
+  laptopEnv: Effect.Success<ReturnType<typeof makeLaptop>>,
+  autoSettleOnComplete = false,
+) =>
   laptopEnv
     .call("delegate_task", {
       task: "Run the full suite on the box.",
+      autoSettleOnComplete,
       target: {
         environmentId: box.environmentId,
         providerInstanceId: instanceId,
@@ -1105,7 +1115,7 @@ it.effect("a task delegated to the box wakes the laptop's parent when it ends th
       yield* linkTo(a.links, b, "full-access");
       yield* seedParent(a);
 
-      const delegated = yield* delegateToBox(a);
+      const delegated = yield* delegateToBox(a, true);
       expect(delegated).toMatchObject({
         status: "running",
         childThreadId: null,
@@ -1124,7 +1134,7 @@ it.effect("a task delegated to the box wakes the laptop's parent when it ends th
         title: "Laptop parent",
       });
       // A retry with the same key launches nothing new and records nothing new.
-      const retried = yield* delegateToBox(a);
+      const retried = yield* delegateToBox(a, true);
       expect(retried.taskId).toBe(delegated.taskId);
       expect((yield* a.orchestrator.getThreadProjection(parentThreadId)).subagents).toHaveLength(1);
 
@@ -1178,6 +1188,7 @@ it.effect("a task delegated to the box wakes the laptop's parent when it ends th
       yield* Deferred.succeed(thread.finished, undefined);
       const task = yield* taskResult(a, delegated.taskId);
       expect(task).toMatchObject({ status: "completed", result: "All 412 tests pass on the box." });
+      expect(yield* Deferred.await(thread.settledRun)).toBe(boxRunId);
       // The parent's live run claims the result, as for a child here.
       const parentRun = (yield* a.orchestrator.getThreadProjection(parentThreadId)).runs.find(
         (run) => run.id === parentRunId,
