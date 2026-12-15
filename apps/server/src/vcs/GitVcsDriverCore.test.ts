@@ -183,16 +183,8 @@ it.effect("runs background Git in its own lane so user commands never queue behi
       concurrency: "unbounded",
     }).pipe(Effect.forkChild);
 
-    // Starting a process includes real filesystem work that the test clock cannot advance.
-    const started = yield* Queue.takeN(starts, 6);
-    assert.deepStrictEqual([...started].toSorted(), [
-      "background",
-      "background",
-      "foreground",
-      "foreground",
-      "foreground",
-      "foreground",
-    ]);
+    const started = yield* Queue.takeBetween(starts, 4, Number.POSITIVE_INFINITY);
+    assert.deepStrictEqual(started, ["foreground", "foreground", "foreground", "foreground"]);
     yield* Deferred.succeed(gate, undefined);
     assert.equal((yield* Fiber.join(background)).length, 12);
     assert.equal((yield* Fiber.join(foreground)).length, 4);

@@ -2284,7 +2284,7 @@ export const layer: Layer.Layer<
           .consumeProviderEvents(
             // Image reads happen here, before an event can join the shared provider commit.
             eventSubscription.events.pipe(
-              Stream.mapEffect(withMessageMediaSizes),
+              Stream.mapArrayEffect((events) => Effect.forEach(events, withMessageMediaSizes)),
               Stream.merge(Stream.fromQueue(idleFlushTicks), { haltStrategy: "left" }),
             ),
             (event) =>
@@ -2309,12 +2309,26 @@ export const layer: Layer.Layer<
                 (yield* Ref.get(rootTerminalSeen))
               )
                 return false;
-              // The first held snapshot of a turn item still reserves its position.
-              if (
-                event.type === "turn_item.updated" &&
-                !reservedHeldTurnItemIds.has(event.turnItem.id)
-              )
-                return true;
+              // Tool lifecycles commit as worker mutations. Waiting on the stream's
+              // earlier items here also keeps starts and completions in order.
+              if (event.type === "node.updated" && event.node.kind === "tool_call") return false;
+              if (event.type === "turn_item.updated") {
+                if (
+                  processBoundToolCallTypes.has(event.turnItem.type) &&
+                  (isSettledTurnItemStatus(event.turnItem.status) ||
+                    !(yield* Ref.get(activeBackgroundTurnItems)).has(event.turnItem.id))
+                )
+                  return false;
+                // Completing an inherited item revokes its route. A later replay must not
+                // coalesce away that transition when unrelated snapshots no longer intervene.
+                if (
+                  inheritedBackgroundTurnItemsById.has(event.turnItem.id) &&
+                  isSettledTurnItemStatus(event.turnItem.status)
+                )
+                  return false;
+                // The first held snapshot of a turn item still reserves its position.
+                if (!reservedHeldTurnItemIds.has(event.turnItem.id)) return true;
+              }
               return !assistantStreaming.holds(event, DateTime.toEpochMillis(yield* DateTime.now));
             }),
             { threadId: input.run.threadId, delegated: isDelegatedAppThread(input.appThread) },
