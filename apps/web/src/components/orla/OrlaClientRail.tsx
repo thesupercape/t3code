@@ -108,6 +108,7 @@ function summarizeClientCounts(item: OrlaClientRailItem): string {
 }
 
 export interface OrlaClientRailProps {
+  readonly hasViewBar?: boolean;
   readonly environmentId: EnvironmentId;
   readonly rightPanelOpen?: boolean;
   readonly onAskOrla: (promptStarter: string) => void;
@@ -126,6 +127,7 @@ export interface OrlaClientRailProps {
 export const OrlaClientRail = memo(function OrlaClientRail({
   environmentId,
   rightPanelOpen = false,
+  hasViewBar = false,
   onAskOrla,
   onOpenThread,
   connectReviewCounts,
@@ -263,7 +265,12 @@ export const OrlaClientRail = memo(function OrlaClientRail({
 
   return (
     <>
-      <div className="pointer-events-none absolute top-2.5 right-3 z-20 flex items-center">
+      <div
+        className={cn(
+          "pointer-events-none absolute right-3 z-20 flex items-center",
+          hasViewBar ? "-top-8" : "top-2.5",
+        )}
+      >
         <button
           type="button"
           data-orla-client-rail-toggle="true"

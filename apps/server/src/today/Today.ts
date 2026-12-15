@@ -3,6 +3,7 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import {
+  ConnectClientDirectory,
   isMavisLocalHostname,
   MAVIS_T3_ORIGIN,
   type TodayClient,
@@ -16,6 +17,9 @@ import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as EffectSchedule from "effect/Schedule";
 import * as Queue from "effect/Queue";
+import * as Schema from "effect/Schema";
+import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
+import { withClientAliases } from "./clientAliases.ts";
 import * as Stream from "effect/Stream";
 import type { ServerConfig } from "../config.ts";
 import type { AuthenticatedSession } from "../auth/EnvironmentAuth.ts";
@@ -486,6 +490,32 @@ function todayUser(session: AuthenticatedSession) {
     session.method === "browser-session-cookie"
   );
 }
+
+const connectNavigation = Schema.Struct({
+  synthetic: Schema.Literal(false),
+  preview: Schema.Literal(false),
+  clients: ConnectClientDirectory,
+});
+
+export const todayClientDirectory = Effect.fn("Today.clientDirectory")(function* (
+  config: TodayConfig,
+  session: AuthenticatedSession,
+) {
+  if (!todayUser(session) || todayMachine() !== "Mavis" || !isLiveHome(config)) return [];
+  const http = yield* HttpClient.HttpClient;
+  const request = HttpClientRequest.get(
+    "http://127.0.0.1:3462/api/bootstrap?mode=real&view=navigation",
+  ).pipe(HttpClientRequest.setHeader("X-FrontDesk-Read-Only", "1"));
+  const clients = yield* http.execute(request).pipe(
+    Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
+    Effect.flatMap(HttpClientResponse.filterStatusOk),
+    Effect.flatMap(HttpClientResponse.schemaBodyJson(connectNavigation)),
+    Effect.map((body) => body.clients),
+    Effect.timeout("12 seconds"),
+    Effect.orElseSucceed(() => []),
+  );
+  return withClientAliases(clients);
+});
 
 export const startTodayWarmup = Effect.fn("Today.startWarmup")(function* (config: TodayConfig) {
   const mac = todayMachine();

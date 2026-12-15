@@ -13,6 +13,7 @@ import {
   MAVIS_T3_ORIGIN,
   MAVIS_TAILSCALE_HOST,
 } from "@t3tools/contracts";
+import { withClientAliases } from "./clientAliases.ts";
 import { readTodayCache, writeTodayCache } from "./TodayCache.ts";
 import { easternDay, plainResult, queuedWork, readT3, todayQuery } from "./TodayT3.ts";
 
@@ -342,6 +343,13 @@ describe("Today schedules", () => {
 });
 
 describe("Today client chats", () => {
+  it("only shares names, codes and aliases from Connect and keeps fallback codes available", () => {
+    const records = [{ code: "RSQ NH", name: "North Hills", notes: "private" }];
+    const clients = withClientAliases(records);
+    expect(clients[0]).toEqual({ code: "RSQ NH", name: "North Hills", aliases: ["New Hope"] });
+    expect(clients.some((client) => client.code === "NH")).toBe(false);
+    expect(clients.find((client) => client.code === "HT")?.aliases).toContain("HTA");
+  });
   it.effect("jumps to the latest work in the active client section", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;

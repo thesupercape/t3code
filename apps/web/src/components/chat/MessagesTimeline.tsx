@@ -161,6 +161,7 @@ import {
   WorkGroupToggleTimelineRow,
 } from "./TimelineWorkGroupRows";
 import { ViewedImagesTimelineRow } from "./TimelineWorkEntryRow";
+import { ClientTimeline } from "../orla/ClientTimeline";
 import { UserMessageRow } from "./TimelineUserMessageRow";
 import {
   AssistantTimelineRow,
@@ -274,6 +275,7 @@ export interface MessagesTimelineHistoryControls {
 }
 
 interface MessagesTimelineProps {
+  byClient?: boolean;
   messageLink?: MessageLink | null;
   pendingApprovals?: ReadonlyArray<PendingApproval>;
   heldApprovalRequestIds?: ReadonlySet<string> | undefined;
@@ -409,6 +411,7 @@ export function MessagesTimeline(props: MessagesTimelineProps) {
   return (
     <McpServerIconsProvider environmentId={props.activeThreadEnvironmentId}>
       <ConversationTimeline
+        key={props.byClient ? "clients" : "timeline"}
         {...props}
         {...find}
         liveFollowEnabled={!findOpen && props.liveFollowEnabled}
@@ -418,6 +421,7 @@ export function MessagesTimeline(props: MessagesTimelineProps) {
 }
 
 const ConversationTimeline = memo(function ConversationTimeline({
+  byClient = false,
   pendingApprovals = EMPTY_PENDING_APPROVALS,
   heldApprovalRequestIds,
   respondingRequestIds = EMPTY_RESPONDING_REQUEST_IDS,
@@ -877,7 +881,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
           },
         };
   const matchedApprovalRequestIds = new Set<string>();
-  for (const row of pendingApprovalRequestIds.size > 0 ? rows : []) {
+  for (const row of !byClient && pendingApprovalRequestIds.size > 0 ? rows : []) {
     const entries =
       row.kind === "work" ? row.groupedEntries : row.kind === "work-live" ? [row.entry] : [];
     for (const entry of entries) {
@@ -1849,7 +1853,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     isMessageRow(row) || row.kind === "sent-message";
   const renderItem = ({ item }: { item: MessagesTimelineRow }) => (
     <TimelineRowCtx value={sharedState}>
-      {gapControls(item.id)}
+      {!byClient && gapControls(item.id)}
       <div
         className={cn(
           "messages-timeline-row-frame",
@@ -1893,7 +1897,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   };
   const timelineListFooter = (
     <TimelineListFooter
-      composerInset={anchoredEndSpace ? 0 : contentInsetEndAdjustment}
+      composerInset={anchoredEndSpace && !byClient ? 0 : contentInsetEndAdjustment}
       onGrow={onFooterGrow}
       status={footerStatus}
     >
@@ -1919,6 +1923,25 @@ const ConversationTimeline = memo(function ConversationTimeline({
     const scrollNode = listRef.current?.getScrollableNode();
     if (scrollNode) forwardWheelToTimeline(event, scrollNode);
   };
+
+  if (byClient && !showsEmptyState) {
+    return (
+      <TooltipProvider>
+        {activityAnnouncer}
+        <TimelineRowActivityCtx value={activityState}>
+          <ClientTimeline
+            key={listIdentityKey}
+            environmentId={activeThreadEnvironmentId}
+            entries={timelineEntries}
+            rows={rows}
+            renderItem={renderItem}
+            header={listHeader}
+            footer={timelineListFooter}
+          />
+        </TimelineRowActivityCtx>
+      </TooltipProvider>
+    );
+  }
 
   if (showsEmptyState) {
     return (

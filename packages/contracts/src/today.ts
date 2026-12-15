@@ -3,6 +3,11 @@ import * as Schema from "effect/Schema";
 const Text = Schema.String;
 const MaybeText = Schema.NullOr(Text);
 
+export const ConnectClientDirectory = Schema.Array(
+  Schema.Struct({ code: Text, name: Text, aliases: Schema.optionalKey(Schema.Array(Text)) }),
+);
+export type ConnectClientDirectory = typeof ConnectClientDirectory.Type;
+
 export const TodayChat = Schema.Struct({
   environmentId: Text,
   threadId: Text,

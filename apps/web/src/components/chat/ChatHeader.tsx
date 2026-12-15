@@ -371,7 +371,10 @@ export const ChatHeader = memo(function ChatHeader({
       )}
       onContextMenu={handleHeaderContextMenu}
     >
-      <ComputerBadge environmentId={activeThreadEnvironmentId} className="max-w-36 shrink-0" />
+      <ComputerBadge
+        environmentId={activeThreadEnvironmentId}
+        className="max-w-36 shrink-0 max-sm:hidden"
+      />
       <AgentBrowserBadge threadRef={activeThreadRef} />
       <WorkspaceBreadcrumb
         ariaLabel={gt`Thread breadcrumb`}
@@ -379,7 +382,7 @@ export const ChatHeader = memo(function ChatHeader({
       >
         {activeProject ? (
           <>
-            <WorkspaceBreadcrumbItem className="shrink">
+            <WorkspaceBreadcrumbItem className="shrink max-sm:hidden">
               {onNewThreadInProject === undefined ? (
                 <SharedTooltipTrigger
                   render={
@@ -411,7 +414,7 @@ export const ChatHeader = memo(function ChatHeader({
                 </SharedTooltipTrigger>
               )}
             </WorkspaceBreadcrumbItem>
-            <WorkspaceBreadcrumbSeparator>
+            <WorkspaceBreadcrumbSeparator className="max-sm:hidden">
               <WorkspaceBreadcrumbText>/</WorkspaceBreadcrumbText>
             </WorkspaceBreadcrumbSeparator>
           </>
@@ -494,7 +497,7 @@ export const ChatHeader = memo(function ChatHeader({
               <ChevronDownIcon
                 aria-hidden
                 data-thread-title-chevron
-                className="size-3.5 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover/thread-title:opacity-100 group-focus-visible/thread-title:opacity-100"
+                className="size-3.5 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover/thread-title:opacity-100 group-focus-visible/thread-title:opacity-100 max-sm:hidden"
               />
             </SharedTooltipTrigger>
           ) : (

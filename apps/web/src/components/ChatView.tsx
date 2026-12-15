@@ -446,6 +446,7 @@ import {
   shouldRefocusComposerOnWindowFocus,
   hasCompactableConversation,
 } from "./ChatView.logic";
+import { Switch } from "./ui/switch";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { useComposerHandleContext } from "../composerHandleContext";
 import { appAtomRegistry } from "../rpc/atomRegistry";
@@ -3267,6 +3268,31 @@ export default function ChatView(props: ChatViewProps) {
     : EMPTY_PROVIDER_SKILLS;
   const threadFindEnabled = isServerThread && serverConfig?.threadFind === true;
   const isThreadFindActive = useThreadFindOpen(activeThreadRef, threadFindEnabled);
+  const [byClient, setByClient] = useLocalStorage(
+    "t3:by-client:" + routeThreadKey,
+    false,
+    Schema.Boolean,
+  );
+  const showClientSwitch = isServerThread && !embedded && !isThreadFindActive;
+  const grouped = showClientSwitch && byClient;
+  const gap = serverThreadHistory.gaps?.at(-1);
+  const historyPage =
+    gap?.cursor ?? (serverThreadHistory.hasMoreHistory ? serverThreadHistory.historyCursor : null);
+  const requestedPage = useRef<string | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Cards need every earlier page even without scrolling up in the normal timeline.
+  useEffect(() => {
+    if (!grouped || !historyPage) {
+      requestedPage.current = null;
+      return;
+    }
+    if (!threadHistoryControls || threadHistoryControls.loading || threadHistoryControls.error)
+      return;
+    const key = routeThreadKey + ":" + historyPage;
+    if (requestedPage.current === key) return;
+    requestedPage.current = key;
+    if (gap) void threadHistoryControls.onLoadGap?.(gap.seamItemId);
+    else void threadHistoryControls.onLoadEarlier();
+  }, [grouped, historyPage, routeThreadKey, gap, threadHistoryControls]);
   const openThreadFindStable = useStableCallback((threadRef: ScopedThreadRef) => {
     if (threadFindEnabled && scopedThreadKey(threadRef) === activeThreadKey) {
       openThreadFind(activeThreadKey);
@@ -4116,6 +4142,14 @@ export default function ChatView(props: ChatViewProps) {
           </header>
         )}
 
+        {showClientSwitch ? (
+          <div className="flex shrink-0 items-center border-b border-border/50 px-4 sm:px-5">
+            <label className="flex min-h-9 cursor-pointer select-none items-center gap-2 text-xs font-medium text-muted-foreground hover:text-foreground">
+              <Switch size="sm" checked={byClient} onCheckedChange={setByClient} />
+              {gt`By client`}
+            </label>
+          </div>
+        ) : null}
         <div className="relative flex min-h-0 min-w-0 flex-1">
           <ThreadFindCanvas
             findOptions={{
@@ -4170,6 +4204,7 @@ export default function ChatView(props: ChatViewProps) {
               <RunRecoveryStatus runs={serverProjection?.runs ?? []} />
               <WorkspaceMutationIdContext value={workspaceMutationId}>
                 <ThreadTimeline
+                  byClient={grouped}
                   pendingApprovals={pendingApprovals}
                   heldApprovalRequestIds={heldApprovalRequestIds}
                   respondingRequestIds={respondingRequestIds}
@@ -4289,7 +4324,7 @@ export default function ChatView(props: ChatViewProps) {
                 />
               </WorkspaceMutationIdContext>
 
-              {showScrollToBottom && !isThreadFindActive && (
+              {showScrollToBottom && !isThreadFindActive && !grouped && (
                 <ScrollToEndButton
                   bottom={scrollToEndClearance + 4}
                   summary={scrollToEndSummary}
@@ -4444,7 +4479,9 @@ export default function ChatView(props: ChatViewProps) {
                                                 : projectCloneSendBlockReason))
                                 }
                                 isPreparingWorktree={isPreparingWorktree && !sendQueuesBehindSetup}
-                                scrollToEndShown={showScrollToBottom && !isThreadFindActive}
+                                scrollToEndShown={
+                                  showScrollToBottom && !isThreadFindActive && !grouped
+                                }
                                 bannerItems={
                                   isDraftHeroState || composerBannerItems.length === 0
                                     ? EMPTY_COMPOSER_BANNER_ITEMS
@@ -4753,6 +4790,7 @@ export default function ChatView(props: ChatViewProps) {
           </ThreadFindCanvas>
           {!embedded && !poppedOut && activeThread.id === ORLA_THREAD_ID ? (
             <OrlaClientRail
+              hasViewBar={showClientSwitch}
               environmentId={activeThread.environmentId}
               rightPanelOpen={rightPanelOpen}
               onAskOrla={askOrlaAboutClientStable}

@@ -1,4 +1,5 @@
-import { EnvironmentId, ORLA_THREAD_ID, ProjectId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ORLA_THREAD_ID, ProjectId, RunId, ThreadId } from "@t3tools/contracts";
+import { clientMatcher, groupClientMessages } from "./clientMessages";
 import { describe, expect, it } from "vite-plus/test";
 import {
   buildAskOrlaPrompt,
@@ -276,4 +277,46 @@ describe("formatOrlaRailTimestamp & prompt helpers", () => {
       false,
     );
   });
+});
+
+it("keeps shared messages in both client histories and unlabelled replies with their own prompt", () => {
+  const match = clientMatcher(
+    [{ code: "RSQ FLK", name: "Firelake Bakery, LLC", aliases: ["Spark Bread"] }],
+    [{ id: "cloud", name: "HT CLD Cloud Harbor", collapsed: false }],
+  );
+  const prompt = {
+    role: "user",
+    text: "CLD / flk and Firelake Bakery",
+    runId: RunId.make("first"),
+    createdAt: "2026-12-14T10:00:00Z",
+  } as const;
+  const answer = {
+    ...prompt,
+    role: "assistant",
+    text: "**Cloud Harbor** is ready.\nFLK needs a date.",
+    createdAt: "2026-12-14T10:01:00Z",
+  } as const;
+  const other = {
+    ...prompt,
+    runId: RunId.make("other"),
+    text: "Capital letters, flky and sunshine",
+    createdAt: "2026-12-14T10:02:00Z",
+  };
+  const followUp = {
+    ...other,
+    runId: RunId.make("last"),
+    text: "Spark Bread?",
+    createdAt: "2026-12-14T10:03:00Z",
+  };
+  const reply = {
+    ...followUp,
+    role: "assistant",
+    text: "All done.",
+    createdAt: "2026-12-14T10:04:00Z",
+  } as const;
+  expect(groupClientMessages([prompt, answer, other, followUp, reply], match)).toMatchObject([
+    { name: "Firelake Bakery", status: "All done.", messages: [prompt, answer, followUp, reply] },
+    { name: "General", status: "", messages: [other] },
+    { name: "Cloud Harbor", status: "Cloud Harbor is ready.", messages: [prompt, answer] },
+  ]);
 });

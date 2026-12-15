@@ -1,5 +1,9 @@
 import { createMemoryHistory } from "@tanstack/react-router";
-import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import {
+  scopeProjectRef,
+  scopeThreadRef,
+  scopedThreadKey,
+} from "@t3tools/client-runtime/environment";
 import {
   ORCHESTRATION_V2_WS_METHODS,
   ORLA_THREAD_ID,
@@ -20,6 +24,7 @@ import appStyles from "~/index.css?inline";
 // takes 6-11s; importing it here keeps that out of the test's timeout.
 import "~/components/ChatView";
 import { DraftId, readComposerDraftPrompt, useComposerDraftStore } from "~/composerDraftStore";
+import { removeLocalStorageItem } from "~/hooks/useLocalStorage";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { getRouter } from "~/router";
@@ -1350,4 +1355,88 @@ it("offers no Side Quest outside Orla's chat", async () => {
   await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
   await expect.element(page.getByRole("button", { name: /^Side Quest/ })).not.toBeInTheDocument();
   expect(document.querySelector("[data-orla-side-quest-drawer]")).toBeNull();
+});
+
+it("By client keeps Orla's composer and renders only the opened conversation on desktop and phone", async () => {
+  const thread = threadWithHistory(ORLA_THREAD_ID, 3);
+  const lines = [
+    "Check the dates for Cedar Bakery and Harbor Books.",
+    "**Cedar Bakery** is ready for Friday.\n**Harbor Books** needs the signed form.",
+    "When is the team meeting?",
+    "The team meeting is at noon.",
+    "Has Cedar Bakery confirmed?",
+    "Yes, **Friday is confirmed**.",
+  ];
+  const other = threadWithHistory("second-chat", 1);
+  const ref = scopeThreadRef(ENVIRONMENT_ID, ORLA);
+  using _cleanup = {
+    [Symbol.dispose]: () => {
+      removeLocalStorageItem("t3:by-client:" + scopedThreadKey(ref));
+      useComposerDraftStore.getState().clearComposerContent(ref);
+    },
+  };
+  using _environment = installFakeEnvironment([
+    other,
+    {
+      ...thread,
+      title: "Orla",
+      items: thread.items.map((item, index) =>
+        item.type === "user_message" || item.type === "assistant_message"
+          ? { ...item, text: lines[index]! }
+          : item,
+      ),
+    },
+  ]);
+  using _clients = answerRpc(WS_METHODS.todayClientDirectory, () =>
+    Effect.succeed([
+      { name: "Cedar Bakery", code: "CDB" },
+      { name: "Harbor Books", code: "HBR" },
+    ]),
+  );
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${ORLA_THREAD_ID}`] }),
+  );
+  await router.load();
+  const styles = document.createElement("style");
+  styles.textContent = appStyles;
+  document.head.append(styles);
+  using _styles = { [Symbol.dispose]: () => styles.remove() };
+  await page.viewport(1400, 900);
+  await using app = await render(<AppRoot router={router} />, { router: false });
+  const toggle = app.getByRole("switch", { name: "By client" });
+  const editor = app.getByTestId("composer-editor");
+  await expect.element(toggle).toHaveAttribute("aria-checked", "false");
+  await expect.element(app.getByText(lines[3]!)).toBeVisible();
+  await editor.click();
+  await insertText("Keep this draft");
+  await toggle.click();
+  const cedar = app.getByRole("button", { name: /Cedar Bakery.*Friday is confirmed/ });
+  await expect.element(cedar).toBeVisible();
+  await expect
+    .element(app.getByRole("button", { name: /Harbor Books.*signed form/ }))
+    .toBeVisible();
+  await page.screenshot({ path: "__screenshots__/by-client-desktop.png" });
+  await cedar.click();
+  await expect.element(app.getByText(lines[4]!)).toBeVisible();
+  await expect.element(app.getByText("Friday is confirmed", { exact: true })).toBeVisible();
+  await expect.element(app.getByText(lines[2]!)).not.toBeInTheDocument();
+  await page.viewport(390, 844);
+  await expect.element(cedar).toHaveAttribute("aria-expanded", "true");
+  await expect.element(editor).toHaveTextContent("Keep this draft");
+  await expect.element(app.getByRole("button", { name: "Open Orla clients rail" })).toBeVisible();
+  await page.screenshot({ path: "__screenshots__/by-client-phone.png" });
+  await cedar.click();
+  await expect.element(app.getByText(lines[4]!)).not.toBeInTheDocument();
+  await router.navigate({ to: "/" + ENVIRONMENT_ID + "/" + other.id });
+  await expect.element(toggle).toHaveAttribute("aria-checked", "false");
+  await router.navigate({ to: "/" + ENVIRONMENT_ID + "/" + ORLA_THREAD_ID });
+  await expect.element(toggle).toHaveAttribute("aria-checked", "true");
+  await expect.element(cedar).toBeVisible();
+  await toggle.click();
+  await expect.element(app.getByText(lines[2]!)).toBeVisible();
+  await expect.element(editor).toHaveTextContent("Keep this draft");
 });

@@ -294,6 +294,7 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.deviceDetail]: AuthOrchestrationReadScope,
   [WS_METHODS.deviceAction]: AuthOrchestrationOperateScope,
   [WS_METHODS.subscribeDeviceState]: AuthOrchestrationReadScope,
+  [WS_METHODS.todayClientDirectory]: AuthAccessReadScope,
   [WS_METHODS.todayView]: AuthAccessReadScope,
   [WS_METHODS.sectionNeedsView]: AuthOrchestrationReadScope,
   [WS_METHODS.spokenRoom]: AuthOrchestrationReadScope,

@@ -1,4 +1,9 @@
-import { TodayPreferencesChange, TodayPreferencesResult, TodaySnapshot } from "./today.ts";
+import {
+  ConnectClientDirectory,
+  TodayPreferencesChange,
+  TodayPreferencesResult,
+  TodaySnapshot,
+} from "./today.ts";
 import { SectionNeedsRequest, SectionNeedsView } from "./sectionNeeds.ts";
 import { SpokenRoomView, SpokenRoomRequest, SpokenCommand } from "./spoken.ts";
 import { UsageReportInput, UsageReport } from "./usage.ts";
@@ -667,6 +672,7 @@ export const WS_METHODS = {
 
   serverProbe: "server.probe",
   todayView: "today.view",
+  todayClientDirectory: "today.clientDirectory",
   todayOpenReview: "today.openReview",
   todaySetPreferences: "today.setPreferences",
   sectionNeedsView: "sectionNeeds.view",
@@ -2855,6 +2861,10 @@ export const WsRpcGroup = RpcGroup.make(
   WsIssueTrackersBindProjectRpc,
   WsGuestShareCreateRpc,
   WsServerProbeRpc,
+  Rpc.make(WS_METHODS.todayClientDirectory, {
+    payload: Schema.Struct({}),
+    success: ConnectClientDirectory,
+  }),
   Rpc.make(WS_METHODS.todayView, {
     payload: Schema.Struct({}),
     success: TodaySnapshot,
