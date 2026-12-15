@@ -6,6 +6,7 @@ import type {
   RuntimeMode,
   ScheduledTask,
   ScheduledTaskThreadMode,
+  ScheduledTaskSendMode,
   ScheduledTaskUpsertSchedule,
   ScheduledTaskWebhookSignature,
   ThreadId,
@@ -215,6 +216,7 @@ export type ScheduledTaskDraft = {
   readonly enabled: boolean;
   readonly startFromOrigin: boolean;
   readonly runtimeMode: RuntimeMode;
+  readonly sendMode: ScheduledTaskSendMode;
   readonly gateScript: string;
 };
 
@@ -247,6 +249,7 @@ function draftSignature(draft: ScheduledTaskDraft): string {
     draft.enabled,
     draft.startFromOrigin,
     draft.runtimeMode,
+    draft.sendMode,
     draft.gateScript,
   ]);
 }
@@ -343,6 +346,7 @@ export function createDraft(
     enabled: true,
     startFromOrigin: true,
     runtimeMode: "full-access",
+    sendMode: "queue",
     gateScript: "",
   };
 }
@@ -362,6 +366,7 @@ export function editDraft(task: ScheduledTask): ScheduledTaskDraft {
     ...workspaceDraft(task.workspaceStrategy),
     enabled: task.enabled,
     runtimeMode: task.runtimeMode,
+    sendMode: task.sendMode,
     gateScript: task.gateScript ?? "",
   };
 }

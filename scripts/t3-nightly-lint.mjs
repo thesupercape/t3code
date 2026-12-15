@@ -109,7 +109,16 @@ export function checkNightlyLint(
     }
     const result = spawn(
       vp,
-      ["lint", "--format", "json", "--no-error-on-unmatched-pattern", ...codeFiles],
+      [
+        "exec",
+        "effect-tsgo",
+        "vp",
+        "lint",
+        "--format",
+        "json",
+        "--no-error-on-unmatched-pattern",
+        ...codeFiles,
+      ],
       {
         cwd,
         encoding: "utf8",
@@ -163,7 +172,7 @@ export function checkNightlyLint(
   const format = runCheck(["check", "--no-lint"]);
   if (format !== 0) return format;
 
-  const result = spawn(vp, ["lint", "--format", "json"], {
+  const result = spawn(vp, ["exec", "effect-tsgo", "vp", "lint", "--format", "json"], {
     cwd,
     encoding: "utf8",
     stdio: ["ignore", "pipe", "inherit"],

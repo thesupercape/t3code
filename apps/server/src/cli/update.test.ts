@@ -60,7 +60,7 @@ it.effect("authenticates each release page until the requested channel is found"
       assert.equal(request.headers.accept, "application/vnd.github+json");
       assert.equal(request.headers.authorization, "Bearer gh-token");
       const page = url.searchParams.get("page") ?? "";
-      pages.push(page);
+      pages.push(`${page}/${url.searchParams.get("per_page")}`);
       const tag_name = page === "1" ? "v1.2.4-preview.20260101.1" : "v1.2.3";
       return Effect.succeed(HttpClientResponse.fromWeb(request, Response.json([{ tag_name }])));
     });
@@ -69,7 +69,7 @@ it.effect("authenticates each release page until the requested channel is found"
       Effect.provideService(HttpClient.HttpClient, httpClient),
     );
     assert.equal(version, "1.2.3");
-    assert.deepStrictEqual(pages, ["1", "2"]);
+    assert.deepStrictEqual(pages, ["1/20", "1/100", "2/100"]);
   }),
 );
 
@@ -108,9 +108,14 @@ it.effect("reads the newest version from the update feed file a mirror publishes
       yield* resolve("nightly", "linux", "arm64", "version: '1.5.0-nightly.20261101.2'\n"),
       "1.5.0-nightly.20261101.2",
     );
+    assert.equal(
+      yield* resolve("stable", "win32", "x64", "'version': '1.4.0'\nfiles: []\n"),
+      "1.4.0",
+    );
     assert.deepStrictEqual(requested, [
       "https://updates.example.com/t3code/latest-mac.yml?token=abc",
       "https://updates.example.com/t3code/nightly-linux-arm64.yml?token=abc",
+      "https://updates.example.com/t3code/latest.yml?token=abc",
     ]);
     // A feed for the wrong track is not trusted to mean the requested one.
     assert.include(

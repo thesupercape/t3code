@@ -10,7 +10,7 @@ import {
   type UsageSummary,
   type UsageSummaryInput,
 } from "@t3tools/contracts";
-import { usageSummaryInput } from "@t3tools/client-runtime/state/usage";
+import { usageSummaryInput, withoutUsageProviders } from "@t3tools/client-runtime/state/usage";
 import {
   resolveUsageAccess,
   unansweredUsageAccessRequests,
@@ -18,8 +18,8 @@ import {
 import { mergeUsage, type EnvironmentUsage, type MergedUsage } from "@t3tools/shared/usageMerge";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
-import { mFallback, msg, useMessages } from "gt-react-native";
-import { use, useCallback, useEffect, useMemo, useRef } from "react";
+import { mSource, msg, useMessages } from "gt-react-native";
+import { use, useCallback, useMemo, useRef, useEffect } from "react";
 
 import { useAtomValueWhileVisible } from "../features/home/home-route-visibility";
 import { NativeWorkspaceTabActivityContext } from "../native/v5-workspace-context";
@@ -56,7 +56,7 @@ const usageByWindowAtom = Atom.family((windowKey: string) =>
           hasSessionError: sessionResult._tag === "Failure",
         },
         // English: the screen resolves it, and this atom outlives a language switch.
-        mFallback,
+        mSource,
       );
       if (!access.canReadDiagnostics) {
         statuses.push({
@@ -133,9 +133,11 @@ export interface UsageView {
   readonly refresh: (input?: UsageSummaryInput) => Promise<readonly EnvironmentUsageStatus[]>;
 }
 
+const noHiddenProviders = new Set<UsageProviderKind>();
 export function useUsage(
   input: UsageSummaryInput,
   selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null = null,
+  hiddenProviders: ReadonlySet<UsageProviderKind> = noHiddenProviders,
   /** Off, it lists the environments without loading their usage. */
   load = true,
   providers?: readonly UsageProviderKind[],
@@ -162,10 +164,13 @@ export function useUsage(
   );
   const selectedEnvironments = useMemo(
     () =>
-      selectedEnvironmentIds === null
-        ? environments
-        : environments.filter((entry) => selectedEnvironmentIds.has(entry.environmentId)),
-    [environments, selectedEnvironmentIds],
+      withoutUsageProviders(
+        selectedEnvironmentIds === null
+          ? environments
+          : environments.filter(({ environmentId }) => selectedEnvironmentIds.has(environmentId)),
+        hiddenProviders,
+      ),
+    [environments, selectedEnvironmentIds, hiddenProviders],
   );
 
   // Refreshing only the derived atom would re-read the per-environment SWR

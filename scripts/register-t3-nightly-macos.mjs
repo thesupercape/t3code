@@ -81,7 +81,7 @@ export function installMacNightly(configPath, execute = false) {
   if (info.isSymbolicLink() || !info.isFile() || info.uid !== process.getuid() || info.mode & 0o077)
     throw Error("The config must be an owner-only regular file.");
   const config = validateMacConfig(JSON.parse(NodeFS.readFileSync(configPath, "utf8")));
-  if (config.branch !== "christine/guarded-continuations-sol" || config.deployTarget !== "elora")
+  if (config.branch !== "christine/live-20261215" || config.deployTarget !== "elora")
     throw Error("Elora's nightly schedule must use its combined branch and Elora-only installer.");
   // oxlint-disable-next-line t3code/no-global-process-runtime -- This standalone installer must reject a different real host before loading launchd.
   const platform = process.platform;

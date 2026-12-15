@@ -1,5 +1,5 @@
 import { describe, it } from "@effect/vitest";
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId, ScheduledTaskId } from "@t3tools/contracts";
 
 import { Provider, Story, Thread } from "../Story.ts";
 
@@ -9,6 +9,59 @@ import { Provider, Story, Thread } from "../Story.ts";
  */
 describe("Regressions: Steering & Stop Safety", () => {
   const story = Story.make({ name: "steering-stop-regressions" });
+
+  it.effect(
+    "a restart delivers pending agent steers once and leaves the sender free to continue",
+    () => {
+      const t = Thread.ref("restart-steers");
+      const sender = {
+        createdBy: "agent",
+        creationSource: "mcp",
+        senderThreadId: Thread.ref("worker"),
+        deliveryIntent: "auto",
+      } as const;
+      const steer = (text: string) => [
+        Story.when(Thread.send(t, text, sender)),
+        Story.call(Provider.steerTurn, { threadId: t }),
+        Story.succeed(Provider.steerTurn),
+        Story.emit(Provider.steerUpdated(t, { status: "pending" })),
+      ];
+      return story(
+        Story.runningTurn(t, "first"),
+        ...steer("update one"),
+        ...steer("update two"),
+        Story.when(Thread.restart(t, "replacement")),
+        Story.turnInterrupts(t),
+        Story.turnStarts(
+          t,
+          /worker[^\n]*\n\nupdate one\n\n[^\n]*worker[^\n]*\n\nupdate two\n\nUser message:\nreplacement$/,
+        ),
+        Story.emit(Provider.restartPromptRecorded(t)),
+        Story.emit(Provider.turnCompleted(t)),
+        Story.runs(t, ["completed"]),
+        Story.when(Thread.send(t, "next", sender)),
+        Story.turnStarts(t, /next$/),
+        Story.runs(t, ["completed", "running"]),
+      );
+    },
+  );
+
+  it.effect("requeues an unread steer when the replacement drops its prompt", () => {
+    const t = Thread.ref("dropped-restart");
+    return story(
+      Story.runningTurn(t, "first"),
+      Story.when(Thread.steer(t, "update")),
+      Story.call(Provider.steerTurn, { threadId: t }),
+      Story.succeed(Provider.steerTurn),
+      Story.emit(Provider.steerUpdated(t, { status: "pending" })),
+      Story.when(Thread.restart(t, "replacement")),
+      Story.turnInterrupts(t),
+      Story.turnStarts(t, "update\n\nreplacement"),
+      Story.emit(Provider.turnInterrupted(t, { promptDropped: true })),
+      Story.turnStarts(t, /update$/),
+      Story.runs(t, ["interrupted", "running"]),
+    );
+  });
 
   it.effect("a linked agent's queued command only holds back its own auto sends", () => {
     const target = Thread.ref("target");
@@ -114,6 +167,37 @@ describe("Regressions: Steering & Stop Safety", () => {
         Story.emit(Provider.turnCompleted(t1)),
         Story.turnStarts(t1, "held-first"),
         Story.runs(t1, ["interrupted", "completed", "running"]),
+      );
+    },
+  );
+
+  it.effect(
+    "[#49789] keeps a scheduled steer queued behind a request that lands after the scheduler's check",
+    () => {
+      const t1 = Thread.ref("scheduled-steer-waits-on-request");
+      return story(
+        Story.runningTurn(t1, "coordinate"),
+        Story.emit(Provider.approvalRequest(t1, { id: "approval" })),
+
+        // The scheduler read an idle turn, but the request now counts under the thread lock.
+        Story.when(
+          Thread.steer(t1, "check on the subagents", {
+            scheduledTaskId: ScheduledTaskId.make("task:watchdog"),
+            deliveryIntent: "auto",
+            creationSource: "mcp",
+          }),
+        ),
+        Story.runs(t1, ["running", "queued"]),
+
+        // The next occurrence's retry leaves the copy queued, in place.
+        Story.when(Thread.promoteQueued(t1, 0, { unattended: true })),
+        Story.rejected("OrchestratorDispatchError", /stays queued/),
+        Story.runs(t1, ["running", "queued"]),
+
+        // Send now from a person still steers it.
+        Story.when(Thread.promoteQueued(t1, 0)),
+        Story.call(Provider.steerTurn, { threadId: t1 }),
+        Story.succeed(Provider.steerTurn),
       );
     },
   );

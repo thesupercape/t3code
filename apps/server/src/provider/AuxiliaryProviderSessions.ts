@@ -329,7 +329,7 @@ const make = Effect.gen(function* () {
             };
             sessions.set(threadId, session);
             const subscription =
-              runtime.subscribeEvents === undefined ? undefined : yield* runtime.subscribeEvents;
+              runtime.subscribeEvents === undefined ? undefined : yield* runtime.subscribeEvents();
             if (subscription !== undefined)
               yield* Effect.addFinalizer(() => subscription.close).pipe(
                 Effect.provideService(Scope.Scope, scope),

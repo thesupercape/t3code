@@ -3,7 +3,7 @@ import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { migrationManifest, runMigrations, skippedV2Migrations } from "./Migrations.ts";
+import { migrationManifest, runMigrations, checkMigrationHistory } from "./Migrations.ts";
 
 const forkMigrationHistory = [
   [81, "ProjectSections"],
@@ -76,9 +76,10 @@ it.effect("upgrades 278/279 and preserves its ledger and fork records", () =>
     const before = yield* forkRows;
 
     const appended = yield* runMigrations();
-    assert.lengthOf(appended, 40);
+    assert.lengthOf(appended, 52);
     assert.deepEqual(appended[0], [102, "IssueTrackerBindings"]);
-    assert.deepEqual(appended.at(-1), [141, "ClientUsageIndex"]);
+    assert.deepEqual(appended[39], [141, "ClientUsageIndex"]);
+    assert.deepEqual(appended.at(-1), [153, "WorkflowStepThreadIndex"]);
     const after = yield* ledger;
     assert.deepEqual(after.slice(0, 101), old);
     assert.deepEqual(
@@ -86,7 +87,7 @@ it.effect("upgrades 278/279 and preserves its ledger and fork records", () =>
       migrationManifest,
     );
     assert.deepEqual(yield* forkRows, before);
-    assert.deepEqual(skippedV2Migrations(after, 101), []);
+    assert.equal(checkMigrationHistory(after, 101).reason, undefined);
     assert.deepEqual(yield* runMigrations(), []);
     assert.deepEqual(yield* sql`PRAGMA integrity_check`, [{ integrity_check: "ok" }]);
   }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),

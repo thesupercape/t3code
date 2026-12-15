@@ -44,13 +44,13 @@ function setup() {
 describe("sidebar attribution navigation", () => {
   it("opens the independent attribution page beside Usage and closes the mobile drawer", async () => {
     setup();
-    await using screen = await render(<SidebarChromeFooter />);
+    await using screen = await render(<SidebarChromeFooter isElectron={false} />);
     await expect.element(screen.getByRole("button", { name: "Usage", exact: true })).toBeVisible();
     await userEvent.click(screen.getByRole("button", { name: "Skills", exact: true }));
     expect(state.navigate).toHaveBeenCalledWith({ to: "/repeated-input" });
     expect(state.setOpenMobile).toHaveBeenCalledWith(false);
     state.pathname = "/repeated-input";
-    await screen.rerender(<SidebarChromeFooter key="attribution" />);
+    await screen.rerender(<SidebarChromeFooter isElectron={false} key="attribution" />);
     await userEvent.click(screen.getByRole("button", { name: "Back", exact: true }));
     expect(state.navigate).toHaveBeenLastCalledWith({ href: "/" });
   });

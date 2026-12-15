@@ -736,6 +736,27 @@ it.live("a thread whose subagents were stopped moves with their task and their w
       yield* a.sink.write({
         events: [
           {
+            type: "message.updated",
+            threadId,
+            runId: asked.id,
+            id: EventId.make("event:laptop:answer"),
+            occurredAt: stopped!.updatedAt,
+            payload: {
+              id: MessageId.make("message:laptop:answer"),
+              threadId,
+              runId: asked.id,
+              nodeId: asked.rootNodeId,
+              role: "assistant",
+              text: "LAPTOP_ANSWER: retry race. " + "trace ".repeat(1000),
+              attachments: [],
+              streaming: false,
+              createdBy: "agent",
+              creationSource: "provider",
+              createdAt: stopped!.updatedAt,
+              updatedAt: stopped!.updatedAt,
+            },
+          },
+          {
             type: "subagent.updated",
             threadId,
             id: EventId.make("event:report:latest"),
@@ -777,6 +798,11 @@ it.live("a thread whose subagents were stopped moves with their task and their w
       expect(first?.text).toContain("LOG_RESULT");
       expect(first?.text).toContain("SUBAGENT_TASK");
       expect(first?.text).toContain("NEWEST_RESULT");
+      expect(first?.text).toContain("LAPTOP_QUESTION");
+      expect(first?.text).toContain("LAPTOP_ANSWER");
+      const summary = there.contextHandoffs[0]?.summaryText;
+      expect(summary).toContain("LAPTOP_QUESTION");
+      expect(summary).toContain("LAPTOP_ANSWER");
       const history = there.messages.map((message) => message.text).join("\n");
       expect(history).toContain("Check log 0 for retries");
       expect(history).toContain("LOG_RESULT 0 found retries");
@@ -1159,10 +1185,8 @@ it.live("a refused retry of a move whose import reply was lost releases the sour
         },
       });
 
-      yield* a.handoff.settle(threadId);
-
-      const here = yield* a.orchestrator.getThreadProjection(threadId);
-      expect(here.thread.handoff).toMatchObject({ state: "failed" });
+      yield* a.handoff.start_();
+      yield* until(a.orchestrator, threadId, ({ thread }) => thread.handoff?.state === "failed");
       expect(
         (yield* b.orchestrator.getShellSnapshot()).threads.filter((shell) =>
           shell.title.includes("Flaky"),

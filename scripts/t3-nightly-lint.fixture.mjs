@@ -56,7 +56,7 @@ NodeTest.test("the Elora nightly accepts only the approved number of pre-existin
   NodeAssert.equal(check(), 0);
   NodeAssert.deepEqual(calls, [
     ["check", "--no-lint"],
-    ["lint", "--format", "json"],
+    ["exec", "effect-tsgo", "vp", "lint", "--format", "json"],
   ]);
 });
 
@@ -133,7 +133,16 @@ NodeTest.test("scoped mode checks only changed files against the same approval l
     ],
     [
       "vp",
-      ["lint", "--format", "json", "--no-error-on-unmatched-pattern", "apps/web/src/Existing.tsx"],
+      [
+        "exec",
+        "effect-tsgo",
+        "vp",
+        "lint",
+        "--format",
+        "json",
+        "--no-error-on-unmatched-pattern",
+        "apps/web/src/Existing.tsx",
+      ],
     ],
   ]);
   // A new error in a scoped file still fails.

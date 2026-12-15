@@ -1,3 +1,4 @@
+import * as CommandOutputHub from "./CommandOutputHub.ts";
 import { expect, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import {
@@ -410,6 +411,7 @@ it.effect.each([
   const threadId = ThreadId.make("thread:thread-management:worktree-gone");
   const dispatched: Array<string> = [];
   const layerTest = ThreadManagementService.layerWithLegacyImporter.pipe(
+    Layer.provide(Layer.mock(CommandOutputHub.CommandOutputHub)({})),
     Layer.provide(
       Layer.succeed(ThreadWorktreeRestore, {
         markSetupPending: () => Effect.void,

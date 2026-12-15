@@ -9,7 +9,7 @@ import { startNewThreadFromContext } from "../lib/chatThreadActions";
 import {
   useAllEnvironmentShellsBootstrapped,
   useProjects,
-  useThreadShells,
+  useQuietThreadShells,
 } from "../state/entities";
 import { buildThreadRouteParams } from "../threadRoutes";
 import {
@@ -32,7 +32,7 @@ export function useEnvironmentSwitch() {
     useSidebarEnvironmentScope();
   const shellsBootstrapped = useAllEnvironmentShellsBootstrapped();
   const projects = useProjects();
-  const threads = useThreadShells();
+  const threads = useQuietThreadShells();
   const { handleNewThread } = useHandleNewThread();
   const pendingValue = useRef<string | null>(null);
 

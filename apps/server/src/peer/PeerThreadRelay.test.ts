@@ -2,6 +2,7 @@ import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import {
   EnvironmentId,
   EventId,
+  type OrchestrationV2DomainEvent,
   type OrchestrationV2StoredEvent,
   OrchestrationV2ThreadStreamItem,
   OrchestrationV2TurnItem,
@@ -67,27 +68,34 @@ const archived = (sequence: number): OrchestrationV2StoredEvent => ({
  * B, serving one thread to its links: `live` feeds the thread's live events, and `closed`
  * completes when B's stream of them is torn down.
  */
-const serveBox = Effect.gen(function* () {
-  const live = yield* Queue.unbounded<OrchestrationV2StoredEvent, Cause.Done>();
-  const closed = yield* Deferred.make<void>();
-  const threads = Layer.mock(ThreadManagement.ThreadManagementService)({
-    getThreadShell: (threadId) => Effect.succeed(threadId === boxThread ? boxShell : null),
-    ensureLegacyTranscript: () => Effect.void,
-    getThreadSnapshotWindow: () =>
-      Effect.succeed({ snapshotSequence: 7, projection: boxProjection } as never),
-    streamStoredEventsFrom: () =>
-      Stream.fromQueue(live).pipe(Stream.ensuring(Deferred.succeed(closed, undefined))),
-    getThreadHistoryPage: (_threadId, cursor) =>
-      Effect.succeed({ snapshotSequence: 7, items: [], hasMoreHistory: false, nextCursor: cursor }),
-    getTurnItem: () => Effect.succeed({ item: null }),
+const serveBoxWithRoutes = <E, R>(routes: Layer.Layer<never, E, R>) =>
+  Effect.gen(function* () {
+    const live = yield* Queue.unbounded<OrchestrationV2StoredEvent, Cause.Done>();
+    const closed = yield* Deferred.make<void>();
+    const threads = Layer.mock(ThreadManagement.ThreadManagementService)({
+      getThreadShell: (threadId) => Effect.succeed(threadId === boxThread ? boxShell : null),
+      ensureLegacyTranscript: () => Effect.void,
+      getThreadSnapshotWindow: () =>
+        Effect.succeed({ snapshotSequence: 7, projection: boxProjection } as never),
+      streamStoredEventsFrom: () =>
+        Stream.fromQueue(live).pipe(Stream.ensuring(Deferred.succeed(closed, undefined))),
+      getThreadHistoryPage: (_threadId, cursor) =>
+        Effect.succeed({
+          snapshotSequence: 7,
+          items: [],
+          hasMoreHistory: false,
+          nextCursor: cursor,
+        }),
+      getTurnItem: () => Effect.succeed({ item: null }),
+    });
+    const peer = yield* servePeer(box, Layer.empty, Layer.merge(LinkThreadHttp.layer, routes)).pipe(
+      Effect.provide(
+        Layer.merge(threads, Layer.mock(OrchestrationEventStore.OrchestrationEventStore)({})),
+      ),
+    );
+    return { ...peer, live, closed };
   });
-  const peer = yield* servePeer(box, Layer.empty, LinkThreadHttp.layer).pipe(
-    Effect.provide(
-      Layer.merge(threads, Layer.mock(OrchestrationEventStore.OrchestrationEventStore)({})),
-    ),
-  );
-  return { ...peer, live, closed };
-});
+const serveBox = serveBoxWithRoutes(Layer.empty);
 
 /** A, holding the link and relaying B's threads to its own clients. */
 const makeLaptop = Effect.gen(function* () {
@@ -428,4 +436,86 @@ it.effect(
         expect(historyUrl).toContain("compactIds=1");
       }),
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("streams linked text ticks as text-delta when the client opts in", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const now = DateTime.makeUnsafe("2026-10-05T00:00:00.000Z");
+      const later = DateTime.makeUnsafe("2026-10-05T00:00:01.000Z");
+      const prefix = "Linked thread streams this sentence. ".repeat(40);
+      const chunk = " and then a short tail";
+      const replyEvent = (id: string, text: string, updatedAt: DateTime.Utc) =>
+        decodeTurnItem({
+          id: "item:peer-stream-1",
+          threadId: boxThread,
+          runId: null,
+          nodeId: null,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: 1,
+          type: "assistant_message",
+          status: "running",
+          title: null,
+          messageId: "msg:peer-stream-1",
+          text,
+          streaming: true,
+          startedAt: now,
+          completedAt: null,
+          updatedAt,
+        }).pipe(
+          Effect.map((payload): OrchestrationV2DomainEvent => ({
+            id: EventId.make(id),
+            type: "turn-item.updated",
+            threadId: boxThread,
+            occurredAt: updatedAt,
+            payload,
+          })),
+        );
+      const seenUrls = yield* Ref.make<ReadonlyArray<string>>([]);
+      const recordUrls = HttpRouter.middleware(
+        (httpEffect) =>
+          Effect.flatMap(HttpServerRequest.HttpServerRequest, (request) =>
+            Ref.update(seenUrls, (urls) => [...urls, request.url]).pipe(Effect.andThen(httpEffect)),
+          ),
+        { global: true },
+      );
+      const b = yield* serveBoxWithRoutes(recordUrls);
+      let sequence = 7;
+      const publish = (event: OrchestrationV2DomainEvent) =>
+        Queue.offer(b.live, { sequence: ++sequence, commandId: null, event });
+      const a = yield* makeLaptop;
+      yield* linkTo(a.links, b, "read-only");
+      const received = yield* Queue.unbounded<OrchestrationV2ThreadStreamItem>();
+      const sub = yield* a.relay
+        .subscribe({ ...input, acceptTextDeltas: true, acceptCompactItemBodies: true })
+        .pipe(
+          Stream.runForEach((item) => Queue.offer(received, item)),
+          Effect.forkScoped,
+        );
+      expect((yield* Queue.take(received)).kind).toBe("snapshot");
+      yield* publish(yield* replyEvent("event:stream-1", prefix, now));
+      yield* publish(archived(9).event);
+      yield* Queue.take(received);
+      yield* Queue.take(received);
+      yield* publish(yield* replyEvent("event:stream-2", `${prefix}${chunk}`, later));
+      yield* publish(archived(11).event);
+      const deltaTick = yield* Queue.take(received);
+      yield* Fiber.interrupt(sub);
+
+      const streamUrl = (yield* Ref.get(seenUrls)).find((url) =>
+        url.startsWith(PEER_LINK_THREAD_STREAM_ROUTE),
+      );
+      expect(streamUrl).toContain("textDeltas=1");
+      expect(streamUrl).toContain("compactItemBodies=1");
+      expect(deltaTick).toMatchObject({
+        kind: "text-delta",
+        target: "turn-item",
+        offset: prefix.length,
+        chunk,
+      });
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

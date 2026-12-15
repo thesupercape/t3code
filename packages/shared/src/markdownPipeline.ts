@@ -21,7 +21,7 @@ import { remarkCodexDirectives } from "./codexMarkdownDirectives.ts";
 import { absoluteFilePathMatches } from "./markdownLinks.ts";
 import { remarkEndAutolinksAtScriptPunctuation } from "./markdownScriptPunctuationAutolinks.ts";
 import { parseThreadLinkHref } from "./threadLinks.ts";
-import { isWindowsAbsolutePath } from "./path.ts";
+import { isWindowsAbsolutePath, isWindowsDrivePath } from "./path.ts";
 import {
   CHAT_MARKDOWN_SANITIZE_SCHEMA,
   chatMarkdownImageSource,
@@ -399,7 +399,15 @@ function remarkLinkAbsoluteFilePaths(): Transformer<Root> {
         let offset = 0;
         for (const { index, path } of absoluteFilePathMatches(child.value)) {
           if (index > offset) parts.push({ type: "text", value: child.value.slice(offset, index) });
-          parts.push({ type: "link", url: path, children: [{ type: "text", value: path }] });
+          parts.push({
+            type: "link",
+            url: path,
+            children: [{ type: "text", value: path }],
+            // Chat keeps a prose `C:\x` as text on a host that cannot open drive paths.
+            ...(isWindowsDrivePath(path)
+              ? { data: { hProperties: { dataBareDrivePath: "" } } }
+              : {}),
+          });
           offset = index + path.length;
         }
         if (offset === 0) return [child];
@@ -509,8 +517,7 @@ export function remarkAssistantInsights(this: Processor) {
           node.type === "code" ||
           node.type === "html" ||
           (node.type === "inlineCode" && node.position?.start.line !== node.position?.end.line);
-        if (code || node.type === "list" || node.type === "blockquote")
-          protectedRanges.push({ start, end, code });
+        if (code || node.type === "blockquote") protectedRanges.push({ start, end, code });
       }
       if ("children" in node) node.children.forEach(inspect);
     };
@@ -591,6 +598,8 @@ interface ImageSourceNode {
  * Collect the fallback and every theme variant so images are available to all viewers.
  */
 export function chatMarkdownImageSources(markdown: string): Array<string> {
+  // Every image starts as `![` or raw HTML; no plugin in this pipeline synthesizes one.
+  if (!markdown.includes("!") && !markdown.includes("<")) return [];
   const sources: Array<string> = [];
   const visit = (node: ImageSourceNode) => {
     if (node.type === "element" && node.tagName === "img") {

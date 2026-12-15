@@ -1340,6 +1340,7 @@ describe("ClaudeAdapterV2 provider installation gate", () => {
         random: yield* SecureRandom.SecureRandom,
         idAllocator: yield* IdAllocator.IdAllocatorV2,
         installationGate: ProviderInstallationGate.ProviderInstallationGate.of({
+          setInstallationResolver: () => Effect.void,
           execute: (gatedInstanceId, effect) =>
             Effect.sync(() => log.push(`enter ${gatedInstanceId}`)).pipe(
               Effect.andThen(effect),
@@ -3283,6 +3284,7 @@ describe("ClaudeAdapterV2 background compaction", () => {
           providerThread,
           modelSelection: CLAUDE_TEST_MODEL_SELECTION,
         });
+        assert.isNotNull(prepared);
         const applyInput = {
           providerThread: {
             ...providerThread,

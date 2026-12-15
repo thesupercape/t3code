@@ -7,8 +7,8 @@ import { resolveNightlyConflict } from "./t3-nightly-resolver.mjs";
 
 export const nightlyLabel = "com.christinesmith.t3-nightly-sync";
 const legacyBranch = "christine/t3-3669-mac-20261028";
-const combinedBranch = "christine/guarded-continuations-sol";
-const combinedBase = "ea85913573b7349862f6f24904dd0163fc3d7a29";
+const combinedBranch = "christine/live-20261215";
+const combinedBase = "dc3d51bdd27c635ad8b30e64d3f8216425689f84";
 const trailer = "Otis-Task: agenda-task:751f84838c97405894f13c970a219c93";
 const controls = [
   "t3-nightly-sync.mjs",
@@ -141,7 +141,7 @@ export function validateMacConfig(config) {
     !Array.isArray(config.focusedTests) ||
     config.focusedTests.length === 0 ||
     config.focusedTests.some(
-      (file) => !/^[\w./-]+\.test\.[jt]sx?$/.test(file) || file.includes(".."),
+      (file) => !/^[\w./-]+\.(?:test|story)\.[jt]sx?$/.test(file) || file.includes(".."),
     )
   )
     throw Error("Explicit focused test files are required.");

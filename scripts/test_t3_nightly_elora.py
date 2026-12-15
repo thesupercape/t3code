@@ -15,6 +15,16 @@ spec.loader.exec_module(host)
 
 
 class EloraNightlyTests(unittest.TestCase):
+    def test_install_window_in_central_time(self):
+        for month in (6, 12):
+            for hour, minute, held in [(5, 54, False), (5, 55, True), (6, 0, True), (9, 59, True), (10, 0, False)]:
+                now = host.datetime(2026, month, 15, hour + 1, minute, tzinfo=host.ZoneInfo("America/New_York"))
+                if held:
+                    with self.assertRaises(host.QuietHold):
+                        host.check_install_time(now)
+                else:
+                    host.check_install_time(now)
+
     def test_nightly_requires_exact_hostname_home_and_account_at_both_entry_points(self):
         home = Path("/Users/christinesmith")
         current = dict(hostname="Elora-Mavis.local", home=str(home))

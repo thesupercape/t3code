@@ -43,7 +43,7 @@ async function scenario(kind, review) {
     ...(isolated
       ? {
           repository: "/Users/christinesmith/Developer/t3code/.git",
-          branch: "christine/guarded-continuations-sol",
+          branch: "christine/live-20261215",
           deployTarget: "elora",
         }
       : {}),
@@ -125,7 +125,7 @@ async function scenario(kind, review) {
         !args.includes("--error-unmatch") &&
         ![
           "29daa650819f8f1f7ca0f74e8cb3e8abb1f6b3c9",
-          "ea85913573b7349862f6f24904dd0163fc3d7a29",
+          "dc3d51bdd27c635ad8b30e64d3f8216425689f84",
         ].includes(args[2])
       ) {
         const result = review.run(args);
@@ -155,7 +155,7 @@ async function scenario(kind, review) {
           return { code: merging ? 0 : 1, text: merging ? "3".repeat(40) : "" };
         return ok(args.at(-1) === "refs/remotes/upstream/main" ? "3".repeat(40) : head);
       }
-      if (args[0] === "merge-base" && args[2] === "ea85913573b7349862f6f24904dd0163fc3d7a29")
+      if (args[0] === "merge-base" && args[2] === "dc3d51bdd27c635ad8b30e64d3f8216425689f84")
         return ok();
       if (isolated && args[0] === "merge-base" && args[2] !== "3".repeat(40)) return ok();
       if (args[0] === "merge-base")
@@ -597,7 +597,7 @@ NodeTest.test(
     const text = nightlyPlist(
       {
         repository: "/Users/christinesmith/Developer/t3code/.git",
-        branch: "christine/guarded-continuations-sol",
+        branch: "christine/live-20261215",
         node: "/node",
         vp: "/vp",
         artifactRoot: "/private",
@@ -607,7 +607,7 @@ NodeTest.test(
     NodeAssert.match(text, /<integer>3<\/integer>.*<integer>30<\/integer>/s);
     NodeAssert.match(text, /refs\/heads\//);
     NodeAssert.match(text, /scripts\/t3-nightly-macos-lock\.py/);
-    NodeAssert.match(text, /christine\/guarded-continuations-sol<\/string>/);
+    NodeAssert.match(text, /christine\/live-20261215<\/string>/);
     NodeAssert.match(text, /<key>ProcessType<\/key><string>Background<\/string>/);
     NodeAssert.match(text, /<key>Nice<\/key><integer>19<\/integer>/);
     NodeAssert.match(text, /\.cargo\/bin/);
@@ -914,7 +914,7 @@ NodeTest.test(
     ]) {
       await t.test(name, async () => {
         git("checkout", "--detach", "--force", base);
-        git("update-ref", "refs/heads/christine/guarded-continuations-sol", base);
+        git("update-ref", "refs/heads/christine/live-20261215", base);
         git("update-ref", "refs/remotes/upstream/main", fetched);
         git("update-ref", ref, commit);
         const { result, commands } = await scenario("elora-reviewed", {

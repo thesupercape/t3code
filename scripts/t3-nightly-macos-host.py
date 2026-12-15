@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Fixed no-model host operations for the macOS nightly controller."""
 from contextlib import closing
+from datetime import datetime
+from zoneinfo import ZoneInfo
 import hashlib
 import http.client
 import importlib.util
@@ -530,7 +532,14 @@ def built_features(host, app):
                                str(Path(app) / "Contents/Resources/app.asar")]))
 
 
+def check_install_time(now=None):
+    central = (now or datetime.now(ZoneInfo("America/Chicago"))).astimezone(ZoneInfo("America/Chicago"))
+    if 6 <= central.hour < 10 or (central.hour == 5 and central.minute >= 55):
+        raise QuietHold("Waiting until 10 AM Central to install T3")
+
+
 def before_install(host, folder, commit, app):
+    check_install_time()
     state = quiet(host)
     current = gate(host, folder)
     guard.require(current["state"]["activeRuns"] == 0, "active run appeared during quiet admission")
@@ -554,6 +563,7 @@ def desktop_asar(host):
 
 
 def strict_gate(host, folder):
+    check_install_time()
     baseline = json.loads(guard.private_file(folder / "quiet-baseline.json").read_text())
     state = quiet(host)
     if state["pendingDigest"] != baseline["pendingDigest"]:

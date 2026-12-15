@@ -68,7 +68,7 @@ export const ForkButton = memo(function ForkButton(props: {
         : { environmentId: threadRef.environmentId, threadId: projectedItem.sourceThreadId },
     [threadRef, projectedItem.sourceThreadId],
   );
-  const canFork = useAtomValue(environmentThreadDetails.threadAtom(sourceRef), (scoped) => {
+  const canFork = useAtomValue(environmentThreadDetails.quietThreadAtom(sourceRef), (scoped) => {
     if (scoped === null) return false;
     const support = resolveV2ItemSupport(scoped.projection, projectedItem.sourceItemId);
     return canForkProjectedAssistantItem({

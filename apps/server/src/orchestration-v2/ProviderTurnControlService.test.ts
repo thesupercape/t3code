@@ -132,6 +132,12 @@ function layerProjectionStore(
   return Layer.succeed(
     ProjectionStore.ProjectionStoreV2,
     ProjectionStore.ProjectionStoreV2.of({
+      applyStoredEvents: () => Effect.die("unused applyStoredEvents"),
+      getPendingHandoffSnapshot: () => Effect.die("unused getPendingHandoffSnapshot"),
+      findWelcomeThreadId: () => Effect.die("unused findWelcomeThreadId"),
+      getLiveSessionCwds: () => Effect.die("unused getLiveSessionCwds"),
+      getCheckpointScopeCwds: () => Effect.die("unused getCheckpointScopeCwds"),
+
       apply: () => Effect.void,
       getLimitRecoveryCandidates: () => Effect.die("unused getLimitRecoveryCandidates"),
       getLimitRecoveryWakeAt: () => Effect.die("unused getLimitRecoveryWakeAt"),

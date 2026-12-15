@@ -45,6 +45,20 @@ const macForkNames = new Map([
   [55, "ApprovalResponseDeliveries"],
 ]);
 
+export function recognizedForkHistory(
+  history: ReadonlyArray<{ readonly id: number; readonly name: string }>,
+) {
+  if (
+    !history.some((row) => row.id === 41 && row.name === "Workers") ||
+    !history.some((row) => row.id === 42 && row.name === "AuthSessionClientConnection") ||
+    history.some((row) => row.id > 55)
+  )
+    return undefined;
+  return [windowsForkNames, macForkNames].find((names) =>
+    history.every((row) => !names.has(row.id) || names.get(row.id) === row.name),
+  );
+}
+
 const prerequisites = [
   [41, "AuthSessionClientConnection", AuthSessionClientConnection],
   [42, "ProjectionThreadLinkedPullRequest", LinkedPullRequest],
@@ -71,17 +85,11 @@ export const reconcileForkMigrations = Effect.fn("reconcileForkMigrations")(func
         SELECT migration_id, name FROM effect_sql_migrations ORDER BY migration_id
       `;
       if (!history.some((row) => row.migration_id === 41 && row.name === "Workers")) return [];
-      const forkNames = [windowsForkNames, macForkNames].find((names) =>
-        history.every(
-          (row) => !names.has(row.migration_id) || names.get(row.migration_id) === row.name,
-        ),
+      const forkNames = recognizedForkHistory(
+        history.map((row) => ({ id: row.migration_id, name: row.name })),
       );
       if (
         forkNames === undefined ||
-        history.some((row) => row.migration_id > 55) ||
-        !history.some(
-          (row) => row.migration_id === 42 && row.name === "AuthSessionClientConnection",
-        ) ||
         tables.some((table) => table.name === "orchestration_v2_events")
       ) {
         return yield* new Migrator.MigrationError({
