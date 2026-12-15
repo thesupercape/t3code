@@ -136,8 +136,10 @@ describe("buildOrlaClientRailItems", () => {
       }),
 
       // HT ITA: 1 running chat in main section + 1 settled chat in nested Payables child section
-      makeThread("ita-running", "sec-ita", {
+      makeThread("mcp:launch:ita-running", "sec-ita", {
         title: "IT Ally Nov close",
+        source: { createdBy: "agent" },
+        lineage: { parentThreadId: ORLA_THREAD_ID, relationshipToParent: "child" },
         runtime: { status: "running" },
         updatedAt: "2026-12-13T15:40:00.000Z",
       }),
@@ -199,7 +201,7 @@ describe("buildOrlaClientRailItems", () => {
     expect(ita.connectReviewCount).toBe(3);
     expect(ita.childSectionNames).toEqual(["Payables"]);
     expect(ita.threads.map((t) => [t.threadId, t.childSectionName, t.status.kind])).toEqual([
-      ["ita-running", null, "running"],
+      ["mcp:launch:ita-running", null, "running"],
       ["ita-ap-settled", "Payables", "settled"],
     ]);
 

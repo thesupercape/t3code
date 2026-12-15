@@ -408,11 +408,12 @@ describe("waiting on you", () => {
     };
     for (const section of ["ita", "bsl", "unsorted"]) {
       const header = container.querySelector(`[data-project-section="${section}"] > div`)!;
-      const nameButton = header.querySelector("[data-sidebar-row]")!;
+      const count = header.querySelector("[data-waiting-mark]")!;
+      const nameButton = count.closest("button")!;
       separate([...header.children]);
       separate([...nameButton.children]);
       const box = nameButton.getBoundingClientRect();
-      const mark = nameButton.querySelector("[data-waiting-mark]")!.getBoundingClientRect();
+      const mark = count.getBoundingClientRect();
       expect(mark.width).toBeGreaterThan(0);
       expect(mark.right).toBeLessThanOrEqual(box.right);
     }

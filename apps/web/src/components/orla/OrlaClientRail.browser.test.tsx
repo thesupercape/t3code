@@ -1,4 +1,10 @@
-import { EnvironmentId, ProjectId, ThreadId, type ScopedThreadRef } from "@t3tools/contracts";
+import {
+  ORLA_THREAD_ID,
+  EnvironmentId,
+  ProjectId,
+  ThreadId,
+  type ScopedThreadRef,
+} from "@t3tools/contracts";
 import { expect, it } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import "../../index.css";
@@ -27,10 +33,12 @@ const PROJECTS: OrlaRailProjectInput[] = [
 const THREADS: OrlaRailThreadInput[] = [
   {
     environmentId: ENV,
-    id: ThreadId.make("thread-ita-1"),
+    id: ThreadId.make("mcp:launch:ita"),
     projectId: PROJ,
     sectionId: "sec-ita",
     title: "IT Ally November bank feed review",
+    source: { createdBy: "agent" },
+    lineage: { parentThreadId: ORLA_THREAD_ID, relationshipToParent: "child" },
     createdAt: "2026-12-13T14:00:00.000Z",
     updatedAt: "2026-12-13T15:50:00.000Z",
     archivedAt: null,
@@ -140,7 +148,9 @@ it("renders the desktop right-hand rail, filters, expands a client drawer, jumps
 
   // Clicking a chat row jumps directly to that thread.
   await userEvent.click(screen.getByText("IT Ally November bank feed review"));
-  expect(openedThreads).toEqual([{ environmentId: ENV, threadId: ThreadId.make("thread-ita-1") }]);
+  expect(openedThreads).toEqual([
+    { environmentId: ENV, threadId: ThreadId.make("mcp:launch:ita") },
+  ]);
 });
 
 it("collapses behind a clean purple toggle pill at phone width (Pixel 11 Pro) and opens on tap", async () => {
