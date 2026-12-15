@@ -164,6 +164,61 @@ def read_database(path):
     return closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True))
 
 
+def inactive_deck_views(home, observed, now):
+    """The walkthrough/display and helper do not load the dashboard microphone.
+    Require a current native receipt AND capture report for each running window.
+    """
+    def fresh(at):
+        return type(at) in (float, int) and 0 <= now - at <= 35
+
+    exe = "/Applications/CodexDeck.app/Contents/MacOS/CodexDeck"
+    try:
+        version = observed["version"]
+        if not isinstance(version, str) or not version:
+            return False
+        required = {}
+        for name, paths in (("page", {"/walkthrough": "walkthrough", "/display": "display"}),
+                            ("helper", {"/next-step": "helper"})):
+            receipt = json.loads((home / f".codexdeck/native-{name}-version.json").read_text())
+            proc, page = receipt["process"], receipt["page"]
+            if (not fresh(receipt["observed_at"]) or proc["executable"] != exe
+                    or proc["bundle"] != "com.christine.codexdeck.dashboard"
+                    or page["ready"] != "complete" or page["version"] != version
+                    or type(proc["pid"]) is not int or proc["pid"] <= 0):
+                return False
+            required[proc["pid"]] = paths[page["page"]]
+        if len(required) != 2:
+            return False
+        processes = command(["/bin/ps", "-U", home.name, "-o", "pid=,comm="])
+        live = {int(pid) for pid, path in (line.split(None, 1) for line in processes.splitlines())
+                if path == exe}
+        if live != required.keys():
+            return False
+        seen = set()
+        draft = False
+        for row in observed["pages"]:
+            path = row["page"]
+            if not fresh(row["at"]):
+                continue
+            if path == "/":
+                return False
+            if not path.startswith("/_deck_restart/"):
+                continue
+            surface = path.split("/")[2]
+            if (surface not in required.values() or surface in seen or
+                    row["have"] not in (version + ":clear-off", version + ":draft-off")):
+                return False
+            seen.add(surface)
+            draft |= row["have"] == version + ":draft-off"
+        if seen != set(required.values()):
+            return False
+        if draft:
+            raise QuietHold("a Deck draft or dialog is open")
+        return True
+    except (OSError, ValueError, TypeError, KeyError, IndexError, AttributeError, subprocess.SubprocessError):
+        return False
+
+
 def deck_listener_quiet(home):
     with read_database(home / ".codexdeck/deck.db") as db:
         row = db.execute("SELECT value FROM meta WHERE key='native_listener'").fetchone()
@@ -173,19 +228,20 @@ def deck_listener_quiet(home):
     if state == "call" or listener.get("call") is True:
         raise QuietHold("a Deck call is in progress")
     at = listener.get("at")
-    # The Deck expires native listener heartbeats after 35 seconds.
-    guard.require(type(at) in (int, float) and 0 <= time.time() - at <= 35,
-                  "Deck listener heartbeat unavailable or stale")
     if state == "hearing" or listener.get("hearing") is True:
         raise QuietHold("the Deck is hearing speech")
     guard.require(state in ("listening", "paused"), "Deck listener has not confirmed listening or paused")
-
-    # The dashboard can report active capture between native listener heartbeats.
+    observed = None
     try:
         with urllib.request.urlopen("http://127.0.0.1:8787/versionz?seen=1", timeout=2) as response:
             observed = json.load(response)
     except (OSError, ValueError, http.client.HTTPException):
-        return
+        pass
+    now = time.time()
+    if not (type(at) in (int, float) and 0 <= now - at <= 35):
+        guard.require(state == "paused" and type(at) in (int, float) and at < now - 35
+                      and inactive_deck_views(home, observed, now),
+                      "Deck listener heartbeat unavailable or stale")
     if not isinstance(observed, dict) or not isinstance(observed.get("pages"), list):
         return
     version = observed.get("version")

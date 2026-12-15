@@ -613,10 +613,35 @@ export const layer = Layer.effect(
     // Checked at fire time too: rows saved before this fallback, or whose folder has
     // since changed, still carry a worktree strategy.
     const resolveWorkspaceStrategy = Effect.fn("ScheduledTaskService.resolveWorkspaceStrategy")(
-      function* (projectId: ProjectId, strategy: ScheduledTask["workspaceStrategy"]) {
+      function* (
+        projectId: ProjectId,
+        strategy: ScheduledTask["workspaceStrategy"],
+        source: ScheduledTask["creationSource"] | undefined,
+      ) {
         if (strategy.type !== "worktree") return strategy;
         if (yield* managedFolders.isScratchProject(projectId)) return { type: "root" } as const;
         if ((strategy.repositories ?? []).length > 0) return strategy;
+        // The Workroom has no origin. MCP picked the alphabetically first remote,
+        // an obsolete backup, for its default. Keep isolated, freshly fetched worktrees.
+        if (
+          source === "mcp" &&
+          strategy.baseRef === "nas/main" &&
+          strategy.startFromOrigin === true &&
+          strategy.branch === undefined
+        ) {
+          const [project] = yield* sql<{ readonly workspace_root: string }>`
+            SELECT workspace_root FROM projection_projects
+            WHERE project_id = ${projectId} AND deleted_at IS NULL
+          `.pipe(
+            NodeSqliteClient.readOnly,
+            Effect.mapError((cause) =>
+              taskError("Could not check the schedule project.", { cause }),
+            ),
+          );
+          if (project?.workspace_root === "/Users/christinesmith/Codex_Workroom") {
+            return { ...strategy, baseRef: "shared/shared-workspace" };
+          }
+        }
         if (!(yield* threadLaunch.isNonGitProject(projectId))) return strategy;
         const resolved = yield* threadLaunch
           .resolveClientWorkspaceStrategy({ projectId, workspaceStrategy: strategy })
@@ -1665,7 +1690,11 @@ export const layer = Layer.effect(
         const result =
           boundThreadId === null
             ? yield* Effect.exit(
-                resolveWorkspaceStrategy(active.projectId, active.workspaceStrategy).pipe(
+                resolveWorkspaceStrategy(
+                  active.projectId,
+                  active.workspaceStrategy,
+                  active.creationSource,
+                ).pipe(
                   Effect.flatMap((workspaceStrategy) =>
                     threadLaunch.launch({
                       commandId,
@@ -2261,6 +2290,7 @@ export const layer = Layer.effect(
       const workspaceStrategy = yield* resolveWorkspaceStrategy(
         input.projectId,
         input.workspaceStrategy,
+        input.creationSource,
       );
       const scheduleUnchanged =
         existingTask !== null &&

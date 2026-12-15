@@ -185,6 +185,33 @@ class EloraNightlyTests(unittest.TestCase):
                         else:
                             self.assertTrue(host.quiet(settings)["admitted"])
 
+    def test_stale_paused_dashboard_requires_both_live_non_capture_views(self):
+        exe = "/Applications/CodexDeck.app/Contents/MacOS/CodexDeck"
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            (home / ".codexdeck").mkdir()
+            for name, path, pid in (("page", "/walkthrough", 42), ("helper", "/next-step", 43)):
+                (home / f".codexdeck/native-{name}-version.json").write_text(json.dumps({
+                    "observed_at": 990, "process": {"pid": pid, "executable": exe,
+                    "bundle": "com.christine.codexdeck.dashboard"},
+                    "page": {"page": path, "version": "v1", "ready": "complete"}}))
+            def page(surface, have="v1:clear-off", at=990):
+                return dict(page=f"/_deck_restart/{surface}/view", at=at, have=have)
+            def check(*pages):
+                return host.inactive_deck_views(home, {"version": "v1", "pages": pages}, 1000)
+            walk, helper = page("walkthrough"), page("helper")
+            with patch.object(host, "command", return_value=f"42 {exe}\n43 {exe}") as ps:
+                self.assertTrue(check(walk, helper))
+                self.assertFalse(check(walk))
+                self.assertFalse(check(walk, helper, page("dashboard", "v1:clear-busy")))
+                self.assertFalse(check(walk, page("helper", at=900)))
+                self.assertFalse(check(walk, page("helper", "old:clear-off")))
+                self.assertFalse(check(walk, page("helper", "v1:clear-unknown")))
+                with self.assertRaisesRegex(host.QuietHold, "draft"):
+                    check(page("walkthrough", "v1:draft-off"), helper)
+                ps.return_value += f"\n44 {exe}"
+                self.assertFalse(check(walk, helper))
+
     def test_capture_pins_desktop_settings_and_process_across_candidate_changes(self):
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp).resolve()
