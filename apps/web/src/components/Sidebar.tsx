@@ -3133,11 +3133,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             droppableContainers: args.droppableContainers.filter((container) => {
               const target = resolveProjectSectionDrop(String(container.id), sectionDrag.project);
               return (
-                target?.sectionId !== sectionDrag.sectionId &&
-                sections.some(
-                  (s) =>
-                    s.id === target?.sectionId && s.parentSectionId === active?.parentSectionId,
-                )
+                target !== null &&
+                target.sectionId !== sectionDrag.sectionId &&
+                (target.sectionId === null ||
+                  sections.some(
+                    (s) =>
+                      s.id === target.sectionId && s.parentSectionId === active?.parentSectionId,
+                  ))
               );
             }),
           });
@@ -3181,7 +3183,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       const target = event.over
         ? resolveProjectSectionDrop(String(event.over.id), sectionDrag.project)
         : null;
-      if (project && target?.sectionId && canUpdateSections(sectionDrag.project)) {
+      if (project && target && canUpdateSections(sectionDrag.project)) {
         const threads = searchableThreads.filter(
           (t) => t.environmentId === project.environmentId && t.projectId === project.id,
         );

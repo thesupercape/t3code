@@ -132,6 +132,9 @@ describe("project section management", () => {
         "text-sidebar-muted-foreground",
       );
     };
+    await expect
+      .element(screen.getByRole("button", { name: /^(Expand|Collapse) Unsorted section$/ }))
+      .not.toBeInTheDocument();
     await expectEmphasized("Parent");
     await expectMuted("Read");
     await userEvent.click(screen.getByRole("button", { name: "Expand Parent section" }));
@@ -248,10 +251,18 @@ describe("project section management", () => {
       record.mock.lastCall?.[0].find((section: ProjectSection) => section.name === "Client A")
         ?.collapsed,
     ).toBe(true);
-    await userEvent.click(screen.getByRole("button", { name: "Unsorted section", exact: true }));
+    const unsortedToggle = screen.getByRole("button", { name: "Collapse Unsorted section" });
+    const titleRow = screen
+      .getByRole("button", { name: "Manage Workroom project" })
+      .element().parentElement!;
+    expect(titleRow).toContainElement(unsortedToggle.element());
+    expect(unsortedToggle.element().textContent).toMatch(/Unsorted\s*1/);
+    await userEvent.click(unsortedToggle);
     expect(record.mock.lastCall?.[1]).toBe(true);
     await expect.element(screen.getByText("Client work", { exact: true })).not.toBeInTheDocument();
-    await userEvent.click(screen.getByRole("button", { name: "Unsorted section", exact: true }));
+    const expandUnsorted = screen.getByRole("button", { name: "Expand Unsorted section" });
+    await expect.element(expandUnsorted).toHaveAttribute("aria-expanded", "false");
+    await userEvent.click(expandUnsorted);
     await expect.element(screen.getByText("Client work", { exact: true })).toBeVisible();
     await userEvent.hover(screen.getByRole("button", { name: "Client C section", exact: true }));
     await userEvent.click(screen.getByRole("button", { name: "Manage Client C section" }));

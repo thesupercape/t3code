@@ -61,15 +61,14 @@ export function sortProjectSections(
 export function pinProjectSection(
   displayed: readonly ProjectSection[],
   activeId: string,
-  overId: string,
+  overId: string | null,
 ): readonly ProjectSection[] {
   const active = displayed.find((s) => s.id === activeId);
-  const over = displayed.find((s) => s.id === overId);
-  if (!active || !over || activeId === overId || active.parentSectionId !== over.parentSectionId)
-    return displayed;
+  if (!active) return displayed;
   const siblings = displayed.filter((s) => s.parentSectionId === active.parentSectionId);
   const from = siblings.indexOf(active);
-  const to = siblings.indexOf(over);
+  const to = overId === null ? 0 : siblings.findIndex((s) => s.id === overId);
+  if (to < 0 || from === to) return displayed;
   siblings.splice(from, 1);
   siblings.splice(to, 0, active);
   // Freeze the prefix so the dropped section keeps its exact position above automatic rows.
@@ -205,12 +204,12 @@ export function groupThreadsIntoSections<
     (bySection.get(thread.sectionId ?? "") ?? unsorted).push(thread);
   }
   return [
+    { id: null, name: "Unsorted", collapsed: unsortedCollapsed, threads: unsorted },
     ...orderedProjectSections(sections).map((section) => ({
       ...section,
       threads: sortSectionThreads(section, bySection.get(section.id)!),
     })),
-    { id: null, name: "Unsorted", collapsed: unsortedCollapsed, threads: unsorted },
-  ];
+  ] as const;
 }
 
 export function reorderProjectSection(

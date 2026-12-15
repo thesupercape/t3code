@@ -38,10 +38,14 @@ vi.mock("../state/use-orchestration-command", { spy: true });
 vi.mock("../state/server", async (original) => {
   const actual = await original<typeof import("../state/server")>();
   const { Atom } = await import("effect/reactivity");
+  const { compileResolvedKeybindingsConfig } = await import("@t3tools/shared/keybindings");
+  const keybindings = compileResolvedKeybindingsConfig([
+    { key: "mod+1", command: "thread.jump.1" },
+  ]);
   vi.spyOn(actual.serverEnvironment.upsertScheduledTask, "permissionAtom").mockImplementation(() =>
     Atom.make(true),
   );
-  return actual;
+  return { ...actual, primaryServerKeybindingsAtom: Atom.make(keybindings) };
 });
 vi.mock("../state/session", async (original) => ({
   ...(await original<typeof import("../state/session")>()),
@@ -266,15 +270,20 @@ describe("sidebar project sections", () => {
 
   it("saves dragged section order until reset", async () => {
     using stack = new DisposableStack();
+    using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
     const { ui, update, data } = await setupSectionSearch(stack);
     await using screen = await render(ui());
     const order = () =>
       [...screen.container.querySelectorAll("[data-project-section]")].map((node) =>
         node.getAttribute("data-project-section"),
       );
-    expect(order()).toEqual(["alpha", "zulu", "unsorted"]);
+    expect(order()).toEqual(["unsorted", "alpha", "zulu"]);
+    await userEvent.keyboard("{Control>}1{/Control}");
+    await vi.waitFor(() =>
+      expect(screen.router!.state.location.pathname).toBe("/environment-test/unsorted"),
+    );
     const source = screen.getByRole("button", { name: "Zulu section", exact: true }).element();
-    const target = screen.getByRole("button", { name: "Alpha section", exact: true }).element();
+    const target = screen.getByRole("button", { name: "Collapse Unsorted section" }).element();
     const a = source.getBoundingClientRect(),
       b = target.getBoundingClientRect();
     const pointer = (type: string, x: number, y: number) =>
@@ -310,12 +319,12 @@ describe("sidebar project sections", () => {
       ),
     );
     await screen.rerender(ui());
-    expect(order()).toEqual(["zulu", "alpha", "unsorted"]);
+    expect(order()).toEqual(["unsorted", "zulu", "alpha"]);
     await userEvent.click(screen.getByRole("button", { name: "Manage Workroom project" }));
     await userEvent.click(page.getByRole("menuitemradio", { name: "Alphabetical", exact: true }));
     await screen.rerender(ui());
     expect(data.project.sectionSortOrder).toBe("alphabetical");
-    expect(order()).toEqual(["zulu", "alpha", "unsorted"]);
+    expect(order()).toEqual(["unsorted", "zulu", "alpha"]);
     await userEvent.click(screen.getByRole("button", { name: "Manage Workroom project" }));
     await userEvent.click(page.getByRole("menuitem", { name: "Reset section order" }));
     await screen.rerender(ui());
@@ -323,7 +332,7 @@ describe("sidebar project sections", () => {
     expect(data.project.sections?.every((section) => section.sidebarOrder === undefined)).toBe(
       true,
     );
-    expect(order()).toEqual(["alpha", "zulu", "unsorted"]);
+    expect(order()).toEqual(["unsorted", "alpha", "zulu"]);
   });
 
   it("opens a section search result with Enter and preserves its saved collapse state", async () => {
@@ -996,58 +1005,39 @@ describe("sidebar project sections", () => {
         `[data-thread-item="${scopedThreadKey(scopeThreadRef(otherThreads[1]!.environmentId, otherThreads[1]!.id))}"]`,
       ),
     ).not.toBeNull();
-    const source = screen.container.querySelector<HTMLElement>(
-      `[data-thread-item="${scopedThreadKey(scopeThreadRef(environmentId, thread.id))}"] [data-sidebar-row]`,
-    )!;
-    expect(source).not.toBeNull();
-    const target = screen.getByRole("button", { name: "Payables section", exact: true }).element();
-    const sourceRect = source.getBoundingClientRect();
-    const targetRect = target.getBoundingClientRect();
-    const pointer = {
-      bubbles: true,
-      cancelable: true,
-      pointerId: 7,
-      pointerType: "mouse",
-      isPrimary: true,
-      button: 0,
-      buttons: 1,
+    const threadRow = (sectionId: string) =>
+      screen.container.querySelector<HTMLElement>(
+        `[data-project-section="${sectionId}"] [data-thread-item="${scopedThreadKey(scopeThreadRef(environmentId, thread.id))}"] [data-sidebar-row]`,
+      )!;
+    const drag = async (from: HTMLElement, to: Element) => {
+      const source = from.getBoundingClientRect();
+      const target = to.getBoundingClientRect();
+      const pointer = (type: string, x: number, y: number) =>
+        new PointerEvent(type, {
+          bubbles: true,
+          cancelable: true,
+          pointerId: 7,
+          pointerType: "mouse",
+          isPrimary: true,
+          button: 0,
+          buttons: type === "pointerup" ? 0 : 1,
+          clientX: x,
+          clientY: y,
+        });
+      const x = target.left + target.width / 2;
+      const y = target.top + target.height / 2;
+      await act(() =>
+        from.dispatchEvent(pointer("pointerdown", source.left + 30, source.top + 10)),
+      );
+      await act(() =>
+        document.dispatchEvent(pointer("pointermove", source.left + 30, source.top + 20)),
+      );
+      await act(() => document.dispatchEvent(pointer("pointermove", x, y)));
+      await act(() => document.dispatchEvent(pointer("pointerup", x, y)));
     };
-    await act(() =>
-      source.dispatchEvent(
-        new PointerEvent("pointerdown", {
-          ...pointer,
-          clientX: sourceRect.left + 30,
-          clientY: sourceRect.top + 10,
-        }),
-      ),
-    );
-    await act(() =>
-      document.dispatchEvent(
-        new PointerEvent("pointermove", {
-          ...pointer,
-          clientX: sourceRect.left + 30,
-          clientY: sourceRect.top + 20,
-        }),
-      ),
-    );
-    await act(() =>
-      document.dispatchEvent(
-        new PointerEvent("pointermove", {
-          ...pointer,
-          clientX: targetRect.left + 30,
-          clientY: targetRect.top + 10,
-        }),
-      ),
-    );
-    await act(() =>
-      document.dispatchEvent(
-        new PointerEvent("pointerup", {
-          ...pointer,
-          buttons: 0,
-          clientX: targetRect.left + 30,
-          clientY: targetRect.top + 10,
-        }),
-      ),
+    await drag(
+      threadRow("client-a"),
+      screen.getByRole("button", { name: "Payables section", exact: true }).element(),
     );
     await vi.waitFor(() =>
       expect(move).toHaveBeenCalledWith(
@@ -1063,10 +1053,20 @@ describe("sidebar project sections", () => {
       screen.container.querySelector('[data-project-section="payables"] [data-thread-item]'),
     ).not.toBeNull();
 
-    const row = screen.container.querySelector<HTMLElement>(
-      '[data-project-section="payables"] [data-thread-item] [data-sidebar-row]',
-    )!;
-    await userEvent.click(row, { button: "right" });
+    await drag(
+      threadRow("payables"),
+      screen.container.querySelector('[data-project-section="unsorted"]')!,
+    );
+    await vi.waitFor(() => expect(thread.sectionId).toBeNull());
+    vi.mocked(useQuietThreadShells).mockReturnValue([thread, ...otherThreads]);
+    await screen.rerender(ui());
+    expect(threadRow("unsorted")).not.toBeNull();
+
+    thread = { ...thread, sectionId: "payables" };
+    vi.mocked(useQuietThreadShells).mockReturnValue([thread, ...otherThreads]);
+    await screen.rerender(ui());
+    move.mockClear();
+    await userEvent.click(threadRow("payables"), { button: "right" });
     await userEvent.hover(page.getByRole("menuitem", { name: "Move to section", exact: true }));
     await userEvent.click(page.getByRole("menuitemradio", { name: "Unsorted", exact: true }));
     await vi.waitFor(() =>

@@ -128,7 +128,7 @@ describe("project sections", () => {
     expect(tagged.worktreePath).toBe("/infrastructure");
     expect(legacy.projectId).toBe("business-project");
   });
-  it("keeps the user's order and groups deleted or missing assignments into Unsorted last", () => {
+  it("keeps the user's order and groups deleted or missing assignments into Unsorted first", () => {
     const threads = [
       { id: "one", sectionId: "a" },
       { id: "two", sectionId: "deleted" },
@@ -136,17 +136,17 @@ describe("project sections", () => {
       { id: "four", sectionId: "b" },
     ];
     const grouped = groupThreadsIntoSections(sections, threads);
-    expect(groupThreadsIntoSections(sections, threads, true).at(-1)?.collapsed).toBe(true);
+    expect(groupThreadsIntoSections(sections, threads, true)[0].collapsed).toBe(true);
     expect(grouped.map(({ id, threads }) => [id, threads.map((thread) => thread.id)])).toEqual([
+      [null, ["two", "three"]],
       ["b", ["four"]],
       ["a", ["one"]],
-      [null, ["two", "three"]],
     ]);
     expect(
       groupThreadsIntoSections(
         sections.filter(({ id }) => id !== "a"),
         threads,
-      ).at(-1)?.threads,
+      )[0].threads,
     ).toEqual(threads.slice(0, 3));
   });
 
@@ -163,11 +163,11 @@ describe("project sections", () => {
     const reordered = reorderProjectSection(nested, "child", 1);
     expect(reordered.map((section) => section.id)).toEqual(["b", "a", "other-child", "child"]);
     expect(groupThreadsIntoSections(reordered, []).map((group) => group.id)).toEqual([
+      null,
       "b",
       "other-child",
       "child",
       "a",
-      null,
     ]);
   });
 
@@ -195,9 +195,9 @@ describe("project sections", () => {
       { id: "business", sectionId: "a", title: "Keep me" },
     ];
     const grouped = groupThreadsIntoSections(sourceSections, threads, false, true);
-    expect(grouped[0]?.threads).toEqual(threads);
-    expect(groupThreadsIntoSections(sourceSections, threads)[0]?.threads).toEqual(
-      grouped[0]?.threads,
+    expect(grouped[1]?.threads).toEqual(threads);
+    expect(groupThreadsIntoSections(sourceSections, threads)[1]?.threads).toEqual(
+      grouped[1]?.threads,
     );
     expect(threads[0]?.title).toBe("11/7 Handoff title");
     expect(threads[1]).toEqual({ id: "business", sectionId: "a", title: "Keep me" });
@@ -227,7 +227,7 @@ describe("project sections", () => {
       groupThreadsIntoSections(
         [{ id: "a", name: "HT ITA IT Ally", collapsed: false }],
         rows,
-      )[0]!.threads.map((t) => t.title),
+      )[1]!.threads.map((t) => t.title),
     ).toEqual([
       "11/8 Human fork",
       "11/8 LMR October Invoice Custom Reports",
@@ -253,14 +253,14 @@ describe("project sections", () => {
       status: "running",
     }));
     const order = (items: typeof rows) =>
-      groupThreadsIntoSections([section], items)[0]!.threads.map((t) => t.id);
+      groupThreadsIntoSections([section], items)[1]!.threads.map((t) => t.id);
     expect(order(rows)).toEqual(["third", "first", "second"]);
     const after = rows
       .toReversed()
       .map((t) => ({ ...t, status: "completed", updatedAt: "bulk-shutdown" }));
     expect(order(after)).toEqual(order(rows));
     expect(
-      groupThreadsIntoSections(JSON.parse(JSON.stringify([section])), after)[0]!.threads.map(
+      groupThreadsIntoSections(JSON.parse(JSON.stringify([section])), after)[1]!.threads.map(
         (t) => t.id,
       ),
     ).toEqual(order(rows));

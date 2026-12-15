@@ -1,4 +1,4 @@
-import { T } from "gt-react";
+import { T, useGT } from "gt-react";
 import { useNavigate } from "@tanstack/react-router";
 import { trackLocalActivity } from "../../lib/usageActivityTracker";
 import { useSpokenWaiting } from "../../state/spoken";
@@ -115,6 +115,8 @@ export interface SidebarProjectSectionsProps {
 function SectionGroup(props: {
   readonly project: ScopedProjectRef;
   readonly section: ProjectSection | null;
+  readonly renderProjectHeader?: (toggle: ReactNode) => ReactNode;
+  readonly showUnsortedToggle: boolean;
   readonly connectClient?: ConnectClient | null;
   readonly canUpdate: boolean;
   readonly count: number;
@@ -138,6 +140,7 @@ function SectionGroup(props: {
   readonly reveal?: object | null | undefined;
   readonly waitingReveal: object | null;
 }) {
+  const gt = useGT();
   const name = props.section?.name ?? "Unsorted";
   const collapsed = props.collapsed;
   const id = projectSectionDropId(props.project, props.section?.id ?? null);
@@ -157,6 +160,30 @@ function SectionGroup(props: {
     disabled: !props.canUpdate || props.section === null,
     data: { sectionDrag: { project: props.project, sectionId: props.section?.id } },
   });
+  const count = (
+    <span
+      data-waiting-mark={props.waiting > 0 || undefined}
+      className={cn(
+        "text-3xs tabular-nums",
+        props.waiting > 0 &&
+          "rounded-sm bg-warning/15 font-semibold text-warning-foreground ring-2 ring-warning/15",
+      )}
+    >
+      {props.waiting || props.count}
+    </span>
+  );
+  const newChat = props.onNewThread ? (
+    <div className="pb-1 pl-8">
+      <Button
+        size="xs"
+        variant="ghost-muted"
+        aria-label={`New chat in ${name}`}
+        onClick={props.onNewThread}
+      >
+        <PlusIcon aria-hidden /> New chat
+      </Button>
+    </div>
+  ) : null;
   return (
     <li
       ref={(node) => {
@@ -173,159 +200,173 @@ function SectionGroup(props: {
           : undefined
       }
       data-project-section={props.section?.id ?? "unsorted"}
-      className={cn("rounded-md pb-1", isOver && "bg-primary/10 ring-1 ring-primary/40")}
+      className={cn(
+        "rounded-md",
+        props.section && "pb-1",
+        isOver && "bg-primary/10 ring-1 ring-primary/40",
+      )}
     >
-      <div
-        ref={(node) => {
-          headerRef.current = node;
-          setDragNodeRef(node);
-        }}
-        className="group/section-header flex min-h-8 items-center gap-1 px-1"
-      >
-        <Button
-          size="icon-xs"
-          variant="ghost-muted"
-          aria-label={`${collapsed ? "Expand" : "Collapse"} ${name} section`}
-          aria-expanded={!collapsed}
-          onClick={props.onToggle}
-          disabled={!props.canUpdate}
-        >
-          <ChevronDownIcon
-            aria-hidden
-            className={cn("size-3 shrink-0", collapsed && "-rotate-90")}
-          />
-        </Button>
-        <button
-          {...(props.section && props.canUpdate ? attributes : undefined)}
-          {...listeners}
-          type="button"
-          data-sidebar-row={id}
-          aria-label={`${name} section`}
-          onClick={props.section ? props.onOpen : props.onToggle}
-          className="flex min-w-0 flex-1 items-center gap-1.5 rounded px-1 py-1 text-left text-xs font-medium text-sidebar-muted-foreground outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-        >
-          <span
-            data-section-unread={props.unread || undefined}
-            className={cn(
-              "min-w-0 flex-1 truncate",
-              props.unread && "font-semibold text-sidebar-foreground",
-            )}
-          >
-            {name}
-          </span>
-          <span
-            data-waiting-mark={props.waiting > 0 || undefined}
-            className={cn(
-              "text-3xs tabular-nums",
-              props.waiting > 0 &&
-                "rounded-sm bg-warning/15 font-semibold text-warning-foreground ring-2 ring-warning/15",
-            )}
-          >
-            {props.waiting || props.count}
-          </span>
-        </button>
-        {props.section ? (
-          <div
-            data-section-actions
-            className="hidden shrink-0 items-center gap-1 group-hover/section-header:flex group-focus-within/section-header:flex has-[[data-popup-open]]:flex pointer-coarse:flex"
-          >
-            {props.connectClient ? (
-              <SeeInConnectButton
-                client={props.connectClient}
-                compact
-                onOpen={() =>
-                  trackLocalActivity({
-                    ev: "sidebar_button",
-                    target: "connect_link",
-                    ...(props.section ? { sectionId: props.section.id, sectionName: name } : {}),
-                  })
-                }
-              />
-            ) : null}
-            <Button
-              size="icon-xs"
-              variant="ghost-muted"
-              aria-label={`About ${name} section`}
-              onClick={props.onOpen}
-            >
-              <InfoIcon aria-hidden />
-            </Button>
-            <Menu>
-              <MenuTrigger
-                render={
-                  <Button
-                    size="icon-xs"
-                    variant="ghost-muted"
-                    aria-label={`Manage ${name} section`}
-                  />
-                }
+      {props.renderProjectHeader ? (
+        <div ref={headerRef}>
+          {props.renderProjectHeader(
+            props.showUnsortedToggle ? (
+              <Button
+                size="micro"
+                variant="ghost-muted"
+                aria-label={collapsed ? gt`Expand Unsorted section` : gt`Collapse Unsorted section`}
+                aria-expanded={!collapsed}
+                onClick={props.onToggle}
+                disabled={!props.canUpdate}
               >
-                <MoreHorizontalIcon aria-hidden />
-              </MenuTrigger>
-              <MenuPopup align="end">
-                <MenuItem onClick={props.onUsage}>
-                  <T>Usage by client</T>
-                </MenuItem>
-                {props.onScheduledTasks ? (
-                  <MenuItem onClick={props.onScheduledTasks}>
-                    <Clock3Icon aria-hidden /> Scheduled tasks
-                  </MenuItem>
-                ) : null}
-                {props.onMakeSchedule ? (
-                  <MenuItem disabled={!props.canMakeSchedule} onClick={props.onMakeSchedule}>
-                    <PlusIcon aria-hidden /> Make schedule
-                  </MenuItem>
-                ) : null}
-                {props.onScheduledTasks || props.onMakeSchedule ? <MenuSeparator /> : null}
-                <MenuItem disabled={!props.canUpdate} onClick={props.onRename}>
-                  Rename section
-                </MenuItem>
-                {props.onCreateChild ? (
-                  <MenuItem disabled={!props.canUpdate} onClick={props.onCreateChild}>
-                    Create child section
-                  </MenuItem>
-                ) : null}
-                <MenuItem
-                  disabled={!props.canUpdate || props.first}
-                  onClick={() => props.onReorder(-1)}
+                <span
+                  data-section-unread={props.unread || undefined}
+                  className={cn(props.unread && "font-semibold text-sidebar-foreground")}
                 >
-                  Move section up
-                </MenuItem>
-                <MenuItem
-                  disabled={!props.canUpdate || props.last}
-                  onClick={() => props.onReorder(1)}
-                >
-                  Move section down
-                </MenuItem>
-                <MenuItem
-                  disabled={!props.canUpdate}
-                  variant="destructive"
-                  onClick={props.onDelete}
-                >
-                  Delete section
-                </MenuItem>
-              </MenuPopup>
-            </Menu>
-          </div>
-        ) : null}
-      </div>
-      {props.onNewThread ? (
-        <div className="pb-1 pl-8">
-          <Button
-            size="xs"
-            variant="ghost-muted"
-            aria-label={`New chat in ${name}`}
-            onClick={props.onNewThread}
-          >
-            <PlusIcon aria-hidden /> New chat
-          </Button>
+                  <T>Unsorted</T>
+                </span>
+                {count}
+                <ChevronDownIcon
+                  aria-hidden
+                  className={cn("size-3 shrink-0", collapsed && "-rotate-90")}
+                />
+              </Button>
+            ) : null,
+          )}
         </div>
-      ) : null}
-      {!collapsed ? (
+      ) : (
+        <div
+          ref={(node) => {
+            headerRef.current = node;
+            setDragNodeRef(node);
+          }}
+          className="group/section-header flex min-h-8 items-center gap-1 px-1"
+        >
+          <Button
+            size="icon-xs"
+            variant="ghost-muted"
+            aria-label={`${collapsed ? "Expand" : "Collapse"} ${name} section`}
+            aria-expanded={!collapsed}
+            onClick={props.onToggle}
+            disabled={!props.canUpdate}
+          >
+            <ChevronDownIcon
+              aria-hidden
+              className={cn("size-3 shrink-0", collapsed && "-rotate-90")}
+            />
+          </Button>
+          <button
+            {...(props.section && props.canUpdate ? attributes : undefined)}
+            {...listeners}
+            type="button"
+            data-sidebar-row={id}
+            aria-label={`${name} section`}
+            onClick={props.section ? props.onOpen : props.onToggle}
+            className="flex min-w-0 flex-1 items-center gap-1.5 rounded px-1 py-1 text-left text-xs font-medium text-sidebar-muted-foreground outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+          >
+            <span
+              data-section-unread={props.unread || undefined}
+              className={cn(
+                "min-w-0 flex-1 truncate",
+                props.unread && "font-semibold text-sidebar-foreground",
+              )}
+            >
+              {name}
+            </span>
+            {count}
+          </button>
+          {props.section ? (
+            <div
+              data-section-actions
+              className="hidden shrink-0 items-center gap-1 group-hover/section-header:flex group-focus-within/section-header:flex has-[[data-popup-open]]:flex pointer-coarse:flex"
+            >
+              {props.connectClient ? (
+                <SeeInConnectButton
+                  client={props.connectClient}
+                  compact
+                  onOpen={() =>
+                    trackLocalActivity({
+                      ev: "sidebar_button",
+                      target: "connect_link",
+                      ...(props.section ? { sectionId: props.section.id, sectionName: name } : {}),
+                    })
+                  }
+                />
+              ) : null}
+              <Button
+                size="icon-xs"
+                variant="ghost-muted"
+                aria-label={`About ${name} section`}
+                onClick={props.onOpen}
+              >
+                <InfoIcon aria-hidden />
+              </Button>
+              <Menu>
+                <MenuTrigger
+                  render={
+                    <Button
+                      size="icon-xs"
+                      variant="ghost-muted"
+                      aria-label={`Manage ${name} section`}
+                    />
+                  }
+                >
+                  <MoreHorizontalIcon aria-hidden />
+                </MenuTrigger>
+                <MenuPopup align="end">
+                  <MenuItem onClick={props.onUsage}>
+                    <T>Usage by client</T>
+                  </MenuItem>
+                  {props.onScheduledTasks ? (
+                    <MenuItem onClick={props.onScheduledTasks}>
+                      <Clock3Icon aria-hidden /> Scheduled tasks
+                    </MenuItem>
+                  ) : null}
+                  {props.onMakeSchedule ? (
+                    <MenuItem disabled={!props.canMakeSchedule} onClick={props.onMakeSchedule}>
+                      <PlusIcon aria-hidden /> Make schedule
+                    </MenuItem>
+                  ) : null}
+                  {props.onScheduledTasks || props.onMakeSchedule ? <MenuSeparator /> : null}
+                  <MenuItem disabled={!props.canUpdate} onClick={props.onRename}>
+                    Rename section
+                  </MenuItem>
+                  {props.onCreateChild ? (
+                    <MenuItem disabled={!props.canUpdate} onClick={props.onCreateChild}>
+                      Create child section
+                    </MenuItem>
+                  ) : null}
+                  <MenuItem
+                    disabled={!props.canUpdate || props.first}
+                    onClick={() => props.onReorder(-1)}
+                  >
+                    Move section up
+                  </MenuItem>
+                  <MenuItem
+                    disabled={!props.canUpdate || props.last}
+                    onClick={() => props.onReorder(1)}
+                  >
+                    Move section down
+                  </MenuItem>
+                  <MenuItem
+                    disabled={!props.canUpdate}
+                    variant="destructive"
+                    onClick={props.onDelete}
+                  >
+                    Delete section
+                  </MenuItem>
+                </MenuPopup>
+              </Menu>
+            </div>
+          ) : null}
+        </div>
+      )}
+      {props.section ? newChat : null}
+      {!collapsed && (props.section || props.showUnsortedToggle) ? (
         <ul role="presentation" className="flex min-h-3 flex-col gap-px">
           {props.children}
         </ul>
       ) : null}
+      {props.section ? null : newChat}
     </li>
   );
 }
@@ -489,7 +530,7 @@ export function SidebarProjectSections(props: SidebarProjectSectionsProps) {
           projectThreads,
           project.sectionSortOrder,
         );
-        const groups = groupThreadsIntoSections(
+        const [unsorted, ...groups] = groupThreadsIntoSections(
           sections,
           projectThreads,
           project.unsortedSectionCollapsed ?? false,
@@ -497,7 +538,7 @@ export function SidebarProjectSections(props: SidebarProjectSectionsProps) {
         );
         const canUpdate = props.canUpdate(projectRef);
         const waitingBySection = countWaitingBySection(project, waiting);
-        const renderGroup = (group: (typeof groups)[number]): ReactNode => {
+        const renderGroup = (group: typeof unsorted | (typeof groups)[number]): ReactNode => {
           if (group.name === "Otis work") return null;
           const section =
             group.id === null ? null : sections.find((entry) => entry.id === group.id)!;
@@ -554,6 +595,8 @@ export function SidebarProjectSections(props: SidebarProjectSectionsProps) {
               key={group.id ?? "unsorted"}
               project={projectRef}
               section={section}
+              {...(section === null ? { renderProjectHeader } : {})}
+              showUnsortedToggle={section === null && group.threads.length > 0}
               connectClient={
                 section ? connectClientForSection(project.sections ?? [], section.id) : null
               }
@@ -708,90 +751,94 @@ export function SidebarProjectSections(props: SidebarProjectSectionsProps) {
             </SectionGroup>
           );
         };
+        const renderProjectHeader = (toggle: ReactNode) => (
+          <div className="flex items-center gap-1 px-2 pb-1">
+            <span className="min-w-0 flex-1 truncate text-sm font-medium text-sidebar-foreground">
+              {project.title}
+            </span>
+            {toggle}
+            <Menu>
+              <MenuTrigger
+                render={
+                  <Button
+                    size="icon-xs"
+                    variant="ghost-muted"
+                    aria-label={`Manage ${project.title} project`}
+                  />
+                }
+              >
+                <MoreHorizontalIcon aria-hidden />
+              </MenuTrigger>
+              <MenuPopup align="end">
+                <MenuRadioGroup value={project.sectionSortOrder ?? "recent"}>
+                  {(
+                    [
+                      ["recent", "Recent first (default)"],
+                      ["alphabetical", "Alphabetical"],
+                      ["manual", "My order"],
+                    ] as const
+                  ).map(([mode, label]) => (
+                    <MenuRadioItem
+                      key={mode}
+                      value={mode}
+                      closeOnClick
+                      disabled={!canUpdate}
+                      onClick={() => {
+                        trackLocalActivity({ ev: "section_sort", target: mode });
+                        void props.onUpdate(projectRef, project.sections ?? [], undefined, mode);
+                      }}
+                    >
+                      {label}
+                    </MenuRadioItem>
+                  ))}
+                </MenuRadioGroup>
+                <MenuItem
+                  disabled={!canUpdate}
+                  onClick={() => {
+                    trackLocalActivity({ ev: "section_sort", target: "recent" });
+                    void props.onUpdate(
+                      projectRef,
+                      (project.sections ?? []).map(
+                        ({ sidebarOrder: _order, ...section }) => section,
+                      ),
+                      undefined,
+                      "recent",
+                    );
+                  }}
+                >
+                  Reset section order
+                </MenuItem>
+                {props.onScheduledTasks || props.onMakeSchedule ? <MenuSeparator /> : null}
+                {props.onScheduledTasks ? (
+                  <MenuItem onClick={() => props.onScheduledTasks?.(projectRef)}>
+                    <Clock3Icon aria-hidden /> Scheduled tasks
+                  </MenuItem>
+                ) : null}
+                {props.onMakeSchedule ? (
+                  <MenuItem
+                    disabled={!props.canMakeSchedule?.(projectRef)}
+                    onClick={() => props.onMakeSchedule?.(projectRef)}
+                  >
+                    <PlusIcon aria-hidden /> Make schedule
+                  </MenuItem>
+                ) : null}
+              </MenuPopup>
+            </Menu>
+            <Button
+              size="icon-xs"
+              variant="ghost-muted"
+              aria-label={`Create section in ${project.title}`}
+              disabled={!canUpdate}
+              onClick={() => startEdit(project, null)}
+            >
+              <PlusIcon aria-hidden />
+            </Button>
+          </div>
+        );
         return (
           <li key={`${project.environmentId}:${project.id}`} className="pt-2">
-            <div className="flex items-center gap-1 px-2 pb-1">
-              <span className="min-w-0 flex-1 truncate text-sm font-medium text-sidebar-foreground">
-                {project.title}
-              </span>
-              <Menu>
-                <MenuTrigger
-                  render={
-                    <Button
-                      size="icon-xs"
-                      variant="ghost-muted"
-                      aria-label={`Manage ${project.title} project`}
-                    />
-                  }
-                >
-                  <MoreHorizontalIcon aria-hidden />
-                </MenuTrigger>
-                <MenuPopup align="end">
-                  <MenuRadioGroup value={project.sectionSortOrder ?? "recent"}>
-                    {(
-                      [
-                        ["recent", "Recent first (default)"],
-                        ["alphabetical", "Alphabetical"],
-                        ["manual", "My order"],
-                      ] as const
-                    ).map(([mode, label]) => (
-                      <MenuRadioItem
-                        key={mode}
-                        value={mode}
-                        closeOnClick
-                        disabled={!canUpdate}
-                        onClick={() => {
-                          trackLocalActivity({ ev: "section_sort", target: mode });
-                          void props.onUpdate(projectRef, project.sections ?? [], undefined, mode);
-                        }}
-                      >
-                        {label}
-                      </MenuRadioItem>
-                    ))}
-                  </MenuRadioGroup>
-                  <MenuItem
-                    disabled={!canUpdate}
-                    onClick={() => {
-                      trackLocalActivity({ ev: "section_sort", target: "recent" });
-                      void props.onUpdate(
-                        projectRef,
-                        (project.sections ?? []).map(
-                          ({ sidebarOrder: _order, ...section }) => section,
-                        ),
-                        undefined,
-                        "recent",
-                      );
-                    }}
-                  >
-                    Reset section order
-                  </MenuItem>
-                  {props.onScheduledTasks || props.onMakeSchedule ? <MenuSeparator /> : null}
-                  {props.onScheduledTasks ? (
-                    <MenuItem onClick={() => props.onScheduledTasks?.(projectRef)}>
-                      <Clock3Icon aria-hidden /> Scheduled tasks
-                    </MenuItem>
-                  ) : null}
-                  {props.onMakeSchedule ? (
-                    <MenuItem
-                      disabled={!props.canMakeSchedule?.(projectRef)}
-                      onClick={() => props.onMakeSchedule?.(projectRef)}
-                    >
-                      <PlusIcon aria-hidden /> Make schedule
-                    </MenuItem>
-                  ) : null}
-                </MenuPopup>
-              </Menu>
-              <Button
-                size="icon-xs"
-                variant="ghost-muted"
-                aria-label={`Create section in ${project.title}`}
-                disabled={!canUpdate}
-                onClick={() => startEdit(project, null)}
-              >
-                <PlusIcon aria-hidden />
-              </Button>
-            </div>
             <ul role="presentation" className="flex flex-col gap-px">
+              {renderGroup(unsorted)}
               {groups
                 .filter((group) => !("parentSectionId" in group) || !group.parentSectionId)
                 .map(renderGroup)}
