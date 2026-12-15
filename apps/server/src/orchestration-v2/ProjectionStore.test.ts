@@ -1,3 +1,4 @@
+import { buildFoldIndexes } from "../persistence/Migrations/145_TurnItemFoldPlanningIndexes.ts";
 import * as NodeSqlite from "node:sqlite";
 
 import { assert, it, vi } from "@effect/vitest";
@@ -7042,6 +7043,20 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
             ["command_execution", 1599, undefined],
           ],
         );
+        if (userTurnLimit === 1) {
+          yield* sql`DROP INDEX orchestration_v2_projection_turn_items_window_ordinal_idx`;
+          yield* sql`DROP INDEX orchestration_v2_projection_turn_items_fold_run_idx`;
+          yield* sql`DROP INDEX orchestration_v2_projection_nodes_root_idx`;
+          const legacy = yield* committed(
+            projectionStore.getThreadSnapshotWindow(threadId, {
+              rowLimit: sqlPageLimit,
+              userTurnLimit,
+              deferWork: "turn",
+            }),
+          );
+          assert.deepEqual(legacy.projection.turnItems, foldedWindow.projection.turnItems);
+          yield* buildFoldIndexes;
+        }
         const retainedQuery = turnFoldStatements.find(([text]) =>
           text.includes("retained AS MATERIALIZED"),
         );

@@ -648,6 +648,7 @@ const makeHarness = Effect.fn("makeThreadSettlementHarness")(function* (options:
               .map((thread) => ({ ...thread, pullRequests: thread.pullRequests ?? [] })),
           ),
         ),
+      getShellSnapshot: () => Effect.succeed(makeSnapshot([])),
       ...options.projections,
       getSettlementCandidates: (threadId) =>
         Ref.update(candidateReads, (reads) => [...reads, threadId]).pipe(
@@ -755,7 +756,19 @@ const makeHarness = Effect.fn("makeThreadSettlementHarness")(function* (options:
     closedIdle,
     scriptRuns,
     observedEvents,
-    publishEvent: (event: OrchestrationV2DomainEvent) => PubSub.publish(domainEvents, event),
+    publishEvent: (event: OrchestrationV2DomainEvent) =>
+      Effect.gen(function* () {
+        // With a mock projection, reproduce the queue write normally made by applyEvent.
+        if (!options.projections && event.type === "thread.settled") {
+          const current = options.currentThreads?.find((thread) => thread.id === event.threadId);
+          if (current?.settledOverride === "settled" && current.settledAt && current.worktreePath) {
+            const sql = yield* SqlClient.SqlClient;
+            yield* sql`INSERT OR REPLACE INTO pending_settle_scripts (thread_id, settled_at)
+              VALUES (${current.id}, ${DateTime.formatIso(current.settledAt)})`;
+          }
+        }
+        return yield* PubSub.publish(domainEvents, event);
+      }),
     updateSettings,
     publishRefresh: PubSub.publish(pullRequestRefreshes, 1),
     publishMerge: PubSub.publish(mergedPullRequests, {

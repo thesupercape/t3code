@@ -1,7 +1,7 @@
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 
-export default Effect.gen(function* () {
+export const buildFoldIndexes = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
 
   // A thread open scans its window by ordinal and plans folds from every item of its runs. Read
@@ -31,4 +31,19 @@ export default Effect.gen(function* () {
     ON orchestration_v2_projection_nodes(node_id, root_node_id)
     WHERE root_node_id IS NOT NULL
   `;
+});
+
+// The covering indexes are optional. A multi-gigabyte history can take minutes
+// per table scan, longer than the desktop's entire first-start health window.
+// The existing ordinal indexes still serve those reads until offline compaction.
+export default Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const [size] = yield* sql<{ readonly bytes: number }>`
+    SELECT page_count * page_size AS bytes FROM pragma_page_count, pragma_page_size
+  `;
+  if (size && size.bytes >= 4 * 1024 ** 3) {
+    yield* Effect.logInfo("Deferring history covering indexes to offline database compaction");
+    return;
+  }
+  yield* buildFoldIndexes;
 });

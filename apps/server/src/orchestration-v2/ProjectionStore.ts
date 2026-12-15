@@ -4279,11 +4279,21 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                           AND request.type = 'run_interrupt_request' AND request.status <> 'cancelled'
                       )
                     )`;
-      // eligible_scan is eligible read from migration 139's window index, which holds every column
-      // a scan by ordinal reads. Through the 055 index each row scanned costs a table read.
+      // Older, large databases use the ordinal indexes from 055 until offline
+      // compaction finishes the covering indexes from migration 145.
+      const covering =
+        (yield* sql`
+        SELECT name FROM sqlite_schema WHERE type = 'index' AND name IN (
+          'orchestration_v2_projection_turn_items_window_ordinal_idx',
+          'orchestration_v2_projection_turn_items_fold_run_idx',
+          'orchestration_v2_projection_nodes_root_idx'
+        )
+      `).length === 3;
       const eligible = sql`WITH eligible AS NOT MATERIALIZED (${eligibleItems()}),
         eligible_scan AS NOT MATERIALIZED (${eligibleItems(
-          sql`INDEXED BY orchestration_v2_projection_turn_items_window_ordinal_idx`,
+          covering
+            ? sql`INDEXED BY orchestration_v2_projection_turn_items_window_ordinal_idx`
+            : sql`INDEXED BY orchestration_v2_projection_turn_items_thread_ordinal_idx`,
           sql`item.inline_work_output >= 0`,
         )})`;
       // Resolve anchors separately: repeated CTE expansion exceeds SQLite's subquery limit.
@@ -4635,19 +4645,19 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   CASE WHEN item.type = 'assistant_message' THEN json_extract(item.payload_json, '$.streaming') END AS assistant_streaming,
                   ${assistantHasAttachmentsSql(sql`item`)} AS assistant_has_attachments,
                   ${isWorkflowSubagentSql(sql`item`)} AS is_workflow_subagent,
-                  -- Migration 139's fold index holds these two expressions as spelled here. Work
+                  -- Migration 145's fold index holds these two expressions as spelled here. Work
                   -- rows are then read from the index alone, and their tool output stays on disk.
                   CASE WHEN item.type = 'dynamic_tool' AND json_valid(item.payload_json) THEN json_extract(item.payload_json, '$.toolName') END AS tool_name,
                   CASE WHEN item.type = 'user_input_request' AND json_type(item.payload_json, '$.questionAnswer') IS NOT NULL THEN 1 ELSE 0 END AS has_question_answer,
                   CASE WHEN item.type = 'command_execution' AND json_valid(item.payload_json) THEN json_extract(item.payload_json, '$.input') = 'Preparing workspace' END AS is_workspace_preparation
                 FROM json_each(${encodeIdList(completedRunIds)}) AS wanted
                 CROSS JOIN orchestration_v2_projection_turn_items AS item
-                  INDEXED BY orchestration_v2_projection_turn_items_fold_run_idx
+                  ${covering ? sql`INDEXED BY orchestration_v2_projection_turn_items_fold_run_idx` : sql`INDEXED BY orchestration_v2_projection_turn_items_run_ordinal_idx`}
                   ON item.run_id = wanted.value AND +item.thread_id = ${threadId}
                     AND item.inline_work_output >= 0
                 LEFT JOIN orchestration_v2_projection_nodes AS node
                   -- Through the primary key, each item would read its node's row for one column.
-                  INDEXED BY orchestration_v2_projection_nodes_root_idx
+                  ${covering ? sql`INDEXED BY orchestration_v2_projection_nodes_root_idx` : sql``}
                   ON node.node_id = item.node_id AND node.root_node_id IS NOT NULL
                 LEFT JOIN orchestration_v2_projection_run_attempts AS attempt ON attempt.attempt_id = (
                   SELECT attempt_id FROM orchestration_v2_projection_run_attempts

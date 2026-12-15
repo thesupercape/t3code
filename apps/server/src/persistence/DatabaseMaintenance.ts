@@ -19,6 +19,7 @@ import * as NodeURL from "node:url";
 import type * as Migrator from "effect/sql/Migrator";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import { buildFoldIndexes } from "./Migrations/145_TurnItemFoldPlanningIndexes.ts";
 import { checkMigrations, checkDatabaseFile, isDatabaseBusy } from "./Migrations.ts";
 import * as ProjectionMaintenance from "../orchestration-v2/ProjectionMaintenance.ts";
 import { rebuildMessageSearch } from "../orchestration-v2/messageSearchIndex.ts";
@@ -380,6 +381,8 @@ const make = Effect.gen(function* () {
           yield* sql`VACUUM`;
           yield* onStep("rebuild-search");
           yield* rebuildMessageSearch(sql);
+          // Finish optional indexes deferred on large histories, under the offline lock.
+          if (!onExit && (yield* checkMigrations()).latest >= 145) yield* buildFoldIndexes;
           yield* onStep("checkpoint");
           yield* sql`PRAGMA wal_checkpoint(TRUNCATE)`;
           return summary;
