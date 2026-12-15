@@ -334,6 +334,27 @@ stop_tree() {
     RESTART_OLD_ON_FAILURE=1
     LIVE_HEALTH_DEADLINE=$((SECONDS + ${LIVE_DOWNTIME_BUDGET:-240}))
   fi
+  # Active installs use the server's durable shutdown recovery. Never escalate
+  # to killing the provider tree, including when rolling the bundle back.
+  if [[ "$DRY_RUN" -eq 0 && -n "${T3CODE_ACTIVE_RESTART_GUARD:-}" ]]; then
+    if [[ "${1:-}" != recovery ]]; then
+      RESTART_OLD_ON_FAILURE=0
+      /usr/bin/python3 "$T3CODE_ACTIVE_RESTART_GUARD" --checkpoint || fail "restart checkpoint failed"
+      RESTART_OLD_ON_FAILURE=1
+    fi
+    kill -TERM "${OWNED_PIDS[0]}" || fail "T3 did not accept graceful shutdown"
+    for i in {1..60}; do
+      if ! alive "${OWNED_PIDS[0]}" && [[ -z "$(listeners)" ]]; then
+        if [[ "${1:-}" != recovery ]]; then
+          /usr/bin/python3 "$T3CODE_ACTIVE_RESTART_GUARD" --stopped || fail "shutdown readback failed"
+        fi
+        return 0
+      fi
+      sleep 1
+    done
+    RESTART_OLD_ON_FAILURE=0
+    fail "T3 shutdown incomplete, leaving processes intact"
+  fi
   [[ "$DRY_RUN" -eq 1 ]] && return; kill -TERM "${OWNED_PIDS[0]}" 2>/dev/null || true
   for i in {1..10}; do live=0; for p in "${OWNED_PIDS[@]}"; do alive "$p" && live=1; done; [[ "$live" -eq 0 ]] && return; sleep 1; done
   for (( i=${#OWNED_PIDS[@]}-1; i>=0; i-- )); do p="${OWNED_PIDS[i]}"; alive "$p" && kill -KILL "$p" 2>/dev/null || true; done
@@ -663,7 +684,7 @@ launch_verify() {
   if [[ -n "${T3_LOCAL_ACTIVITY_DIR:-}" ]]; then
     set -- --env "T3_LOCAL_ACTIVITY_DIR=$T3_LOCAL_ACTIVITY_DIR"
   fi
-  env -u ELECTRON_RUN_AS_NODE -u NODE_OPTIONS -u T3CODE_BOOTSTRAP_FD -u T3CODE_DESKTOP_BOOTSTRAP_FD -u T3CODE_PARENT_PID -u VITE_DEV_SERVER_URL -u VITE_HTTP_URL -u VITE_WS_URL -u T3_LOCAL_ACTIVITY_DIR -u T3CODE_PREPARED_APP -u T3CODE_POSTINSTALL_GUARD -u T3CODE_PRESTOP_GUARD -u T3CODE_DEPLOY_CODE_ONLY -u T3CODE_GUARD_MANIFEST -u T3CODE_RELEASE_RECOVERY_MANIFEST -u T3CODE_IDLE_GATE_MODE -u T3CODE_LIVE_DOWNTIME_BUDGET -u T3CODE_PRESERVE_PENDING_REQUESTS -u T3CODE_WAIT_FOR_IDLE open -g -n -a "$APP_PATH" --env "T3CODE_HOME=$T3_HOME" --env "T3CODE_PORT=$SERVER_PORT" --env "T3CODE_BACKGROUND_LAUNCH=1" "$@" --stdout "$log" --stderr "$log" || { printf 'LaunchServices could not open %s\n' "$APP_PATH" >&2; return 1; }
+  env -u T3CODE_ACTIVE_RESTART_GUARD -u ELECTRON_RUN_AS_NODE -u NODE_OPTIONS -u T3CODE_BOOTSTRAP_FD -u T3CODE_DESKTOP_BOOTSTRAP_FD -u T3CODE_PARENT_PID -u VITE_DEV_SERVER_URL -u VITE_HTTP_URL -u VITE_WS_URL -u T3_LOCAL_ACTIVITY_DIR -u T3CODE_PREPARED_APP -u T3CODE_POSTINSTALL_GUARD -u T3CODE_PRESTOP_GUARD -u T3CODE_DEPLOY_CODE_ONLY -u T3CODE_GUARD_MANIFEST -u T3CODE_RELEASE_RECOVERY_MANIFEST -u T3CODE_IDLE_GATE_MODE -u T3CODE_LIVE_DOWNTIME_BUDGET -u T3CODE_PRESERVE_PENDING_REQUESTS -u T3CODE_WAIT_FOR_IDLE open -g -n -a "$APP_PATH" --env "T3CODE_HOME=$T3_HOME" --env "T3CODE_PORT=$SERVER_PORT" --env "T3CODE_BACKGROUND_LAUNCH=1" "$@" --stdout "$log" --stderr "$log" || { printf 'LaunchServices could not open %s\n' "$APP_PATH" >&2; return 1; }
   local started=$SECONDS
   local deadline=$((SECONDS + limit))
   if (( LIVE_HEALTH_DEADLINE > 0 && LIVE_HEALTH_DEADLINE < deadline )); then deadline="$LIVE_HEALTH_DEADLINE"; fi
