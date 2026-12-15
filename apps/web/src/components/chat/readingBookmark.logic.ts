@@ -1,3 +1,4 @@
+import { readingBookmarkLabel, type ThreadReadingBookmark } from "@t3tools/contracts";
 import { Schema } from "effect";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 
@@ -27,18 +28,12 @@ const SavedBookmarkSchema = Schema.Struct({
 type ReadingSpot = typeof TimelinePositionSchema.Type;
 /** A spot with the words that name it in the bookmark list. */
 export type ReadingSpotCapture = ReadingSpot & { readonly label: string };
-export type ReadingBookmark = typeof SavedBookmarkSchema.Type;
+export type ReadingBookmark = typeof SavedBookmarkSchema.Type & {
+  readonly synced?: ThreadReadingBookmark;
+};
 export type ReadingBlock = typeof ReadingBlockSchema.Type;
 
-export const READING_BOOKMARK_LABEL_LENGTH = 64;
 const LEGACY_BOOKMARK_ID = "saved";
-
-export function readingBookmarkLabel(text: string) {
-  const label = text.replace(/\s+/g, " ").trim();
-  return label.length <= READING_BOOKMARK_LABEL_LENGTH
-    ? label
-    : `${label.slice(0, READING_BOOKMARK_LABEL_LENGTH - 1).trimEnd()}…`;
-}
 
 const StoredBookmarksSchema = Schema.Union([
   Schema.Null,
@@ -89,7 +84,10 @@ function sameReadingSpot(saved: ReadingSpot, spot: ReadingSpot) {
 }
 
 /** The bookmark already saved at `spot`, so one place never holds two. */
-function findReadingBookmarkAt(bookmarks: ReadonlyArray<ReadingBookmark>, spot: ReadingSpot) {
+export function findReadingBookmarkAt(
+  bookmarks: ReadonlyArray<ReadingBookmark>,
+  spot: ReadingSpot,
+) {
   return bookmarks.find((bookmark) => sameReadingSpot(bookmark, spot)) ?? null;
 }
 
@@ -99,6 +97,31 @@ export function addReadingBookmark(
   saved: Pick<ReadingBookmark, "id" | "createdAt">,
 ): ReadonlyArray<ReadingBookmark> {
   return findReadingBookmarkAt(bookmarks, spot) ? bookmarks : [...bookmarks, { ...spot, ...saved }];
+}
+
+/** Project server message anchors into the timeline without copying them into local storage. */
+export function mergeReadingBookmarks(
+  local: ReadonlyArray<ReadingBookmark>,
+  synced: ReadonlyArray<ThreadReadingBookmark> | undefined,
+): ReadonlyArray<ReadingBookmark> {
+  if (!synced?.length) return local;
+  const result = [...local];
+  for (const mark of synced) {
+    const spot = { rowId: mark.messageId, entryId: mark.messageId, offset: 0, scrollTop: 0 };
+    const index = local.findIndex((bookmark) => sameReadingSpot(bookmark, spot));
+    if (index >= 0) {
+      result[index] = { ...local[index]!, synced: mark };
+    } else {
+      result.push({
+        ...spot,
+        id: `synced:${mark.messageId}`,
+        label: mark.label,
+        createdAt: mark.createdAt,
+        synced: mark,
+      });
+    }
+  }
+  return result.sort((a, b) => a.createdAt - b.createdAt);
 }
 
 export function removeReadingBookmark(

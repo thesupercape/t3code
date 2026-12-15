@@ -35,6 +35,7 @@ import { withExecutedModelNote } from "@t3tools/provider-core/server/subagentPro
 
 import type * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import { ProjectToolkit } from "../mcp/toolkits/project/tools.ts";
+import { ThreadToolkit } from "../mcp/toolkits/thread/tools.ts";
 import {
   providerOptionDescriptors,
   resolveInteractionMode,
@@ -423,6 +424,9 @@ const make = Effect.gen(function* () {
           modelSelection: launched.modelSelection,
           remoteChild,
           completionWake: input.mode === "wait" ? "settled_only" : "always",
+          ...(input.autoSettleOnComplete === undefined
+            ? {}
+            : { autoSettleOnComplete: input.autoSettleOnComplete }),
         })
         .pipe(
           // The cause goes to the log; the caller learns only that recording failed.
@@ -1008,6 +1012,23 @@ const make = Effect.gen(function* () {
       undefined,
       result.executedModel,
     );
+    if (task.autoSettleOnComplete && resultRun.status === "completed") {
+      const recorded = (yield* readTask(parentThreadId, taskId)).task;
+      if (recorded?.status === "completed" && recorded.remoteChild?.stoppedThere === true) {
+        // Older peers reject this action instead of silently ignoring a guard on ordinary settle.
+        yield* forwarding
+          .call(scope, ThreadToolkit.tools.t3_thread_organize, remote.environmentId, {
+            threadId: remote.threadId,
+            action: "settle_completed_run",
+            runId: resultRun.runId,
+          })
+          .pipe(
+            Effect.catch((error) =>
+              Effect.logDebug("Left a remote delegate open", { taskId, code: error.code }),
+            ),
+          );
+      }
+    }
     return yield* settled(parentThreadId, taskId);
   });
 

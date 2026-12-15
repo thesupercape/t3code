@@ -1,3 +1,4 @@
+import type { MessageId, ThreadReadingBookmark } from "@t3tools/contracts";
 import { useGT } from "gt-react";
 import { BookmarkIcon, PlusIcon, XIcon } from "lucide-react";
 import {
@@ -22,6 +23,8 @@ import {
   ReadingBookmarksSchema,
   addReadingBookmark,
   findReadingBlock,
+  findReadingBookmarkAt,
+  mergeReadingBookmarks,
   readingBlockFromTarget,
   readingBookmarkStorageKey,
   removeReadingBookmark,
@@ -49,9 +52,16 @@ export const ReadingBookmarkContext = createContext<{
 
 export function ReadingBookmarkProvider({
   threadKey,
+  synced,
   children,
 }: {
   threadKey: string;
+  synced?:
+    | {
+        marks: readonly ThreadReadingBookmark[];
+        remove: (ids: readonly MessageId[]) => void;
+      }
+    | undefined;
   children: ReactNode;
 }) {
   const [stored, setStored] = useLocalStorage(
@@ -59,7 +69,7 @@ export function ReadingBookmarkProvider({
     null,
     ReadingBookmarksSchema,
   );
-  const bookmarks = stored ?? NO_BOOKMARKS;
+  const bookmarks = mergeReadingBookmarks(stored ?? NO_BOOKMARKS, synced?.marks);
   const timeline = useRef<ReadingBookmarkTimeline>(null);
   const [feedback, setFeedback] = useState<{ threadKey: string } | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Owns the timer for the brief save confirmation.
@@ -78,19 +88,25 @@ export function ReadingBookmarkProvider({
         saved: bookmarks.length > 0 && feedback?.threadKey === threadKey,
         add: (rowId, block) => {
           const spot = timeline.current?.capture(rowId, block);
-          if (!spot) return;
+          if (!spot || findReadingBookmarkAt(bookmarks, spot)?.synced) return;
           const saved = { id: randomUUID(), createdAt: Date.now() };
           setStored((current) => addReadingBookmark(current ?? NO_BOOKMARKS, spot, saved));
           setFeedback({ threadKey });
         },
         remove: (id) => {
+          const mark = bookmarks.find((bookmark) => bookmark.id === id)?.synced;
+          setFeedback(null);
+          if (mark) {
+            synced?.remove([mark.messageId]);
+            if (!stored?.some((bookmark) => bookmark.id === id)) return;
+          }
           setStored((current) => {
             const next = removeReadingBookmark(current ?? NO_BOOKMARKS, id);
             return next.length === 0 ? null : next;
           });
-          setFeedback(null);
         },
         clear: () => {
+          if (synced?.marks.length) synced.remove(synced.marks.map((mark) => mark.messageId));
           setStored(null);
           setFeedback(null);
         },
@@ -206,6 +222,11 @@ function ComposerReadingBookmark() {
                         />
                         <span className="min-w-0 flex-1 truncate" dir="auto">
                           {name}
+                          {bookmark.synced?.note && (
+                            <span className="block whitespace-normal wrap-anywhere text-xs text-muted-foreground">
+                              {bookmark.synced.note}
+                            </span>
+                          )}
                         </span>
                       </button>
                       <Button

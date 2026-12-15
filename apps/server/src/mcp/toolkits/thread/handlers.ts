@@ -502,6 +502,19 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
       }),
     ),
   ),
+  t3_bookmark_add: writesThread(({ threadId, messageId, label, note }) =>
+    dispatch(threadId, (common) => ({
+      ...common,
+      type: "thread.metadata.update",
+      bookmark: { addReading: { messageId, label, note } },
+    })),
+  ),
+  t3_bookmark_list: McpToolAccess.reads((input) =>
+    Effect.gen(function* () {
+      const { projection } = yield* readThread(input.threadId);
+      return { bookmarks: projection.thread.readingBookmarks ?? [] };
+    }),
+  ),
   t3_thread_organize: writesThread((input) =>
     Effect.gen(function* () {
       const { threads, projection, caller } = yield* readThread(input.threadId);
@@ -513,6 +526,13 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
       }
       let command: OrchestrationV2Command;
       switch (input.action) {
+        case "settle_completed_run":
+          command = {
+            ...common,
+            type: "thread.settle",
+            completedRunId: yield* required(input.runId, "runId"),
+          };
+          break;
         case "snooze":
           command = {
             ...common,

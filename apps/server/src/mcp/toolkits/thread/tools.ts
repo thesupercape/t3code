@@ -1,4 +1,6 @@
 import {
+  AddReadingBookmark,
+  ThreadReadingBookmark,
   OrchestratorMcpEnvironmentTarget,
   ScheduledTaskId,
   ScheduledTask,
@@ -46,12 +48,17 @@ const ThreadOrganizeTool = Tool.make("t3_thread_organize", {
       "snooze",
       "unsnooze",
       "settle",
+      "settle_completed_run",
       "unsettle",
       "archive",
       "unarchive",
       "mark_unread",
     ]),
     snoozedUntil: Schema.optional(IsoDateTime),
+    runId: Schema.optional(RunId).annotate({
+      description:
+        "Required for settle_completed_run. Only settle if this is the latest run, completed with no pending requests.",
+    }),
   }),
   success: Schema.Union([
     OrchestrationV2DispatchCommandResult,
@@ -79,6 +86,31 @@ const commandTool = {
     SecureRandom.SecureRandom,
   ],
 };
+
+const bookmarkTarget = {
+  environmentId: OrchestratorMcpEnvironmentTarget,
+  threadId: Schema.optional(ThreadId),
+};
+const BookmarkAddTool = Tool.make("t3_bookmark_add", {
+  ...commandTool,
+  description:
+    "Pin a reading bookmark at a message in this thread or threadId. Use messageId from t3_thread_read or omit for the latest finished chat message. A repeat keeps the original bookmark.",
+  parameters: Schema.Struct({ ...bookmarkTarget, ...AddReadingBookmark.fields }),
+})
+  .annotate(Tool.Strict, true)
+  .annotate(Tool.Destructive, false);
+
+const BookmarkListTool = Tool.make("t3_bookmark_list", {
+  ...commandTool,
+  description:
+    "List synced reading bookmarks in this thread or threadId. Device-local reading positions stay private.",
+  parameters: Schema.Struct(bookmarkTarget),
+  success: Schema.Struct({ bookmarks: Schema.Array(ThreadReadingBookmark) }),
+})
+  .annotate(Tool.Strict, true)
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false);
+
 // Its own tool, so a machine with Labs → Thread groups off advertises nothing about groups.
 const ThreadGroupTool = Tool.make("t3_thread_group", {
   ...commandTool,
@@ -284,6 +316,8 @@ export const ThreadToolkit = Toolkit.make(
   ThreadConfigureTool,
   ThreadTransferTool,
   ThreadOrganizeTool,
+  BookmarkAddTool,
+  BookmarkListTool,
   ThreadGroupTool,
   PendingRequestTool,
   QueueTool,

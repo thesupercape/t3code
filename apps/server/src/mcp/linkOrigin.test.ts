@@ -359,11 +359,15 @@ it.layer(Layer.provideMerge(layerTools, layerOrchestration))("work a link starts
       const thread = (yield* ThreadManagement.ThreadManagementService.pipe(
         Effect.flatMap((threads) => threads.getThreadProjection(launched)),
       )).thread;
+      const readingBookmarks = [
+        { messageId: MessageId.make("parent-message"), label: "Parent only", createdAt: 1 },
+      ];
       const child = makeSubagentChildThread({
         // A move the parent made or is making stays with the parent.
         parentThread: {
           ...thread,
           childrenExpanded: true,
+          readingBookmarks,
           handoff: {
             state: "failed",
             handoffId: "handoff:parent",
@@ -384,11 +388,12 @@ it.layer(Layer.provideMerge(layerTools, layerOrchestration))("work a link starts
       });
       assert.deepEqual(child.linkOrigin, shell?.linkOrigin);
       assert.isFalse(child.childrenExpanded);
+      assert.isUndefined(child.readingBookmarks);
       assert.isUndefined(child.handoff);
       const fork = yield* ThreadForkService.ThreadForkServiceV2.pipe(
         Effect.flatMap((forks) =>
           forks.plan({
-            sourceProjection: { thread: { ...thread, childrenExpanded: true } },
+            sourceProjection: { thread: { ...thread, childrenExpanded: true, readingBookmarks } },
             sourceRun: { id: RunId.make("run:source"), status: "completed" } as OrchestrationV2Run,
             sourceProviderThread: undefined,
             canonicalSourcePoint: { threadId: launched },
@@ -403,6 +408,7 @@ it.layer(Layer.provideMerge(layerTools, layerOrchestration))("work a link starts
       );
       assert.deepEqual(fork.targetThread.linkOrigin, shell?.linkOrigin);
       assert.isFalse(fork.targetThread.childrenExpanded);
+      assert.isUndefined(fork.targetThread.readingBookmarks);
 
       // An ordinary outside agent's launch is not a link's.
       const plain = yield* launch(claudeCode, "Started by Claude Code");
@@ -534,6 +540,71 @@ it.layer(Layer.provideMerge(layerTools, layerOrchestration))("work a link starts
       // Reads are not fenced.
       const read = yield* call(laptop, "t3_thread_read", { threadId: users });
       assert.equal(read.isError, false);
+    }),
+  );
+
+  it.effect("pins reading bookmarks only on messages in the authorized thread", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threadId = yield* launch(laptop, "Reading");
+      const other = yield* launch(laptop, "Other");
+      const messageId = MessageId.make("message:bookmark");
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("start:reading"),
+        threadId,
+        messageId,
+        createdBy: "user",
+        creationSource: "web",
+        text: "Read   the report",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+      });
+      const read = () =>
+        orchestrator.getThreadProjection(threadId).pipe(Effect.map((p) => p.thread));
+      const before = yield* read();
+      assert.equal(
+        failureCode(yield* call(desk, "t3_bookmark_add", { threadId, messageId })),
+        "capability_denied",
+      );
+      assert.isTrue(
+        (yield* call(laptop, "t3_bookmark_add", { threadId: other, messageId })).isError,
+      );
+      const invalid = yield* call(laptop, "t3_bookmark_add", {
+        threadId,
+        label: "x".repeat(65),
+      }).pipe(Effect.flip);
+      assert.instanceOf(invalid, McpSchema.InvalidParams);
+      assert.isUndefined((yield* read()).readingBookmarks);
+      const added = yield* call(laptop, "t3_bookmark_add", { threadId, note: "Start here" });
+      assert.isFalse(added.isError, JSON.stringify(added.content));
+      const saved = yield* read();
+      assert.deepEqual(saved.updatedAt, before.updatedAt);
+      assert.isUndefined(saved.bookmarks);
+      assert.lengthOf(saved.readingBookmarks!, 1);
+      assert.deepInclude(saved.readingBookmarks![0]!, {
+        messageId,
+        label: "Read the report",
+        note: "Start here",
+      });
+      const again = yield* call(laptop, "t3_bookmark_add", {
+        threadId,
+        messageId,
+        label: "Duplicate",
+      });
+      assert.isFalse(again.isError);
+      assert.deepEqual((yield* call(laptop, "t3_bookmark_list", { threadId })).structuredContent, {
+        bookmarks: saved.readingBookmarks,
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.metadata.update",
+        threadId,
+        commandId: CommandId.make("remove-reading"),
+        bookmark: { removeReading: [messageId] },
+      });
+      assert.deepEqual((yield* call(laptop, "t3_bookmark_list", { threadId })).structuredContent, {
+        bookmarks: [],
+      });
     }),
   );
 

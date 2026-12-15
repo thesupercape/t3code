@@ -1,10 +1,10 @@
+import { MessageId, READING_BOOKMARK_LABEL_LENGTH, readingBookmarkLabel } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 import { Schema } from "effect";
 import {
   addReadingBookmark,
-  READING_BOOKMARK_LABEL_LENGTH,
   readingBookmarkAnchor,
-  readingBookmarkLabel,
+  mergeReadingBookmarks,
   ReadingBookmarksSchema,
   removeReadingBookmark,
   resolveReadingBlockIndex,
@@ -121,6 +121,35 @@ describe("reading bookmark lists", () => {
   const payroll = spot(90, "Run payroll", block(3, "Run payroll"));
   const first = addReadingBookmark([], receipts, { id: "one", createdAt: 1 });
   const both = addReadingBookmark(first, payroll, { id: "two", createdAt: 2 });
+
+  it("includes a synced message anchor through refresh and removal without changing local blocks", () => {
+    const mark = {
+      messageId: MessageId.make("reply-row"),
+      label: "Read this",
+      note: "Review",
+      createdAt: 3,
+    };
+    const merged = mergeReadingBookmarks(both, [mark]);
+    expect(merged).toEqual([
+      ...both,
+      {
+        id: "synced:reply-row",
+        rowId: "reply-row",
+        entryId: "reply-row",
+        offset: 0,
+        scrollTop: 0,
+        label: mark.label,
+        createdAt: 3,
+        synced: mark,
+      },
+    ]);
+    expect(mergeReadingBookmarks(both, [])).toBe(both);
+    const withRow = addReadingBookmark(both, spot(0, "Here"), { id: "local", createdAt: 4 });
+    expect(mergeReadingBookmarks(withRow, [mark])).toEqual([
+      ...both,
+      { ...withRow[2], synced: mark },
+    ]);
+  });
 
   it("adds each new place after the ones already saved", () => {
     expect(both.map((bookmark) => [bookmark.id, bookmark.label, bookmark.createdAt])).toEqual([

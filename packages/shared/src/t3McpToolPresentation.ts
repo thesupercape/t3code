@@ -245,6 +245,8 @@ const T3_MCP_TOOL_DEFINITIONS = {
   ),
   request_secret: tool(["Ask for", "Asking for", "Asked for", "a secret"], "secret-request"),
   create_threads: tool(["Create", "Creating", "Created", "T3 threads"], "thread-create"),
+  t3_bookmark_add: tool(["Add", "Adding", "Added", "a reading bookmark"], "thread-configure"),
+  t3_bookmark_list: tool(["List", "Listing", "Listed", "reading bookmarks"], "thread-read"),
   t3_thread_start: tool(["Start", "Starting", "Started", "a T3 thread"], "thread-create"),
   t3_thread_list: tool(["List", "Listing", "Listed", "T3 threads"], "thread-list"),
   t3_thread_read: tool(["Read", "Reading", "Read", "a T3 thread"], "thread-read"),

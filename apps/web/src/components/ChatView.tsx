@@ -4964,7 +4964,26 @@ export default function ChatView(props: ChatViewProps) {
       checkpointScopes={serverProjection?.checkpointScopes}
     >
       <OtisChromeHost value={otisHost}>
-        <ReadingBookmarkProvider threadKey={displayedTimelineKey}>
+        <ReadingBookmarkProvider
+          threadKey={displayedTimelineKey}
+          synced={
+            canOperateThread &&
+            displayedTimelineKey === routeThreadKey &&
+            serverProjection?.thread.readingBookmarks
+              ? {
+                  marks: serverProjection.thread.readingBookmarks,
+                  remove: async (removeReading) => {
+                    const result = await updateThreadMetadata({
+                      environmentId,
+                      input: { threadId, bookmark: { removeReading } },
+                    });
+                    if (result._tag === "Failure")
+                      toastManager.add({ type: "error", title: gt`Could not update bookmark` });
+                  },
+                }
+              : undefined
+          }
+        >
           {content}
         </ReadingBookmarkProvider>
       </OtisChromeHost>
