@@ -59,6 +59,7 @@ import { observeIntersection } from "../lib/observeIntersection";
 import { deadlineAfter, deadlineStore, type ClockStore } from "@t3tools/client-runtime/clock";
 import { useDeadlinePassed } from "../hooks/useDeadline";
 import { legacyProjectCwdPreferenceKey } from "../uiStateStore";
+import { sectionThreadKind } from "./sidebar/projectSections.logic";
 import { isElectron } from "../env";
 import { shouldShowThreadJumpHintsForModifiers } from "../keybindings";
 import { isTerminalFocused, subscribeToTerminalFocusChanges } from "../lib/terminalFocus";
@@ -857,15 +858,20 @@ export async function deleteSelectedThreadEntries<
   return { deletedThreadKeys, firstFailure };
 }
 
-function isSidebarHiddenThread(thread: Pick<SidebarThreadSummary, "lineage">): boolean {
-  return !isListedThreadLineage(thread.lineage);
+type SidebarTreeThread = Pick<SidebarThreadSummary, "id" | "environmentId" | "lineage"> &
+  Partial<Pick<SidebarThreadSummary, "title" | "source" | "delegatedFrom">>;
+
+function isNestedSidebarChild(thread: SidebarTreeThread): boolean {
+  return (
+    thread.lineage.relationshipToParent === "child" && sectionThreadKind(thread) !== "orla-launch"
+  );
 }
 
 // A collapsed parent represents its descendants; side chats always use their parent row.
 export function resolveSidebarRowThreadId(
   threadId: ThreadId,
   environmentId: EnvironmentId,
-  threads: readonly (Pick<SidebarThreadSummary, "id" | "environmentId" | "lineage"> & {
+  threads: readonly (SidebarTreeThread & {
     readonly childrenExpanded?: boolean;
   })[],
 ): ThreadId {
@@ -876,7 +882,7 @@ export function resolveSidebarRowThreadId(
   let rowId = threadId;
   while (
     thread !== undefined &&
-    (isSidebarHiddenThread(thread) || thread.lineage.relationshipToParent === "child")
+    (!isListedThreadLineage(thread.lineage) || isNestedSidebarChild(thread))
   ) {
     if (thread.lineage.parentThreadId === null || visited.has(thread.id)) return threadId;
     visited.add(thread.id);
@@ -889,9 +895,7 @@ export function resolveSidebarRowThreadId(
 }
 
 export function buildSidebarThreadTree<
-  T extends Pick<SidebarThreadSummary, "archivedAt" | "environmentId" | "id" | "lineage"> & {
-    readonly delegatedFrom?: SidebarThreadSummary["delegatedFrom"];
-  },
+  T extends SidebarTreeThread & Pick<SidebarThreadSummary, "archivedAt">,
 >(threads: readonly T[]) {
   const visible = threads.filter(
     (thread) => thread.archivedAt === null && !thread.lineage.sideChat,
@@ -910,10 +914,7 @@ export function buildSidebarThreadTree<
         continue;
       }
     }
-    if (
-      thread.lineage.relationshipToParent !== "subagent" &&
-      thread.lineage.relationshipToParent !== "child"
-    )
+    if (thread.lineage.relationshipToParent !== "subagent" && !isNestedSidebarChild(thread))
       continue;
     if (thread.lineage.parentThreadId === null) continue;
     const parentKey = scopedThreadKey(

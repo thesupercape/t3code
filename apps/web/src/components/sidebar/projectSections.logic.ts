@@ -1,3 +1,4 @@
+import { ORLA_THREAD_ID } from "@t3tools/contracts";
 import type {
   ContextMenuItem,
   EnvironmentId,
@@ -114,39 +115,51 @@ export function isOtisWorkThread(
   );
 }
 
-/** Helpers remain reachable in their parent chat, not as client-section work. */
-export function isSectionHelperThread(thread: {
+type SectionLineage = {
+  readonly parentThreadId: string | null;
+  readonly relationshipToParent: string | null;
+  readonly sideChat?: boolean | undefined;
+  readonly workflowStep?: boolean | undefined;
+};
+
+type SectionThread = {
   readonly id?: string;
   readonly title?: string;
   readonly createdBy?: string;
-  readonly lineage?: {
-    readonly parentThreadId: string | null;
-    readonly relationshipToParent: string | null;
-  };
+  readonly lineage?: SectionLineage;
   readonly delegatedFrom?: unknown;
   readonly source?: {
     readonly createdBy?: string;
     readonly title?: string;
-    readonly lineage?: {
-      readonly parentThreadId: string | null;
-      readonly relationshipToParent: string | null;
-    };
+    readonly lineage?: SectionLineage;
+    readonly delegatedFrom?: unknown;
   };
-}) {
+};
+
+export function sectionThreadKind(thread: SectionThread) {
   const lineage = thread.lineage ?? thread.source?.lineage;
   const agentCreated = (thread.createdBy ?? thread.source?.createdBy) === "agent";
   if (
-    (lineage?.parentThreadId &&
-      (lineage.relationshipToParent === "subagent" ||
-        (lineage.relationshipToParent === "child" && agentCreated))) ||
+    lineage?.relationshipToParent === "subagent" ||
+    lineage?.sideChat ||
+    lineage?.workflowStep ||
     thread.delegatedFrom != null ||
-    thread.id?.startsWith("thread:delegated-task:")
+    thread.source?.delegatedFrom != null ||
+    thread.id?.startsWith("thread:delegated-task:") ||
+    (agentCreated &&
+      /^(?:\/root(?:\/|$)|Otis repair\b)/i.test(thread.source?.title ?? thread.title ?? ""))
   )
-    return true;
-  return (
-    agentCreated &&
-    /^(?:\/root(?:\/|$)|Otis repair\b)/i.test(thread.source?.title ?? thread.title ?? "")
-  );
+    return "helper";
+
+  // Orla records launch provenance in the parent link. Each launch owns its sidebar row.
+  if (agentCreated && lineage?.parentThreadId && lineage.relationshipToParent === "child") {
+    return lineage.parentThreadId === ORLA_THREAD_ID ? "orla-launch" : "helper";
+  }
+  return "regular";
+}
+
+export function isSectionHelperThread(thread: SectionThread) {
+  return sectionThreadKind(thread) === "helper";
 }
 
 function orderedProjectSections(sections: readonly ProjectSection[]) {
@@ -181,15 +194,9 @@ export function sortSectionThreads<T extends { readonly id?: string; readonly cr
 }
 
 export function groupThreadsIntoSections<
-  T extends {
+  T extends SectionThread & {
     readonly sectionId?: string | null;
-    readonly id?: string;
-    readonly title?: string;
     readonly createdAt?: string;
-    readonly lineage?: {
-      readonly parentThreadId: string | null;
-      readonly relationshipToParent: string | null;
-    };
   },
 >(
   sections: readonly ProjectSection[],

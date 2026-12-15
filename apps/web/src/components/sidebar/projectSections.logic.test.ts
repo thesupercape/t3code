@@ -1,4 +1,10 @@
-import { EnvironmentId, ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import {
+  ORLA_THREAD_ID,
+  EnvironmentId,
+  ProjectId,
+  ProviderInstanceId,
+  ThreadId,
+} from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 import {
   groupThreadsIntoSections,
@@ -201,6 +207,34 @@ describe("project sections", () => {
     );
     expect(threads[0]?.title).toBe("11/7 Handoff title");
     expect(threads[1]).toEqual({ id: "business", sectionId: "a", title: "Keep me" });
+  });
+
+  it("lists direct Orla launches but keeps background work and side chats out of sections", () => {
+    const launch = {
+      id: "mcp:launch:ita",
+      title: "IT Ally November close",
+      sectionId: "ht-ita",
+      createdBy: "agent",
+      creationSource: "mcp",
+      lineage: { parentThreadId: ORLA_THREAD_ID, relationshipToParent: "child" },
+      delegatedFrom: null,
+    };
+    const hidden = [
+      { ...launch, lineage: { ...launch.lineage, relationshipToParent: "subagent" } },
+      { ...launch, delegatedFrom: { threadId: ORLA_THREAD_ID } },
+      { ...launch, id: "thread:delegated-task:ita" },
+      { ...launch, lineage: { ...launch.lineage, sideChat: true } },
+      { ...launch, title: "/root/research" },
+      { ...launch, title: "Otis repair connection" },
+      { ...launch, sectionId: null, lineage: { ...launch.lineage, parentThreadId: "neon" } },
+    ];
+    expect(isSectionHelperThread(launch)).toBe(false);
+    expect(hidden.filter((thread) => !isSectionHelperThread(thread))).toEqual([]);
+    const groups = groupThreadsIntoSections(
+      [{ id: "ht-ita", name: "HT ITA IT Ally", collapsed: false }],
+      [launch, ...hidden],
+    );
+    expect(groups.map((group) => group.threads)).toEqual([[], [launch]]);
   });
 
   it("keeps exact current 11/8 titles and excludes helpers without modifying their records", () => {

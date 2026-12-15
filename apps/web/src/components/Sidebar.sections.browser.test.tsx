@@ -1,6 +1,7 @@
 import {
   DEFAULT_CLIENT_SETTINGS,
   EnvironmentId,
+  ORLA_THREAD_ID,
   ProjectId,
   ProviderInstanceId,
   ThreadId,
@@ -9,6 +10,13 @@ import {
 } from "@t3tools/contracts";
 import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/models";
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+  RouterProvider,
+} from "@tanstack/react-router";
 import { AsyncResult } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -255,6 +263,87 @@ describe("sidebar project sections", () => {
     await expect
       .element(screen.getByRole("button", { name: "Collapse Alpha section" }))
       .toBeVisible();
+  });
+
+  it("opens and highlights Orla launches in their own section and lists them in Recent", async () => {
+    using stack = new DisposableStack();
+    const { ui, data, environmentId, projectId, update } = await setupSectionSearch(stack);
+    const now = "2026-12-15T20:45:00Z";
+    vi.setSystemTime(new Date(now));
+    stack.defer(() => vi.useRealTimers());
+    data.project = {
+      ...data.project,
+      sections: [{ id: "ht-ita", name: "HT ITA IT Ally", collapsed: false }],
+    };
+    const orla = makeThreadFixture({
+      environmentId,
+      projectId,
+      id: ThreadId.make(ORLA_THREAD_ID),
+      title: "Orla",
+      sectionId: null,
+      childrenExpanded: false,
+    });
+    const launch = (id: string, title: string) => {
+      const thread = makeThreadFixture({
+        environmentId,
+        projectId,
+        id: ThreadId.make(`mcp:launch:${id}`),
+        title,
+        sectionId: "ht-ita",
+        sectionManualOverride: true,
+        followUpAt: null,
+        createdAt: now,
+        lineage: { rootThreadId: orla.id, parentThreadId: orla.id, relationshipToParent: "child" },
+      });
+      return {
+        ...thread,
+        source: { ...thread.source, createdBy: "agent" as const, creationSource: "mcp" as const },
+      };
+    };
+    const visited = {
+      ...launch("close", "IT Ally November close"),
+      pinnedAt: now,
+      lastVisitedAt: now,
+      hasPendingApprovals: true,
+    };
+    const fresh = { ...launch("update", "IT Ally update"), hasPendingUserInput: true };
+    const helper = launch("helper", "/root/hidden");
+    vi.mocked(useQuietThreadShells).mockReturnValue([orla, visited, fresh, helper]);
+
+    const root = createRootRoute({ component: ui });
+    const router = createRouter({
+      routeTree: root.addChildren([
+        createRoute({ getParentRoute: () => root, path: "/$environmentId/$threadId" }),
+      ]),
+      history: createMemoryHistory({ initialEntries: [`/${environmentId}/${orla.id}`] }),
+    });
+    // The active row follows the real route params on navigation.
+    await using screen = await render(<RouterProvider router={router} />, { router: false });
+    const section = screen.container.querySelector('[data-project-section="ht-ita"]')!;
+    expect(section.querySelector("[data-waiting-mark]")?.textContent).toBe("2");
+    const row = (id: ThreadId) =>
+      page.elementLocator(section.querySelector(`[data-sidebar-row="${environmentId}:${id}"]`)!);
+    await expect.element(row(fresh.id)).toBeVisible();
+    await row(visited.id).click();
+    await expect.element(row(visited.id)).toHaveAttribute("aria-current", "page");
+    expect(screen.container.textContent).not.toContain(helper.title);
+    await screen.getByRole("button", { name: "Recent", exact: true }).click();
+    const recent = screen.getByRole("list", { name: "HT ITA IT Ally" });
+    await expect.element(recent.getByText(visited.title)).toBeVisible();
+    await expect.element(recent.getByText(fresh.title)).toBeVisible();
+    await userEvent.hover(recent.getByText(fresh.title));
+    const freshItem = screen.container.querySelector(
+      `[data-thread-item="${environmentId}:${fresh.id}"]`,
+    )!;
+    await page
+      .elementLocator(freshItem)
+      .getByRole("button", { name: "Mark for follow-up" })
+      .click();
+    expect(update).toHaveBeenCalledWith({
+      environmentId,
+      input: { threadId: fresh.id, followUp: true },
+    });
+    expect(screen.container.textContent).not.toContain(helper.title);
   });
 
   it("searches section names and chat titles and restores collapsed sections", async () => {

@@ -1,6 +1,6 @@
 import { isDelegatedAppThread } from "@t3tools/contracts";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
-import { isSectionHelperThread } from "./projectSections.logic";
+import { sectionThreadKind } from "./projectSections.logic";
 
 export type RecentScope = "today_yesterday" | "last_3_days" | "all_unsettled" | "followup";
 
@@ -19,6 +19,7 @@ type RecentThread = Pick<
   | "delegatedFrom"
   | "workflowRun"
   | "createdAt"
+  | "pinnedAt"
   | "latestUserAuthoredMessageAt"
   | "lastVisitedAt"
   | "opens"
@@ -52,32 +53,18 @@ export function isRecentFinished(thread: RecentThread): boolean {
 }
 
 export function canFollowUp(thread: RecentThread): boolean {
-  return !isRecentFinished(thread) && !thread.deletedAt && !isAutomatedChat(thread);
+  return !isRecentFinished(thread) && !thread.deletedAt && recentChatKind(thread) !== "helper";
 }
 
-function isAutomatedChat(thread: RecentThread): boolean {
-  return (
-    isDelegatedAppThread(thread.source) ||
-    thread.lineage.relationshipToParent === "subagent" ||
-    isSectionHelperThread(thread) ||
-    Boolean(thread.workflowRun)
-  );
+function recentChatKind(thread: RecentThread) {
+  if (isDelegatedAppThread(thread.source) || thread.workflowRun) return "helper";
+  return sectionThreadKind(thread);
 }
 
-function isHumanChat(thread: RecentThread): boolean {
-  if (isAutomatedChat(thread)) return false;
-  return (
-    thread.followUpAt != null ||
-    thread.source.createdBy === "user" ||
-    thread.latestUserAuthoredMessageAt != null ||
-    thread.lastVisitedAt != null ||
-    (thread.opens?.openedAt ?? 0) > 0
-  );
-}
-
-function recentTouch(thread: RecentThread): number {
+function recentTouch(thread: RecentThread, includeLaunch: boolean): number {
   return Math.max(
-    thread.source.createdBy === "user" ? Date.parse(thread.createdAt) : -Infinity,
+    thread.source.createdBy === "user" || includeLaunch ? Date.parse(thread.createdAt) : -Infinity,
+    includeLaunch && thread.pinnedAt ? Date.parse(thread.pinnedAt) : -Infinity,
     thread.latestUserAuthoredMessageAt ? Date.parse(thread.latestUserAuthoredMessageAt) : -Infinity,
     thread.lastVisitedAt ? Date.parse(thread.lastVisitedAt) : -Infinity,
     thread.opens?.openedAt ?? -Infinity,
@@ -100,13 +87,17 @@ export function groupRecentThreads<Thread extends RecentThread>(
   const range =
     scope === "today_yesterday" ? 1 : new Date(today * DAY_MS).getUTCDay() === 1 ? 3 : 2;
   const candidates = threads.flatMap((thread) => {
-    if (thread.deletedAt || !isHumanChat(thread)) return [];
+    if (thread.deletedAt) return [];
+    const kind = recentChatKind(thread);
+    if (kind === "helper") return [];
     const finished = isRecentFinished(thread);
     if (finished && !(dateScope && showSettled)) return [];
     const marked = thread.followUpAt != null && !finished;
     if (scope === "followup" && !marked) return [];
     const pinned = marked && scope === "today_yesterday";
-    const touchedAt = recentTouch(thread);
+    const includeLaunch = kind === "orla-launch" && !!thread.sectionId && !finished;
+    const touchedAt = recentTouch(thread, includeLaunch);
+    if (!marked && !(touchedAt > 0)) return [];
     if (dateScope && !pinned) {
       const age = Number.isFinite(touchedAt) ? today - centralDay(touchedAt) : Infinity;
       if (age < 0 || age > range) return [];

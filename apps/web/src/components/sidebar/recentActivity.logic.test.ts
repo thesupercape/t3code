@@ -1,7 +1,7 @@
-import { ThreadId } from "@t3tools/contracts";
+import { ORLA_THREAD_ID, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 import { makeThreadFixture } from "../../test-fixtures";
-import { groupRecentThreads, recentFollowUpCount } from "./recentActivity.logic";
+import { canFollowUp, groupRecentThreads, recentFollowUpCount } from "./recentActivity.logic";
 
 const time = (value: string) => Date.parse(value);
 function chat(id: string, sectionId: string, createdAt: string) {
@@ -34,6 +34,62 @@ describe("Recent chats", () => {
       ["A", ["today", "yesterday"]],
       ["C", ["saturday", "friday"]],
     ]);
+  });
+
+  it("dates active Orla client launches by creation, pin or visit without reviving background work", () => {
+    const today = "2026-12-15T20:00:00Z";
+    const old = "2026-11-01T18:00:00Z";
+    const orla = ThreadId.make(ORLA_THREAD_ID);
+    const launch = (name: string, createdAt = old) => {
+      const thread = makeThreadFixture({
+        id: ThreadId.make(`mcp:launch:${name}`),
+        sectionId: "ht-ita",
+        createdAt,
+        lineage: { parentThreadId: orla, rootThreadId: orla, relationshipToParent: "child" },
+      });
+      return {
+        ...thread,
+        source: { ...thread.source, createdBy: "agent" as const, creationSource: "mcp" as const },
+      };
+    };
+    const fresh = launch("fresh", today);
+    const pinned = { ...launch("pinned"), pinnedAt: "2026-12-15T19:00:00Z" };
+    const visited = { ...launch("visited"), lastVisitedAt: "2026-12-15T18:00:00Z" };
+    const messaged = { ...launch("messaged"), latestUserAuthoredMessageAt: "2026-12-15T17:00:00Z" };
+    const opened = {
+      ...launch("opened"),
+      opens: { openedAt: time("2026-12-15T16:00:00Z"), score: 1, picks: [] },
+    };
+    const sideChat = { ...visited, lineage: { ...visited.lineage, sideChat: true } };
+    const threads = [
+      visited,
+      pinned,
+      fresh,
+      messaged,
+      opened,
+      launch("older"),
+      sideChat,
+      { ...fresh, sectionId: null },
+      { ...fresh, settledOverride: "settled" as const },
+      {
+        ...fresh,
+        lineage: { ...fresh.lineage, parentThreadId: ThreadId.make("neon") },
+        sectionId: null,
+      },
+      {
+        ...pinned,
+        lineage: { ...pinned.lineage, parentThreadId: null, relationshipToParent: null },
+      },
+    ];
+    expect(ids(groupRecentThreads(threads, "today_yesterday", true, time(today)))).toEqual([
+      ["ht-ita", [fresh.id, pinned.id, visited.id, messaged.id, opened.id]],
+    ]);
+    expect(ids(groupRecentThreads(threads, "all_unsettled", false, time(today)))).toEqual([
+      ["ht-ita", [fresh.id, pinned.id, visited.id, messaged.id, opened.id, "mcp:launch:older"]],
+    ]);
+    expect(canFollowUp(fresh)).toBe(true);
+    expect(canFollowUp(sideChat)).toBe(false);
+    expect(recentFollowUpCount([{ ...visited, followUpAt: today }])).toBe(1);
   });
 
   it("pins old follow-ups and excludes delegated or automated activity", () => {
