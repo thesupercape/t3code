@@ -534,6 +534,7 @@ it.each([
 function makeLocalCommandHarness(input: {
   readonly text: string;
   readonly startup?: string;
+  readonly delegatedThreadId?: ThreadId;
   readonly sections?: readonly ProjectSection[];
   readonly manualContinuation?: boolean;
   readonly nativeResumeUnsupported?: boolean;
@@ -600,7 +601,7 @@ function makeLocalCommandHarness(input: {
 }) {
   const settledRuns: Array<string> = [];
   const now = DateTime.makeUnsafe("2026-09-04T12:00:00Z");
-  const threadId = ThreadId.make("thread-native-account-command");
+  const threadId = input.delegatedThreadId ?? ThreadId.make("thread-native-account-command");
   const runId = RunId.make("run-native-account-command");
   const rootNodeId = NodeId.make("root-native-account-command");
   const attemptId = RunAttemptId.make("attempt-native-account-command");
@@ -1513,6 +1514,7 @@ function makeLocalCommandHarness(input: {
           updatedAt: handoff.createdAt,
         }),
   );
+  const getRunMessage = vi.fn<ProjectionStore.ProjectionStoreV2Shape["getRunMessage"]>();
   const getTurnStartContext = vi.fn(() =>
     Effect.succeed({
       ...projection,
@@ -1644,6 +1646,7 @@ function makeLocalCommandHarness(input: {
         Layer.mock(ProjectionStore.ProjectionStoreV2)({
           getForkSourceRunIds: () => Effect.succeed(parentRecords.runs.map((run) => run.id)),
           getThreadRecords,
+          getRunMessage,
           getTurnStartContext,
           getTurnItem: () => Effect.succeed(null),
           getInheritedBackgroundTurnItems,
@@ -1695,6 +1698,7 @@ function makeLocalCommandHarness(input: {
     interruptRun,
     settledRuns,
     getThreadRecords,
+    getRunMessage,
     getTurnStartContext,
     getInheritedBackgroundTurnItems,
     getThread,
@@ -1810,6 +1814,78 @@ effectIt.effect(
       expect(started.sectionContext).toContain("CURRENT WORKROOM AGENTS AND ROUTING");
       expect(started.sectionContext).toContain("Use ITA procedures.");
       expect(started.message.text).toBe("Which workspace and rules?");
+    }),
+);
+
+effectIt.effect.each(["user", "agent"] as const)(
+  "binds a Chrome handoff to the delegating Orla turn (source %s)",
+  (author) =>
+    Effect.gen(function* () {
+      const home = yield* HostProcess.HomeDirectory;
+      const parent = ThreadId.make("orla-main");
+      const child = ThreadId.make("thread:delegated-task:books");
+      const nodeId = NodeId.make("node:delegated-task:books");
+      const runId = RunId.make("parent-run");
+      const harness = makeLocalCommandHarness({
+        text: "Chrome handoff: books.example",
+        createdBy: "agent",
+        delegatedThreadId: child,
+        failReadsAfterRunning: true,
+        startup: "WORKROOM",
+        workspaceRoot: `${home}/Codex_Workroom`,
+      });
+      const initial = harness.projection();
+      harness.setProjection({
+        ...initial,
+        thread: {
+          ...initial.thread,
+          lineage: {
+            parentThreadId: parent,
+            rootThreadId: parent,
+            relationshipToParent: "subagent",
+          },
+          forkedFrom: { type: "node", nodeId },
+        },
+        messages: initial.messages.map((message) => ({ ...message, senderThreadId: parent })),
+        runs: initial.runs.map((run) => ({
+          ...run,
+          ordinal: 1,
+          modelSelection: {
+            ...run.modelSelection,
+            instanceId: ProviderInstanceId.make("codex-christine"),
+          },
+        })),
+      });
+      harness.getThreadRecords.mockImplementation((id) =>
+        Effect.succeed(
+          id === parent
+            ? ({
+                subagents: [{ origin: "app_owned", childThreadId: child, runId }],
+              } as never)
+            : harness.projection(),
+        ),
+      );
+      harness.getRunMessage.mockReturnValueOnce(
+        Effect.succeed({
+          ...initial.messages[0]!,
+          id: MessageId.make("source-id"),
+          threadId: parent,
+          runId,
+          createdBy: author,
+          creationSource: "web",
+          text: "Please use my open Books tab in Chrome.",
+        }),
+      );
+      yield* harness.start;
+      expect(harness.getThreadRecords).toHaveBeenCalledWith(parent, ["subagents"], {
+        subagentIds: [nodeId],
+      });
+      expect(harness.getRunMessage).toHaveBeenCalledWith(parent, runId);
+      const started = harness.startRootRun.mock.calls[0]![0];
+      expect(started.sectionContext?.includes("verify user message source-id")).toBe(
+        author === "user",
+      );
+      expect(started.message.senderThreadId).toBe(parent);
     }),
 );
 

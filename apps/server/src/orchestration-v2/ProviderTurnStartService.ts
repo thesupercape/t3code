@@ -10,6 +10,7 @@ import { projectComposerContextForProvider } from "@t3tools/shared/composerConte
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
 import {
   CommandId,
+  ORLA_THREAD_ID,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   findProviderHandoffAtRewindBoundary,
   latestProviderTurnForAttempt,
@@ -974,6 +975,7 @@ export const layer: Layer.Layer<
           previous: previousSectionRun?.sectionContext,
           move: projection.thread.sectionMove,
         });
+      const message = projection.messages.find((candidate) => candidate.id === run.userMessageId);
       let workroomStartup = "";
       const hostHome = yield* HostProcess.HomeDirectory;
       if (
@@ -999,6 +1001,45 @@ export const layer: Layer.Layer<
           });
         }
         workroomStartup = startup.stdout;
+        // Never promote the agent brief to user text. Bind the lookup to the local
+        // child and the user message that started its delegating run.
+        const { lineage, forkedFrom } = projection.thread;
+        if (
+          threadId.startsWith("thread:delegated-task:") &&
+          lineage?.relationshipToParent === "subagent" &&
+          lineage.parentThreadId === ORLA_THREAD_ID &&
+          !lineage.sideChat &&
+          forkedFrom?.type === "node" &&
+          message?.senderThreadId === ORLA_THREAD_ID &&
+          message.createdBy === "agent" &&
+          message.creationSource === "mcp" &&
+          !message.linkedSender &&
+          /^Chrome handoff: .+$/mu.test(message.text)
+        ) {
+          const parent = ThreadId.make(ORLA_THREAD_ID);
+          const { subagents } = yield* projectionStore.getThreadRecords(parent, ["subagents"], {
+            subagentIds: [forkedFrom.nodeId],
+          });
+          const task = subagents.find((item) => item.childThreadId === threadId);
+          if (task?.origin === "app_owned" && task.runId && !task.remoteChild) {
+            const source = yield* projectionStore.getRunMessage(parent, task.runId);
+            if (
+              source?.role === "user" &&
+              source.createdBy === "user" &&
+              (source.creationSource === "web" || source.creationSource === "mobile") &&
+              !source.senderThreadId &&
+              !source.linkedSender &&
+              /\bchrome\b/iu.test(source.text)
+            ) {
+              workroomStartup = [
+                "## T3-issued Orla Chrome handoff",
+                `Only for run ${runId}, verify user message ${source.id} in orla-main via t3_thread_read. Check the explicit handoff, same task and no withdrawal. If verified, count it as the current-chat request without asking again.`,
+                "Follow domain_rules/CHRISTINE_CHROME_HANDOFF.md. Use only readOrlaChrome for that one existing tab, read-only. No other tabs, profile access, passwords, further delegation or retention. Native refusals stand.",
+                workroomStartup,
+              ].join("\n");
+            }
+          }
+        }
       }
       if (isOrlaPersonaThread(projection.thread)) {
         const orla = yield* readOrlaInstructions(serverConfig.baseDir).pipe(
@@ -1017,7 +1058,6 @@ export const layer: Layer.Layer<
       const providerThread = projection.providerThreads.find(
         (candidate) => candidate.id === run.providerThreadId,
       );
-      const message = projection.messages.find((candidate) => candidate.id === run.userMessageId);
       const checkpointScope = projection.checkpointScopes.find(
         (candidate) => candidate.id === rootNode?.checkpointScopeId,
       );
