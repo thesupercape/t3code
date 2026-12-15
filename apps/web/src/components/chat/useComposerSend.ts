@@ -4,6 +4,7 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
 import { isClearComposerCommand, parseSideChatCommand } from "@t3tools/shared/composerTrigger";
 import { readWorktreeBaseBranch } from "../../worktreeRepositoryChoiceStore";
+import { recordAcceptedSend } from "./unreadMessages.logic";
 import { armFreshSession, disarmFreshSession, readFreshSessionArm } from "./freshSessionArms";
 import {
   mergeDirectPreviewAnnotation,
@@ -1754,6 +1755,11 @@ export function useComposerSend(input: ComposerSendInput) {
         failure = startResult;
       } else {
         turnStartSucceeded = true;
+        recordAcceptedSend(
+          scopedThreadKey(scopeThreadRef(environmentId, threadIdForSend)),
+          messageIdForSend,
+          messageCreatedAt,
+        );
         if (isSkillReloadCommand(trimmed)) {
           void refreshProviders({
             environmentId,

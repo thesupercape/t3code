@@ -35,6 +35,31 @@ import {
   workEntryDisplayLabel,
   workEntryIsVisibleInGroup,
 } from "./MessagesTimeline.logic";
+import { resolveUnreadMessages } from "./unreadMessages.logic";
+
+it("counts messages after the last human send even if history pages out its row", () => {
+  const fixture = makeStreamingTimelineFixture("Working");
+  const rows = deriveMessagesTimelineRows({
+    timelineEntries: deriveTimelineEntriesFromVisibleTurnItems({
+      visibleTurnItems: fixture.visibleTurnItems,
+      optimisticMessages: [],
+    }),
+    isWorking: true,
+    runningRunId: fixture.runId,
+    activeTurnStartedAt: fixture.time(5),
+    turnDiffSummaries: [],
+    supportsConversationRollback: false,
+  });
+  const { read, unread } = resolveUnreadMessages(rows, null, fixture.time(1));
+  expect(read).toMatchObject({ id: "live-user", ordinal: 5 });
+  expect(unread).toMatchObject({ rowId: "live-assistant", count: 1, streaming: true });
+  const withoutAnchor = rows.filter((row) => row.id !== "live-user");
+  expect(resolveUnreadMessages(withoutAnchor, read, fixture.time(10)).unread).toMatchObject({
+    rowId: "live-assistant",
+    count: 1,
+  });
+  expect(resolveUnreadMessages(rows, unread!.latest, fixture.time(1)).unread).toBeNull();
+});
 
 describe("deriveMessagesTimelineRows", () => {
   it.each(["waiting"] as const)(

@@ -23956,5 +23956,8 @@
   "88a26041d53cbae2": "Marquer ici",
   "f30a241696af535c": "Bookmark this line",
   "8a645ab9a99ca960": "Vous en étiez ici",
-  "9de73f1739560f7a": "Supprimer le marque-page de lecture"
+  "9de73f1739560f7a": "Supprimer le marque-page de lecture",
+  "f370724d9843cb0f": ["Non lus à partir d’ici · ", ["count"], " non lus"],
+  "661d217e254bf7b9": "Marquer comme lu",
+  "6d92b479022389de": "Aller au premier message non lu"
 }

@@ -23544,5 +23544,8 @@
   "88a26041d53cbae2": "Bookmark here",
   "f30a241696af535c": "Bookmark this line",
   "8a645ab9a99ca960": "Left off here",
-  "9de73f1739560f7a": "Clear reading bookmark"
+  "9de73f1739560f7a": "Clear reading bookmark",
+  "f370724d9843cb0f": ["Unread from here · ", ["count"], " new"],
+  "661d217e254bf7b9": "Mark read",
+  "6d92b479022389de": "Jump to first unread"
 }

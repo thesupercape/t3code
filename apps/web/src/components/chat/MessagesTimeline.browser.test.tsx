@@ -64,6 +64,7 @@ import { act, fakeTimers, render, stubGlobal } from "../../../test/render";
 import { observeResize } from "~/lib/observeResize";
 import { RevertConfirmHost, openRevertConfirm } from "./ChatOverlayHosts";
 import { MessagesTimeline } from "./MessagesTimeline";
+import { readPositionKey, recordAcceptedSend } from "./unreadMessages.logic";
 import { ComposerEmojiAndBookmark, ReadingBookmarkProvider } from "./ReadingBookmark";
 import { READING_BLOCK_MARGIN, readingBookmarkStorageKey } from "./readingBookmark.logic";
 import { OrlaClientRail } from "../orla/OrlaClientRail";
@@ -1510,6 +1511,200 @@ function expectActiveBookmark(toggle: HTMLElement, marker: HTMLElement, row: HTM
   expect(marker.textContent).toContain("Left off here");
   expect(marker.firstElementChild!.getBoundingClientRect().width).toBeGreaterThan(100);
 }
+
+it("keeps unread and bookmarked positions independent across visits, sends and threads", async () => {
+  const props = baseProps();
+  const key = props.routeThreadKey;
+  const other = key + "-other";
+  const storageKey = readPositionKey(key);
+  onTestFinished(() => {
+    for (const name of [storageKey, readPositionKey(other), readingBookmarkStorageKey(key)])
+      localStorage.removeItem(name);
+  });
+  const first = message("Known", { role: "assistant" }, "known");
+  const reply = message("Reply", { role: "assistant" }, "reply");
+  const agent = message("From another chat", { createdBy: "agent" }, "agent");
+  const ui = (thread: string, entries: Entry[], lastVisitedAt: string | null = null) => (
+    <ReadingBookmarkProvider threadKey={thread}>
+      <MessagesTimeline
+        {...props}
+        routeThreadKey={thread}
+        timelineEntries={entries}
+        unreadControls={{ lastVisitedAt, bottom: 0 }}
+      />
+    </ReadingBookmarkProvider>
+  );
+  await using screen = await renderElement(ui(key, [first]));
+  expect(JSON.parse(localStorage.getItem(storageKey)!)).toMatchObject({ id: "known" });
+  expect(screen.text()).not.toContain("Unread from here");
+  await screen.rerender(ui(key, [first, reply, agent]));
+  const divider = () => screen.container.querySelector<HTMLElement>("[data-unread-divider]");
+  await vi.waitFor(() => expect(divider()?.textContent).toContain("Unread from here · 2 new"));
+  const frame = divider()!.nextElementSibling!;
+  expect(frame.querySelector('[data-message-id="reply"]')).not.toBeNull();
+  await click(frame.querySelector<HTMLElement>('button[aria-label="Bookmark here"]')!);
+  const bookmark = () =>
+    screen.container.querySelector<HTMLElement>("[data-reading-bookmark-marker]");
+  await vi.waitFor(() => expect(bookmark()?.textContent).toContain("Left off here"));
+  expect(divider()!.getBoundingClientRect().bottom).toBeLessThanOrEqual(
+    bookmark()!.getBoundingClientRect().top + 1,
+  );
+  await screen.rerender(ui(other, [first, reply, agent]));
+  await vi.waitFor(() => expect(divider()).toBeNull());
+  await screen.rerender(ui(key, [first, reply, agent], "2027-01-01T00:00:00Z"));
+  await vi.waitFor(() => expect(divider()?.textContent).toContain("2 new"));
+  await click(screen.button("Mark read"));
+  await vi.waitFor(() => expect(divider()).toBeNull());
+  expect(bookmark()?.textContent).toContain("Left off here");
+  expect(JSON.parse(localStorage.getItem(storageKey)!)).toMatchObject({ id: "agent" });
+  const incoming = message("One more", { role: "assistant" }, "more");
+  const updated = [first, reply, agent, incoming];
+  await screen.rerender(ui(key, [...updated, message("Pending send", {}, "pending")]));
+  await vi.waitFor(() => expect(divider()?.textContent).toContain("1 new"));
+  await screen.rerender(ui(key, updated));
+  expect(divider()?.textContent).toContain("1 new");
+  await act(async () => recordAcceptedSend(key, "queued", "2026-03-17T19:12:30.000Z"));
+  await vi.waitFor(() => expect(divider()).toBeNull());
+  expect(bookmark()?.textContent).toContain("Left off here");
+  expect(JSON.parse(localStorage.getItem(readPositionKey(other))!)).toMatchObject({ id: "agent" });
+});
+
+it.each(["scroll", "switch"])(
+  "keeps unread on opening and during streaming, then clears on %s after reading the end",
+  async (action) => {
+    const props = baseProps();
+    const key = props.routeThreadKey;
+    onTestFinished(() => localStorage.removeItem(readPositionKey(key)));
+    using _focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    const otherKey = key + "-another";
+    onTestFinished(() => localStorage.removeItem(readPositionKey(otherKey)));
+    const ui = (streaming: boolean, thread = key) => (
+      <MessagesTimeline
+        {...props}
+        routeThreadKey={thread}
+        timelineEntries={[message("Reading", { role: "assistant", streaming }, "reply")]}
+        unreadControls={{ lastVisitedAt: "2026-03-17T19:12:27.000Z", bottom: 0 }}
+      />
+    );
+    await using screen = await renderElement(ui(true));
+    await vi.waitFor(() => {
+      expect(screen.buttons("Mark read")).toHaveLength(1);
+      expect(screen.buttons("Jump to first unread")).toHaveLength(0);
+    });
+    const down = () =>
+      props.listRef
+        .current!.getScrollableNode()!
+        .dispatchEvent(new WheelEvent("wheel", { deltaY: 80, bubbles: true }));
+    using _timers = fakeTimers();
+    down();
+    await act(async () => vi.advanceTimersByTimeAsync(5000));
+    expect(screen.buttons("Mark read")).toHaveLength(1);
+    await screen.rerender(ui(false));
+    await act(async () => vi.advanceTimersByTimeAsync(5000));
+    expect(screen.buttons("Mark read")).toHaveLength(1);
+    if (action === "switch") {
+      await screen.rerender(ui(false, otherKey));
+      expect(JSON.parse(localStorage.getItem(readPositionKey(key))!)).toMatchObject({
+        id: "reply",
+      });
+      expect(JSON.parse(localStorage.getItem(readPositionKey(otherKey))!)).toMatchObject({
+        id: null,
+      });
+      return;
+    }
+    down();
+    await act(async () => vi.advanceTimersByTimeAsync(2500));
+    expect(screen.buttons("Mark read")).toHaveLength(1);
+    await act(async () => vi.advanceTimersByTimeAsync(500));
+    expect(screen.buttons("Mark read")).toHaveLength(0);
+  },
+);
+
+it("recovers the first unread reply when only the newest page was loaded", async () => {
+  const props = baseProps();
+  const key = props.routeThreadKey;
+  onTestFinished(() => localStorage.removeItem(readPositionKey(key)));
+  const known = message("Already read", { role: "assistant" }, "known");
+  const reply = message("First unread", { role: "assistant" }, "earlier");
+  const newest = message("Latest", { role: "assistant" }, "newest");
+  recordAcceptedSend(key, "known", "2026-03-17T19:12:27.000Z");
+  const load = vi.fn();
+  function Timeline() {
+    const [entries, setEntries] = useState([newest]);
+    return (
+      <MessagesTimeline
+        {...props}
+        timelineEntries={entries}
+        unreadControls={{ lastVisitedAt: null, bottom: 0 }}
+        historyControls={{
+          hasMoreHistory: true,
+          loading: false,
+          error: null,
+          onLoadEarlier: (id) => {
+            load(id);
+            setEntries([known, reply, newest]);
+          },
+        }}
+      />
+    );
+  }
+  await using screen = await renderElement(<Timeline />);
+  await vi.waitFor(() => expect(screen.text()).toContain("Unread from here · 2 new"));
+  expect(load).toHaveBeenCalledExactlyOnceWith("known");
+  expect(
+    screen.container.querySelector('[data-unread-divider] + div [data-message-id="earlier"]'),
+  ).not.toBeNull();
+});
+
+it("jumps to the first unread row from either side of a virtualized timeline", async () => {
+  const props = baseProps();
+  const key = props.routeThreadKey;
+  onTestFinished(() => localStorage.removeItem(readPositionKey(key)));
+  const entries = Array.from({ length: 120 }, (_, i) =>
+    message(
+      "Reply " + i,
+      { role: "assistant", createdAt: new Date(Date.parse(CREATED_AT) + i * 1000).toISOString() },
+      "reply-" + i,
+    ),
+  );
+  await using screen = await renderElement(
+    <div className="h-[410px] min-h-0">
+      <MessagesTimeline
+        {...props}
+        timelineEntries={entries}
+        liveFollowEnabled={false}
+        unreadControls={{
+          lastVisitedAt: new Date(Date.parse(CREATED_AT) + 59000).toISOString(),
+          bottom: 0,
+        }}
+      />
+    </div>,
+  );
+  const node = () => props.listRef.current!.getScrollableNode()!;
+  const jump = "Jump to first unread";
+  const jumpAndCheck = async () => {
+    await vi.waitFor(() => expect(screen.buttons(jump)).toHaveLength(1));
+    await click(screen.button(jump));
+    await vi.waitFor(() => {
+      const divider = screen.container.querySelector<HTMLElement>("[data-unread-divider]")!;
+      expect(divider.textContent).toContain("60 new");
+      expect(
+        divider.nextElementSibling?.querySelector('[data-message-id="reply-60"]'),
+      ).not.toBeNull();
+      const offset = divider.getBoundingClientRect().top - node().getBoundingClientRect().top;
+      expect(offset).toBeGreaterThanOrEqual(0);
+      expect(offset).toBeLessThan(50);
+      expect(screen.buttons(jump)).toHaveLength(0);
+    });
+  };
+  await vi.waitFor(() => expect(node().scrollTop).toBeGreaterThan(2000));
+  await jumpAndCheck();
+  await props.listRef.current!.scrollToIndex({ index: 0, animated: false });
+  await jumpAndCheck();
+  await click(screen.button("Mark read"));
+  await vi.waitFor(() => expect(screen.buttons("Mark read")).toHaveLength(0));
+  expect(screen.buttons(jump)).toHaveLength(0);
+});
 
 it("saves, lists, jumps to, and clears several reading bookmarks at exact timeline positions", async () => {
   const props = baseProps();
