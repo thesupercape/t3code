@@ -793,3 +793,68 @@ it("retains a verified launch over an older owner after completion and hides sup
   expect(send.mock.calls[0]![0].input.threadId).toBe("fresh");
   expect(toast).toHaveBeenCalledWith(expect.objectContaining({ title: "Question sent" }));
 });
+
+it("hides empty sections and keeps the linked question usable without a report", async () => {
+  using stack = new DisposableStack();
+  using toast = vi.spyOn(toastManager, "add").mockReturnValue("test");
+  const { view, row, send } = liveFixture(stack);
+  const empty = {
+    ...handoff,
+    think: "No assessment recorded.",
+    fix: "  N/A ",
+    changed: "No change recorded.",
+    unchecked: "Verify the result after your decision.",
+  };
+  const done = { area: "done" as const };
+  await using screen = await render(
+    view(done, [{ ...empty, changed: "No changes were made to Friday’s hours." }]),
+  );
+  await screen.getByRole("searchbox").fill("Check missing pay");
+  const item = screen.getByRole("article");
+  await item.getByRole("button", { name: "Done", exact: true }).click();
+  await expect.element(item.getByText("What changed")).toBeVisible();
+  await expect.element(item.getByText("No changes were made to Friday’s hours.")).toBeVisible();
+  for (const label of [
+    "What we think",
+    "The fix",
+    "Not checked yet",
+    "Verify the result after your decision.",
+  ])
+    await expect.element(item.getByText(label, { exact: true })).not.toBeInTheDocument();
+  await screen.rerender(view(done, [empty]));
+  expect(item.element().querySelector("dl")).toBeNull();
+  await expect.element(item.getByText("Settled / FYI")).not.toBeInTheDocument();
+  await expect.element(item.getByText("Review Open Items (Connect)")).not.toBeInTheDocument();
+  const missing = {
+    detail: "No update recorded yet.",
+    triage: { ...row.triage!, fix: " ", changes: "", unchecked: "No further step recorded." },
+  };
+  const boilerplate = "Not checked yet: Verify the result after your decision.";
+  await screen.rerender(
+    view({
+      ...done,
+      detail: "Two hours missing.",
+      triage: { ...missing.triage, facts: [boilerplate, "Friday was omitted."] },
+    }),
+  );
+  await expect.element(item.getByText("Friday was omitted.")).toBeVisible();
+  await expect.element(item.getByText(boilerplate)).not.toBeInTheDocument();
+  await screen.rerender(
+    view({ ...done, ...missing, triage: { ...missing.triage, threadId: "unlinked" } }),
+  );
+  expect(item.element().querySelector("dl")).toBeNull();
+  await expect.element(item.getByText("Review Open Items (Connect)")).toBeVisible();
+  await screen.rerender(view({ ...done, ...missing }));
+  expect(item.element().querySelector("dl")).toBeNull();
+  await expect.element(item.getByRole("button", { name: "Open chat" })).toBeVisible();
+  await item.getByRole("textbox", { name: "Ask a question" }).fill("Are the hours final?");
+  await item.getByRole("button", { name: "Send question" }).click();
+  expect(send.mock.calls[0]![0].input).toMatchObject({
+    threadId: "pay",
+    message: { text: "Are the hours final?" },
+  });
+  expect(toast).toHaveBeenCalledWith(expect.objectContaining({ title: "Question sent" }));
+  await screen.rerender(view(missing));
+  expect(item.element().querySelector("dl")).toBeNull();
+  await expect.element(item.getByRole("textbox", { name: "Ask a question" })).toBeVisible();
+});

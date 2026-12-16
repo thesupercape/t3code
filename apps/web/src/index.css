@@ -2876,6 +2876,8 @@ code {
   --color-otis-chrome: #1b1b1b;
   --color-orla: #8b5cf6;
   --color-orla-ink: #7c3aed;
+  --color-triage-ink: var(--color-slate-950);
+  --color-triage-paper: var(--color-slate-50);
   --color-orla-glow: #c4b5fd;
   --color-otis-text: #f4f4f4;
   --color-otis-button-text: #f2f2f2;
