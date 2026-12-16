@@ -200,6 +200,7 @@ import { canMoveThreadWorkspace, openThreadWorkspaceDialog } from "../state/thre
 import { openThreadHandoffDialog, readCanMoveThreads } from "../state/threadHandoff";
 import {
   buildThreadRouteParams,
+  isThreadRoutePathname,
   resolveActiveThreadRouteRef,
   resolveThreadRouteTarget,
 } from "../threadRoutes";
@@ -347,7 +348,7 @@ import { SidebarWaitingGroup } from "./sidebar/SidebarWaitingGroup";
 import { SidebarAnswerPopover } from "./sidebar/SidebarAnswerPopover";
 import { SidebarProjectSections, type SectionDraft } from "./sidebar/SidebarProjectSections";
 import { SectionPanel } from "./sections/SectionPanel";
-import { useSectionLinkStore } from "../sectionLinkStore";
+import { revealSection, useSectionLinkStore } from "../sectionLinkStore";
 import { Sheet, SheetPopup, SheetHeader, SheetTitle } from "./ui/sheet";
 import { useRightPanelStore } from "../rightPanelStore";
 import {
@@ -1313,13 +1314,20 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   useEffect(() => {
     if (!linkedSection) return;
     setOpen(true);
-    setOpenMobile(true);
+    setOpenMobile(linkedSection.showInDrawer === true);
     return router.subscribe("onResolved", () => {
+      const { target } = useSectionLinkStore.getState();
+      const { pathname } = router.state.location;
+      if (!target || pathname === `/section/${encodeURIComponent(target.sectionId)}`) return;
       if (
-        router.state.location.pathname !== `/section/${encodeURIComponent(linkedSection.sectionId)}`
-      ) {
-        useSectionLinkStore.setState({ target: null });
-      }
+        target.threadId &&
+        isThreadRoutePathname(pathname, {
+          environmentId: target.environmentId,
+          threadId: target.threadId,
+        })
+      )
+        return;
+      useSectionLinkStore.setState({ target: null });
     });
   }, [linkedSection, router, setOpen, setOpenMobile]);
   const [nativeSourceOnly, setNativeSourceOnly] = useState(false);
@@ -2210,20 +2218,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   }: (typeof sectionSearchResults)[number]) => {
     trackLocalActivity({ ev: "search", queryLen: threadSearchQuery.length });
     clearThreadSearch();
+    revealSection({
+      environmentId: project.environmentId,
+      projectId: project.id,
+      sectionId: section.id,
+      parentSectionId: section.parentSectionId,
+    });
     await router.navigate({
       to: "/section/$sectionId",
       params: { sectionId: section.id },
-    });
-    const ui = useUiStateStore.getState();
-    ui.setSidebarEnvironmentScopeId(project.environmentId);
-    ui.setSidebarProjectScopeKeys([]);
-    useSectionLinkStore.setState({
-      target: {
-        environmentId: project.environmentId,
-        projectId: project.id,
-        sectionId: section.id,
-        ...(section.parentSectionId ? { parentSectionId: section.parentSectionId } : {}),
-      },
     });
   };
   const handleThreadSearchKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {

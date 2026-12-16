@@ -1,6 +1,7 @@
 /* oxlint-disable t3code/no-untranslated-copy -- Orla's internal English client rail for Christine */
 import {
   ORLA_THREAD_ID,
+  OTIS_THREAD_ID,
   connectClientForSection,
   type ConnectClient,
   type EnvironmentId,
@@ -29,6 +30,7 @@ export interface OrlaRailThreadInput {
   readonly createdAt: string;
   readonly updatedAt: string;
   readonly archivedAt: string | null;
+  readonly deletedAt?: string | null;
   readonly settledOverride: "settled" | "active" | null;
   readonly latestUserMessageAt: string | null;
   readonly hasPendingApprovals: boolean;
@@ -329,6 +331,58 @@ function isExcludedRailSection(section: ProjectSection): boolean {
   return section.name.trim().toLowerCase() === "otis work";
 }
 
+function isVisibleSectionChat(thread: OrlaRailThreadInput) {
+  return (
+    thread.id !== ORLA_THREAD_ID &&
+    thread.id !== OTIS_THREAD_ID &&
+    thread.archivedAt === null &&
+    thread.deletedAt == null &&
+    !!thread.sectionId &&
+    !isSectionHelperThread(thread) &&
+    !thread.source?.tags?.includes("otis-infrastructure")
+  );
+}
+
+export function resolveSectionChats(
+  project: OrlaRailProjectInput,
+  section: ProjectSection,
+  threads: readonly OrlaRailThreadInput[],
+) {
+  const children = new Map<string, ProjectSection[]>();
+  for (const child of project.sections ?? []) {
+    if (!child.parentSectionId || isExcludedRailSection(child)) continue;
+    const siblings = children.get(child.parentSectionId);
+    if (siblings) siblings.push(child);
+    else children.set(child.parentSectionId, [child]);
+  }
+  const included = new Map([[section.id, section]]);
+  // A folder link also covers clients that have their own rows in the rail.
+  for (const parent of included.values()) {
+    for (const child of children.get(parent.id) ?? []) {
+      included.set(child.id, child);
+    }
+  }
+  const chats = threads.flatMap((thread) => {
+    if (thread.environmentId !== project.environmentId || thread.projectId !== project.id)
+      return [];
+    const owner = thread.sectionId && included.get(thread.sectionId);
+    if (!owner || isExcludedRailSection(owner) || !isVisibleSectionChat(thread)) return [];
+    return [
+      {
+        section: owner,
+        ref: scopeThreadRef(thread.environmentId, thread.id),
+        title: thread.title,
+        status: classifyOrlaRailThread(thread),
+        lastActivityMs: threadActivityMs(thread),
+      },
+    ];
+  });
+  chats.sort(
+    (a, b) => b.lastActivityMs - a.lastActivityMs || a.ref.threadId.localeCompare(b.ref.threadId),
+  );
+  return { chats, newest: chats.find((chat) => chat.status.isOpen) ?? chats[0] };
+}
+
 function shouldOwnRailEntry(section: ProjectSection, sections: readonly ProjectSection[]): boolean {
   if (!section.parentSectionId) return true;
   const parent = sections.find((entry) => entry.id === section.parentSectionId);
@@ -436,13 +490,7 @@ export function buildOrlaClientRailItems(input: {
 
   // Attach visible, non-archived, non-helper threads to their owning rail entries.
   for (const thread of threads) {
-    if (thread.id === ORLA_THREAD_ID) continue;
-    if (thread.archivedAt !== null) continue;
-    if (!thread.sectionId) continue;
-    if (isSectionHelperThread(thread)) continue;
-    // Side chats, Orla's side quests among them, live inside their parent's view.
-    if (thread.lineage?.sideChat === true) continue;
-    if (thread.source?.tags?.includes("otis-infrastructure")) continue;
+    if (!isVisibleSectionChat(thread)) continue;
 
     const sectionKey = `${thread.environmentId}:${thread.projectId}:${thread.sectionId}`;
     const target = ownerByProjectSection.get(sectionKey);

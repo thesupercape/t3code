@@ -16,11 +16,13 @@ import {
   createRoute,
   createRouter,
   RouterProvider,
+  Outlet,
 } from "@tanstack/react-router";
 import { AsyncResult } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { useState } from "react";
+import { create } from "zustand";
 import { act, render } from "../../test/render";
 import { __setClientSettingsForTests, getClientSettings } from "../hooks/useSettings";
 import {
@@ -28,6 +30,7 @@ import {
   readProjects,
   useProjects,
   useQuietThreadShells,
+  useVisibleThreadShells,
   useServerConfigs,
 } from "../state/entities";
 import { DraftId, useComposerDraftStore } from "../composerDraftStore";
@@ -36,6 +39,7 @@ import { useUiStateStore } from "../uiStateStore";
 import { useSectionLinkStore } from "../sectionLinkStore";
 import { makeThreadFixture } from "../test-fixtures";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { Route as sectionRoute } from "../routes/_chat.section.$sectionId";
 import Sidebar from "./Sidebar";
 import { SidebarProvider } from "./ui/sidebar";
 import { SidebarProjectSections } from "./sidebar/SidebarProjectSections";
@@ -152,15 +156,41 @@ describe("sidebar project sections", () => {
       },
     );
     vi.mocked(useOrchestrationCommand).mockReturnValue(update);
-    const ui = () => (
-      <SidebarProvider>
-        <aside className="flex h-screen w-72 flex-col">
-          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
-        </aside>
-      </SidebarProvider>
+    const sidebar = () => (
+      <aside className="flex h-screen w-72 flex-col">
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </aside>
     );
+    const ui = () => <SidebarProvider>{sidebar()}</SidebarProvider>;
     await page.viewport(1024, 900);
-    return { ui, update, data, environmentId, projectId };
+    const sectionRouter = (initialPath = "/") => {
+      const root = createRootRoute({
+        component: () => (
+          <SidebarProvider>
+            {sidebar()}
+            <Outlet />
+          </SidebarProvider>
+        ),
+      });
+      const layout = createRoute({ getParentRoute: () => root, id: "_chat" });
+      return createRouter({
+        routeTree: root.addChildren([
+          layout.addChildren([
+            createRoute({ getParentRoute: () => layout, path: "/" }),
+            createRoute({ getParentRoute: () => layout, path: "/draft/$draftId" }),
+            createRoute({ getParentRoute: () => layout, path: "/$environmentId/$threadId" }),
+            createRoute({
+              getParentRoute: () => layout,
+              path: "/section/$sectionId",
+              component: sectionRoute.options.component!,
+              validateSearch: sectionRoute.options.validateSearch!,
+            }),
+          ]),
+        ]),
+        history: createMemoryHistory({ initialEntries: [initialPath] }),
+      });
+    };
+    return { ui, update, data, environmentId, projectId, threads, sectionRouter };
   }
 
   it("opens Recent in the same sidebar and keeps old follow-ups easy to reach", async () => {
@@ -444,10 +474,44 @@ describe("sidebar project sections", () => {
     expect(order()).toEqual(["unsorted", "alpha", "zulu"]);
   });
 
-  it("opens a section search result with Enter and preserves its saved collapse state", async () => {
+  it("replaces a section search with its newest open Orla launch and preserves saved collapse", async () => {
     using stack = new DisposableStack();
-    const { ui, environmentId, projectId, data } = await setupSectionSearch(stack);
-    await using screen = await render(ui());
+    const { sectionRouter, threads, environmentId, projectId, data } =
+      await setupSectionSearch(stack);
+    const orla = ThreadId.make(ORLA_THREAD_ID);
+    const launch = makeThreadFixture({
+      sectionId: "zulu",
+      id: ThreadId.make("mcp:launch:review"),
+      title: "Review",
+      updatedAt: "2026-12-15T21:00:00Z",
+      lineage: { rootThreadId: orla, parentThreadId: orla, relationshipToParent: "child" },
+    });
+    const newer = { sectionId: "zulu", updatedAt: "2026-12-15T22:00:00Z" };
+    const chats = [
+      ...threads,
+      { ...launch, source: { ...launch.source, createdBy: "agent" as const } },
+      makeThreadFixture({ ...newer, id: ThreadId.make("settled"), settledOverride: "settled" }),
+      makeThreadFixture({
+        ...newer,
+        id: ThreadId.make("subagent"),
+        lineage: { ...launch.lineage, relationshipToParent: "subagent" },
+      }),
+      makeThreadFixture({
+        ...newer,
+        id: ThreadId.make("side"),
+        lineage: { ...launch.lineage, sideChat: true },
+      }),
+      makeThreadFixture({
+        ...newer,
+        id: ThreadId.make("delegated"),
+        delegatedFrom: { environmentId, threadId: orla, title: "Orla" },
+      }),
+    ];
+    vi.mocked(useQuietThreadShells).mockReturnValue(chats);
+    vi.mocked(useVisibleThreadShells).mockReturnValue(chats);
+    const router = sectionRouter();
+    // Mount the actual section route beside the sidebar to exercise the redirect and history.
+    await using screen = await render(<RouterProvider router={router} />, { router: false });
     const search = screen.getByRole("combobox", { name: /search.*threads/i });
     using scroll = vi.spyOn(Element.prototype, "scrollIntoView");
     await userEvent.fill(search, "zulu");
@@ -458,11 +522,14 @@ describe("sidebar project sections", () => {
     await expect.element(header).toBeVisible();
     await userEvent.keyboard("{Enter}");
     await vi.waitFor(() => {
-      expect(screen.router!.state.location.pathname).toBe("/section/zulu");
+      expect(decodeURIComponent(router.state.location.pathname)).toBe(
+        `/${environmentId}/${launch.id}`,
+      );
       expect(useSectionLinkStore.getState().target).toEqual({
         environmentId,
         projectId,
         sectionId: "zulu",
+        threadId: launch.id,
       });
     });
     await expect.element(search).toHaveValue("");
@@ -473,6 +540,101 @@ describe("sidebar project sections", () => {
       screen.container.querySelector('[data-project-section="zulu"]'),
     );
     expect(data.project.sections?.find((section) => section.id === "zulu")?.collapsed).toBe(true);
+    await expect.element(screen.getByText("Review", { exact: true })).toBeVisible();
+    expect(
+      screen.container
+        .querySelector(`[data-sidebar-row="${environmentId}:${launch.id}"]`)
+        ?.getAttribute("aria-current"),
+    ).toBe("page");
+    expect(screen.container.textContent).not.toContain("Section opened in the sidebar.");
+    await act(() => router.history.back());
+    await vi.waitFor(() => {
+      expect(router.state.location.pathname).toBe("/");
+      expect(useSectionLinkStore.getState().target).toBeNull();
+    });
+  });
+
+  it("opens the latest settled chat from a direct link and reveals its collapsed section", async () => {
+    using stack = new DisposableStack();
+    const { sectionRouter, threads, environmentId, data } = await setupSectionSearch(stack);
+    const useSnapshot = create<{ projects: EnvironmentProject[] }>(() => ({ projects: [] }));
+    vi.mocked(useProjects).mockImplementation(() => useSnapshot().projects);
+    const chats = threads.slice(0, 2).map((thread, i) => ({
+      ...thread,
+      settledOverride: "settled" as const,
+      updatedAt: `2026-12-1${i}T23:00:00Z`,
+    }));
+    vi.mocked(useQuietThreadShells).mockReturnValue(chats);
+    vi.mocked(useVisibleThreadShells).mockReturnValue(chats);
+    const router = sectionRouter("/section/zulu");
+    // Direct links start on the section route without a prior search target.
+    await using screen = await render(<RouterProvider router={router} />, { router: false });
+    await expect.element(screen.getByRole("main").getByText("Loading…")).toBeVisible();
+    await act(() => useSnapshot.setState({ projects: [data.project] }));
+    await vi.waitFor(() => {
+      expect(router.state.location.pathname).toBe(`/${environmentId}/receipts`);
+      expect(useSectionLinkStore.getState().target?.threadId).toBe("receipts");
+    });
+    await expect.element(screen.getByText("Receipt filing", { exact: true })).toBeVisible();
+    expect(router.history.length).toBe(1);
+  });
+
+  it("lists chats in activity order on request and opens the selected chat", async () => {
+    using stack = new DisposableStack();
+    const { sectionRouter, threads, environmentId } = await setupSectionSearch(stack);
+    vi.mocked(useVisibleThreadShells).mockReturnValue([
+      threads[0]!,
+      { ...threads[1]!, settledOverride: "settled", updatedAt: "2026-12-15T22:00:00Z" },
+    ]);
+    const router = sectionRouter("/section/zulu?view=list");
+    // Exercise the route's search validator and the list's real navigation.
+    await using screen = await render(<RouterProvider router={router} />, { router: false });
+    const main = screen.getByRole("main");
+    await expect.element(main.getByRole("listitem")).toHaveLength(2);
+    const latest = main.getByRole("listitem").first();
+    await expect.element(latest.getByText("Receipt filing")).toBeVisible();
+    await expect.element(latest.getByText("Settled")).toBeVisible();
+    await latest.getByRole("button").click();
+    await vi.waitFor(() =>
+      expect(router.state.location.pathname).toBe(`/${environmentId}/receipts`),
+    );
+  });
+
+  it("creates a draft in the linked empty child section from the center pane", async () => {
+    using stack = new DisposableStack();
+    const { sectionRouter, data, threads, projectId, environmentId } =
+      await setupSectionSearch(stack);
+    data.project = {
+      ...data.project,
+      sections: [
+        ...data.project.sections!,
+        { id: "empty", name: "New client", parentSectionId: "zulu", collapsed: true },
+      ],
+    };
+    const store = useComposerDraftStore.getState();
+    stack.defer(() => useComposerDraftStore.setState(store, true));
+    vi.mocked(readProjects).mockReturnValue([data.project]);
+    stack.defer(() => vi.mocked(readProjects).mockRestore());
+    vi.mocked(useVisibleThreadShells).mockReturnValue(threads);
+    const router = sectionRouter("/section/empty");
+    // Follow the draft navigation through the same router as the section.
+    await using screen = await render(<RouterProvider router={router} />, { router: false });
+    const main = screen.getByRole("main");
+    await expect.element(main.getByRole("heading", { name: "New client" })).toBeVisible();
+    await expect.element(main.getByText("Zulu")).toBeVisible();
+    await expect.element(main.getByText("No chats in this section yet")).toBeVisible();
+    expect(main.element().textContent).not.toContain("Section opened in the sidebar.");
+    await main.getByRole("button", { name: "New chat" }).click();
+    await vi.waitFor(() => {
+      expect(router.state.location.pathname).toMatch(/^\/draft\//);
+      const draftId = DraftId.make(router.state.location.pathname.slice("/draft/".length));
+      expect(store.getDraftSession(draftId)).toMatchObject({
+        projectId,
+        environmentId,
+        sectionId: "empty",
+        environmentSelection: "manual",
+      });
+    });
   });
 
   it("opens a section search result by pointer", async () => {

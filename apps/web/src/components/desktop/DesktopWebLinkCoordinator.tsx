@@ -10,8 +10,7 @@ import { sourceControlClients } from "@t3tools/client-runtime/source-control-cli
 import { promptLinkAppPath } from "@t3tools/shared/promptLinks";
 import { formatThreadMessageLink, parseDesktopChatLink } from "@t3tools/shared/threadLinks";
 import { resolveChatLinkThread, resolveChatLinkSection } from "./chatLink.logic";
-import { useSectionLinkStore } from "../../sectionLinkStore";
-import { useUiStateStore } from "../../uiStateStore";
+import { revealSection } from "../../sectionLinkStore";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { environmentSummaries } from "../../state/presentation";
 import { readPairingAppLink, resolveRemotePairingTarget } from "@t3tools/shared/remote";
@@ -266,14 +265,11 @@ export function DesktopWebLinkCoordinator() {
           reportFailure(url, gt`Section not found or no longer available.`);
           return;
         }
+        revealSection(target);
         await router.navigate({
           to: "/section/$sectionId",
           params: { sectionId: target.sectionId },
         });
-        const ui = useUiStateStore.getState();
-        ui.setSidebarEnvironmentScopeId(target.environmentId);
-        ui.setSidebarProjectScopeKeys([]);
-        useSectionLinkStore.setState({ target });
       }
       return;
     }
