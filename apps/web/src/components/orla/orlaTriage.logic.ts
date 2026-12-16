@@ -2,7 +2,7 @@ import type {
   EnvironmentProject,
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/models";
-import type { ScopedThreadRef, TodayEntry } from "@t3tools/contracts";
+import type { ScopedThreadRef, TodayEntry, TriageAnswer } from "@t3tools/contracts";
 import * as Hash from "effect/Hash";
 
 export type Tone = "red" | "amber" | "blue";
@@ -17,6 +17,8 @@ type Target = {
 export interface Point extends Target {
   id: string;
   text: string;
+  answer?: TriageAnswer | undefined;
+  clientName?: string | undefined;
   prompt?: string | undefined;
   detail?: string | undefined;
   fix?: string | undefined;
@@ -46,6 +48,7 @@ export interface TriageBox extends Target {
   title: string;
   badges: { label: string; tone: Tone | "neutral" }[];
   points: Point[];
+  clientLabel?: string | undefined;
   body?: string | undefined;
   project?: EnvironmentProject | undefined;
   sectionId?: string | undefined;

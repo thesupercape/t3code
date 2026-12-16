@@ -21,10 +21,12 @@ export function TriageFeed({
   feed,
   section,
   top = false,
+  searchBar,
 }: {
   feed: TodayPageProps;
   section?: Section | undefined;
   top?: boolean;
+  searchBar?: HTMLElement | null;
 }) {
   const { projects, threads, progress, now } = feed;
   const primary = usePrimaryEnvironmentId();
@@ -78,6 +80,7 @@ export function TriageFeed({
         <OrlaTriageCard
           key={JSON.stringify([environmentId, section])}
           live
+          searchBar={searchBar}
           viewId={section?.sectionId}
           compact={compact}
           {...(top ? { limit: 3 } : {})}
@@ -85,6 +88,8 @@ export function TriageFeed({
           host={{
             environmentId,
             project,
+            visits,
+            answers: primary ? progress?.triageAnswers : undefined,
             threads,
             writable,
             available: writable.has(environmentId),

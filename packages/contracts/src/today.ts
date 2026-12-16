@@ -129,7 +129,23 @@ const TodayClient = Schema.Struct({
 });
 export type TodayClient = typeof TodayClient.Type;
 
+export const TriageAnswer = Schema.Struct({
+  savedAt: Text,
+  revision: Text,
+  projectId: Text,
+  sectionId: Text,
+  threadId: Text,
+  item: Text,
+  title: Text,
+  think: Text,
+  fix: Text,
+  changed: Text,
+  unchecked: Text,
+});
+export type TriageAnswer = typeof TriageAnswer.Type;
+
 export const TodaySnapshot = Schema.Struct({
+  triageAnswers: Schema.optionalKey(Schema.Array(TriageAnswer)),
   entries: Schema.Array(TodayEntry),
   unavailable: Schema.Array(Text),
   clients: Schema.optionalKey(Schema.Array(TodayClient)),

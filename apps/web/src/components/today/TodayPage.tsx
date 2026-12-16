@@ -321,6 +321,7 @@ function focusClientReview(element: HTMLHeadingElement | null) {
 }
 
 export function TodayPage(props: TodayPageProps) {
+  const [searchBar, setSearchBar] = useState<HTMLDivElement | null>(null);
   const [showToday, setShowToday] = useTriageValue("today:show", false);
   const scroll = useTriageScroll(showToday ? "today:schedule" : undefined);
   const [areaId, setArea] = useTriageValue<(typeof areas)[number]["id"]>("today:area", "needs");
@@ -431,6 +432,7 @@ export function TodayPage(props: TodayPageProps) {
       {isElectron ? <WorkspacePageHeader electron /> : null}
       <div className="today-scroll" ref={gamepadRoot} onKeyDown={focusTodayWithArrows}>
         <div ref={scroll} className={visibleSidebar ? "today-page" : "today-page today-menu-inset"}>
+          {!showToday && <div ref={setSearchBar} />}
           <header className="today-heading">
             <div className="today-heading-copy">
               <div className="flex flex-wrap items-center gap-3">
@@ -485,7 +487,7 @@ export function TodayPage(props: TodayPageProps) {
             </Button>
           </div>
           {!showToday ? (
-            <TriageFeed feed={props} />
+            <TriageFeed feed={props} searchBar={searchBar} />
           ) : (
             <>
               <MyClients

@@ -181,6 +181,14 @@ function single<T>(values: readonly T[]) {
 
 const datePrefix = /^(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?(?:\s+|$)/;
 
+export function privateTriageChat(thread: Shell) {
+  return [
+    thread.title,
+    thread.source.latestVisibleMessage?.text,
+    thread.source.pendingRuntimeRequest?.text,
+  ].some((text) => text && /\[private\]/i.test(text));
+}
+
 export function todayChat(thread: Shell, now: number) {
   const created = Date.parse(thread.createdAt);
   if (!Number.isFinite(created) || triageDay(created) !== triageDay(now)) return false;
@@ -260,6 +268,7 @@ export function liveTriageBoard(input: {
     (t) =>
       t.archivedAt === null &&
       t.deletedAt == null &&
+      !privateTriageChat(t) &&
       t.id !== ORLA_THREAD_ID &&
       t.id !== OTIS_THREAD_ID &&
       !isSectionHelperThread(t) &&
@@ -298,6 +307,7 @@ export function liveTriageBoard(input: {
     const box = boxes.get(id) ?? {
       id,
       title: target?.name ?? title,
+      clientLabel: target?.company?.clientName || target?.company?.label || target?.name || title,
       badges: [],
       project,
       section: target?.name,
@@ -351,7 +361,10 @@ export function liveTriageBoard(input: {
         ? destination
         : undefined;
     const linked =
-      owner && sameScope && target?.key === keyOf(owner) && todayChat(owner, now)
+      owner &&
+      sameScope &&
+      target?.key === keyOf(owner) &&
+      (row.area === "done" || todayChat(owner, now))
         ? owner
         : undefined;
     const facts = row.triage?.facts ?? row.review?.facts;
@@ -366,6 +379,7 @@ export function liveTriageBoard(input: {
       outcome: row.triage?.outcome,
       text: row.title,
       clientCode: code,
+      clientName: client,
       status: row.status ?? undefined,
       detail: row.detail ?? undefined,
       priority: row.triage?.priority,
