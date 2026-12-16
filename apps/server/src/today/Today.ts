@@ -34,6 +34,7 @@ import {
   type DragonWork,
 } from "./TodayDragonCollection.ts";
 import { readDragonDesk, type DragonReceipt } from "./TodayDragonWork.ts";
+import { readConnectTriage } from "./TodayConnect.ts";
 import { readReview } from "./TodayReview.ts";
 import { easternDay, execute, readT3, todayQuery } from "./TodayT3.ts";
 
@@ -98,6 +99,7 @@ function emptyEntrySources(): Record<EntrySourceKey, SourceSlot<EntrySource>> {
     local: { value: null, failed: false, at: 0 },
     millie: { value: null, failed: false, at: 0 },
     background: { value: null, failed: false, at: 0 },
+    connect: { value: null, failed: false, at: 0 },
     review: { value: null, failed: false, at: 0 },
   };
 }
@@ -154,6 +156,8 @@ function sourceLabel(key: EntrySourceKey, mac: TodayMac): string {
       return "Millie";
     case "background":
       return "background work";
+    case "connect":
+      return "Connect";
     case "review":
       return "Dragon Review";
   }
@@ -168,7 +172,7 @@ async function ensureDiskCacheLoaded(store: TodayHomeStore, config: TodayConfig)
       if (cached && store.snapshot === null) {
         store.snapshot = cached.snapshot;
         store.updatedAt = cached.updatedAt;
-        for (const key of ["local", "millie", "background", "review"] as const) {
+        for (const key of ["local", "millie", "background", "review", "connect"] as const) {
           const slice = cached.sourceSlices[key];
           if (slice && store.sources[key].value === null) {
             store.sources[key].value = slice;
@@ -246,7 +250,9 @@ function buildComposedSnapshot(
 ): Promise<TodaySnapshot | null> {
   const liveHome = isLiveHome(config);
   const activeEntryKeys: EntrySourceKey[] =
-    mac === "Mavis" && liveHome ? ["local", "millie", "background", "review"] : ["local"];
+    mac === "Mavis" && liveHome
+      ? ["local", "millie", "background", "review", "connect"]
+      : ["local"];
 
   const hasAnyLiveSource = activeEntryKeys.some((key) => store.sources[key].value !== null);
   const hasAnyFailure = activeEntryKeys.some((key) => store.sources[key].failed);
@@ -468,6 +474,17 @@ function triggerRefresh(
     startedAny =
       launchSource(store, config, mac, "background", store.sources.background, now, force, () =>
         readBackground(),
+      ) || startedAny;
+    startedAny =
+      launchSource(
+        store,
+        config,
+        mac,
+        "connect",
+        store.sources.connect,
+        now,
+        force,
+        readConnectTriage,
       ) || startedAny;
     startedAny =
       launchSource(store, config, mac, "review", store.sources.review, now, force, () =>

@@ -274,7 +274,7 @@ export function readCachedTodaySnapshot(
     } | null;
     if (
       !parsed ||
-      parsed.version !== 1 ||
+      parsed.version !== 2 ||
       parsed.day !== day ||
       typeof parsed.updatedAt !== "number" ||
       !Number.isFinite(parsed.updatedAt) ||
@@ -313,7 +313,7 @@ export function writeCachedTodaySnapshot(
     localStorage.setItem(
       todaySnapshotStorageKey(environmentId),
       JSON.stringify({
-        version: 1,
+        version: 2,
         day,
         updatedAt,
         snapshot: {

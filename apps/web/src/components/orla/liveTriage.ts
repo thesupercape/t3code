@@ -1,0 +1,427 @@
+/* oxlint-disable t3code/no-untranslated-copy -- Christine's private triage labels */
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import type {
+  EnvironmentProject,
+  EnvironmentThreadShell,
+} from "@t3tools/client-runtime/state/models";
+import { effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
+import { hasUnseenCompletion } from "@t3tools/client-runtime/state/thread-status";
+import {
+  ORLA_THREAD_ID,
+  OTIS_THREAD_ID,
+  connectClientForSection,
+  type EnvironmentId,
+  type TodayEntry,
+  type TodaySnapshot,
+} from "@t3tools/contracts";
+import { resolveThreadLastVisitedAt } from "../Sidebar.logic";
+import { isOtisWorkThread, isSectionHelperThread } from "../sidebar/projectSections.logic";
+import { todayClientKey } from "../today/todayLogic";
+import { classifyOrlaRailThread } from "./orlaClientRail.logic";
+import {
+  matchTriageSection,
+  type Point,
+  type Tone,
+  type TriageBox,
+  type parseOrlaTriageBoard,
+} from "./orlaTriage.logic";
+
+type Board = NonNullable<ReturnType<typeof parseOrlaTriageBoard>>;
+type Shell = EnvironmentThreadShell;
+type Project = EnvironmentProject;
+export type Section = { environmentId: EnvironmentId; projectId: string; sectionId: string };
+const refOf = (shell: Shell) => scopeThreadRef(shell.environmentId, shell.id);
+const clientKey = (value: string) =>
+  todayClientKey(value).replace(/(?: (?:llc|inc|pllc|ltd|corp|corporation|llp))+$/, "");
+const day = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Chicago" });
+const dayMs = 86_400_000;
+
+export function triageDay(at: number) {
+  return day.format(at);
+}
+
+function dueAt(value: string | undefined) {
+  const stamp = Date.parse(value ?? "");
+  return Number.isFinite(stamp) ? stamp : Infinity;
+}
+
+export function triageProgress(point: Point) {
+  if (point.outcome === "answered" || (point.done && point.id.startsWith("review:")))
+    return "Answered";
+  if (point.outcome === "not_needed") return "Closed";
+  if (point.thread) {
+    const status = classifyOrlaRailThread(point.thread);
+    if (status.kind === "running") return "Working…";
+    if (status.kind === "needs_you" || status.kind === "error") return "Needs your check";
+    if (status.kind === "settled" || status.label === "Done") return "Done";
+  }
+  if (point.done) return "Done";
+  if (point.needs) return "Needs your check";
+  return point.link && !point.thread ? "Starting…" : "Not started";
+}
+
+export function reviewBoundary(point: Point) {
+  if (point.done) {
+    if (point.outcome === "proved_done") return "Proved / FYI";
+    if (point.outcome === "not_needed") return "Closed / Not needed";
+    if (point.outcome === "answered" || point.id.startsWith("review:"))
+      return "Answered · Pending verify";
+    return "Settled / FYI";
+  }
+  const words = [point.text, point.status, point.detail, point.unchecked, point.fix].join(" ");
+  if (
+    /\b(?:outlook drafts?|drafts? (?:in|ready|waiting|for)|review (?:in )?(?:qbo|quickbooks)|(?:qbo|quickbooks) (?:review|draft)|(?:check|open|verify|waiting) in (?:qbo|quickbooks))\b/i.test(
+      words,
+    )
+  )
+    return "Waiting in Outlook Drafts / QBO";
+  if (
+    point.thread?.hasPendingApprovals ||
+    /\b(?:approval needed|needs? (?:your )?(?:ok|approval)|ready for (?:your )?sign[ -]?off|do you approve|please approve)\b/i.test(
+      [point.status, point.text].join(" "),
+    )
+  )
+    return "Ready for your OK";
+  if (point.chatOnly && triageProgress(point) === "Done" && !point.unread)
+    return "FYI · Agent finished";
+  return point.needs ? "Needs your check" : "For your information";
+}
+
+type Mark = { state: "waiting" | "settled"; at: number; revision: string };
+
+export function pointRevision(point: Point) {
+  return JSON.stringify([
+    point.revision,
+    point.status,
+    point.due,
+    point.needs,
+    point.thread?.source.pendingRuntimeRequest?.id,
+    point.thread?.latestUserMessageAt,
+    point.thread?.latestRun?.completedAt,
+    point.thread?.source.latestVisibleMessage?.id,
+  ]);
+}
+
+export function rankPoint(
+  point: Point,
+  base: Tone,
+  mark: Mark | undefined,
+  bump: number,
+  now: number,
+) {
+  const due = dueAt(point.due);
+  const deadline = due <= now + 2 * dayMs;
+  const changed = mark && mark.revision !== pointRevision(point);
+  const asked = bump > (mark?.at ?? 0);
+  const dueSince = deadline && mark && (due > mark.at + 2 * dayMs || (due > mark.at && due <= now));
+  const wake = !!mark && !point.done && (asked || changed || dueSince);
+  const settled = point.done || (!wake && mark?.state === "settled");
+  const waiting = !settled && !wake && mark?.state === "waiting";
+  const urgent =
+    point.priority === "urgent" ||
+    point.priority === "today" ||
+    /urgent|overdue|client (?:answered|replied)|stuck|sign.off/i.test(point.status ?? "");
+  const text = [point.text, point.status, point.detail].join(" ");
+  const hard =
+    /\b(payroll (?:cutoff|deadline)|sales tax due|call (?:today|this (?:morning|afternoon))|today.s call)\b/i.test(
+      text,
+    );
+  const needs = point.needs || triageProgress(point) === "Needs your check";
+  const monthly = /\bmonthly\b/i.test(point.cadence || text);
+  const cleanup = /\b(?:quarterly|annually|annual|year.end)\b/i.test(point.cadence || text);
+  const hot = asked && bump >= now - dayMs;
+  const tone: Tone =
+    hot || deadline || urgent || needs || wake || base === "red" || hard
+      ? "red"
+      : due <= now + 7 * dayMs || point.unread || monthly || base === "amber"
+        ? "amber"
+        : "blue";
+  const weight =
+    (hot ? 1000 : 0) +
+    (deadline ? 300 : 0) +
+    (hard ? 160 : 0) +
+    (urgent ? 110 : 0) +
+    (needs ? 80 : 0) +
+    (wake ? 60 : 0) +
+    (monthly ? 35 : cleanup ? -20 : 0) +
+    (point.unread ? 10 : 0);
+  return {
+    tone,
+    weight,
+    due,
+    bump: hot ? bump : 0,
+    settled: Boolean(settled),
+    waiting: Boolean(waiting),
+  };
+}
+
+export function comparePriority(a: ReturnType<typeof rankPoint>, b: ReturnType<typeof rankPoint>) {
+  const tier = { red: 0, amber: 1, blue: 2 };
+  return tier[a.tone] - tier[b.tone] || b.bump - a.bump || b.weight - a.weight || a.due - b.due;
+}
+
+function reference(thread: Shell, localVisits: Readonly<Record<string, string>>) {
+  const link = refOf(thread);
+  return {
+    thread,
+    link,
+    unread: hasUnseenCompletion({
+      ...thread,
+      lastVisitedAt: resolveThreadLastVisitedAt(
+        thread.lastVisitedAt,
+        localVisits[scopedThreadKey(link)],
+      ),
+    }),
+  };
+}
+
+function single<T>(values: readonly T[]) {
+  return values.length === 1 ? values[0] : undefined;
+}
+
+export function exactMatch(title: string, threads: readonly Shell[]) {
+  const key = todayClientKey(title);
+  if (key.length < 10 || !key.includes(" ")) return undefined;
+  const open = threads.filter((t) => classifyOrlaRailThread(t).isOpen && !isSectionHelperThread(t));
+  const exact = open.filter((t) => todayClientKey(t.title) === key);
+  if (exact.length) return single(exact);
+  const invoice = /\b(?:inv|invoice) (?:number |no )?(\d{3,})\b/.exec(key)?.[1];
+  if (!invoice) return undefined;
+  return single(
+    open.filter(
+      (t) =>
+        /\b(?:inv|invoice) (?:number |no )?(\d{3,})\b/.exec(todayClientKey(t.title))?.[1] ===
+        invoice,
+    ),
+  );
+}
+
+export function liveTriageBoard(input: {
+  primary: EnvironmentId;
+  projects: readonly Project[];
+  threads: readonly Shell[];
+  rows: readonly TodayEntry[];
+  snapshot?: TodaySnapshot | undefined;
+  section?: Section | undefined;
+  now: number;
+  visits: Readonly<Record<string, string>>;
+}): Board {
+  const { primary, threads, rows, visits, now, section } = input;
+  const projects = input.projects.filter((p) => p.archivedAt == null);
+  const main = threads.find((t) => t.id === ORLA_THREAD_ID && t.environmentId === primary);
+  const local = projects.filter((p) => p.environmentId === primary && p.sections?.length);
+  const home = local.find((p) => p.id === main?.projectId) ?? single(local);
+  const sections = projects.flatMap((project) =>
+    (project.sections ?? []).map((s) => ({
+      project,
+      id: s.id,
+      name: s.name,
+      key: JSON.stringify([project.environmentId, project.id, s.id]),
+      company: connectClientForSection(project.sections ?? [], s.id),
+      parent: s.parentSectionId,
+    })),
+  );
+  const byKey = new Map(sections.map((s) => [s.key, s]));
+  const byClient = sections.filter(
+    (s) => s.project.environmentId === primary && (!s.parent || s.company?.label === s.name),
+  );
+  const aliases = new Map<string, (typeof sections)[number] | null>();
+  function remember(name: string | undefined, target: (typeof sections)[number]) {
+    if (!name) return;
+    const key = clientKey(name);
+    if (key) aliases.set(key, aliases.has(key) && aliases.get(key) !== target ? null : target);
+  }
+  for (const entry of byClient) {
+    remember(entry.name, entry);
+    remember(entry.company?.clientName, entry);
+    remember(entry.company?.name, entry);
+  }
+  for (const company of input.snapshot?.clients ?? []) {
+    const mapping = single(company.sections.filter((s) => s.environmentId === primary));
+    if (!mapping) continue;
+    const target = byKey.get(JSON.stringify([primary, mapping.projectId, mapping.sectionId]));
+    if (target) for (const alias of company.aliases) remember(alias, target);
+  }
+  const boxes = new Map<string, TriageBox>();
+  const isoNow = new Date(now).toISOString();
+  const visible = threads.filter(
+    (t) =>
+      t.archivedAt === null &&
+      t.deletedAt == null &&
+      t.id !== ORLA_THREAD_ID &&
+      t.id !== OTIS_THREAD_ID &&
+      !isSectionHelperThread(t) &&
+      !isOtisWorkThread(t, projects) &&
+      !effectiveSnoozed(t, { now: isoNow }),
+  );
+  const keyOf = (t: Shell) => JSON.stringify([t.environmentId, t.projectId, t.sectionId]);
+  const localShells = new Map(
+    visible.filter((t) => t.environmentId === primary).map((t) => [String(t.id), t]),
+  );
+  const bySection = new Map<string, Shell[]>();
+  for (const t of visible) {
+    const key = keyOf(t);
+    const group = bySection.get(key) ?? [];
+    group.push(t);
+    bySection.set(key, group);
+  }
+
+  function add(
+    target: (typeof sections)[number] | undefined,
+    title: string,
+    point: Point,
+    project = target?.project ?? home,
+  ) {
+    if (
+      section &&
+      (!target ||
+        section.environmentId !== target.project.environmentId ||
+        section.projectId !== target.project.id ||
+        section.sectionId !== target.id)
+    )
+      return;
+    const id =
+      target?.key ?? JSON.stringify([project?.environmentId, project?.id, clientKey(title)]);
+    const box = boxes.get(id) ?? {
+      id,
+      title: target?.name ?? title,
+      badges: [],
+      project,
+      section: target?.name,
+      sectionId: target?.id,
+      points: [],
+    };
+    box.points.push(point);
+    boxes.set(id, box);
+  }
+
+  for (const row of rows) {
+    if (
+      !row.triage &&
+      !row.review &&
+      !row.id.startsWith("schedule:") &&
+      !row.id.startsWith("remote-waiting:")
+    )
+      continue;
+    // oxlint-disable-next-line t3code/no-rpc-permission-bypass -- A Connect client name is business data.
+    const { client: rawClient } = row;
+    const client = rawClient?.trim() || "";
+    const code = row.triage?.clientCode;
+    const name = clientKey(client);
+    const exact = byKey.get(
+      JSON.stringify([row.chat?.environmentId ?? primary, row.projectId, row.sectionId]),
+    );
+    const target =
+      exact ??
+      aliases.get(name) ??
+      matchTriageSection(byClient, { clientCode: code, title: client }) ??
+      undefined;
+    const rawThread = row.triage?.threadId;
+    const chat = row.chat;
+    const owner = chat
+      ? visible.find((t) => t.environmentId === chat.environmentId && t.id === chat.threadId)
+      : rawThread
+        ? localShells.get(rawThread)
+        : undefined;
+    const linked = owner && (!target || target.key === keyOf(owner)) ? owner : undefined;
+    const destination = target ?? (linked ? byKey.get(keyOf(linked)) : undefined);
+    const duplicate =
+      !chat && !rawThread && destination
+        ? exactMatch(row.title, bySection.get(destination.key) ?? [])
+        : undefined;
+    const facts = row.triage?.facts ?? row.review?.facts;
+    const fact = (prefix: RegExp) =>
+      facts
+        ?.find((f) => prefix.test(f))
+        ?.replace(prefix, "")
+        .trim();
+    add(destination, client || "General / RSQ Ops", {
+      id: row.id,
+      threadId: chat?.threadId || rawThread,
+      outcome: row.triage?.outcome,
+      text: row.title,
+      clientCode: code,
+      status: row.status ?? undefined,
+      detail: row.detail ?? undefined,
+      priority: row.triage?.priority,
+      cadence: row.triage?.cadence,
+      due: row.nextAt ?? undefined,
+      fix: row.triage?.fix || fact(/^(?:the fix|proposed action|suggestion)\s*[·:]\s*/i),
+      changes: row.triage?.changes || fact(/^what it changes\s*[·:]\s*/i),
+      unchecked:
+        row.triage?.unchecked ||
+        fact(/^(?:not checked yet|what.s left)\s*[·:]\s*/i) ||
+        row.nextAction,
+      facts,
+      needs: row.area === "needs",
+      done: row.area === "done",
+      settledAt: row.lastAt ?? undefined,
+      revision:
+        row.triage?.revision ?? row.review?.version ?? row.requestId ?? row.nextAt ?? undefined,
+      review: Boolean(row.review || row.triage?.fix),
+      ...(linked ? reference(linked, visits) : {}),
+      duplicate,
+    });
+  }
+  for (const item of input.snapshot?.reviewCompletions ?? []) {
+    // oxlint-disable-next-line t3code/no-rpc-permission-bypass -- The review client is a business name.
+    const { client: company } = item;
+    const target =
+      aliases.get(clientKey(company)) ??
+      matchTriageSection(byClient, { title: company }) ??
+      undefined;
+    add(target, company, {
+      id: "review:" + item.id,
+      text: "Review answer saved",
+      detail: company,
+      done: true,
+      settledAt: item.at,
+    });
+  }
+  for (const thread of visible) {
+    const target = byKey.get(keyOf(thread));
+    const progress = classifyOrlaRailThread(thread);
+    const activity = reference(thread, visits);
+    if (!target && progress.kind !== "needs_you" && progress.kind !== "running" && !activity.unread)
+      continue;
+    const message = thread.source.latestVisibleMessage;
+    const request = thread.source.pendingRuntimeRequest;
+    add(
+      target,
+      "Unsorted",
+      {
+        ...activity,
+        id: "thread:" + scopedThreadKey(refOf(thread)),
+        text: thread.title,
+        status: progress.label,
+        chatOnly: true,
+        needs: progress.kind === "needs_you",
+        done: !progress.isOpen,
+        settledAt: thread.settledAt ?? undefined,
+        detail: request?.text || (message?.role === "assistant" ? message.text : undefined),
+        unchecked: request?.text ?? undefined,
+        revision: thread.latestRun?.runId ?? thread.createdAt,
+      },
+      projects.find((p) => p.id === thread.projectId && p.environmentId === thread.environmentId),
+    );
+  }
+  for (const box of boxes.values()) {
+    const cadence = box.points.find((p) => p.cadence)?.cadence ?? box.section;
+    for (const point of box.points)
+      if (!point.cadence && cadence && /\b(?:monthly|quarterly|annually|annual)\b/i.test(cadence))
+        point.cadence = cadence;
+  }
+  return {
+    id: "live:" + primary,
+    title: undefined,
+    subtitle: undefined,
+    alreadyDone: undefined,
+    tiers: (["red", "amber", "blue"] as const).map((tone, index) => ({
+      tone,
+      label: ["Red · Do Today", "Amber · This Week", "Blue · Later / Agents"][index]!,
+      hint: undefined,
+      summarySub: undefined,
+      boxes: tone === "blue" ? [...boxes.values()] : [],
+    })),
+  };
+}

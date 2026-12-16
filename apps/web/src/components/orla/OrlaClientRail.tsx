@@ -13,6 +13,7 @@ import {
   XIcon,
 } from "lucide-react";
 import { memo, useEffect, useState, useSyncExternalStore } from "react";
+import { OrlaTriageRail } from "./TriageFeed";
 import { seeInConnectUrl } from "../../connectLinks";
 import { cn } from "../../lib/utils";
 import { useProjects, useVisibleThreadShells } from "../../state/entities";
@@ -290,7 +291,7 @@ export const OrlaClientRail = memo(function OrlaClientRail({
           ) : (
             <UsersIcon className="size-3.5 shrink-0" aria-hidden />
           )}
-          <span>Clients</span>
+          <span>Triage &amp; clients</span>
           {totalOpenChats > 0 ? (
             <span className="rounded-full bg-orla/20 px-1.5 py-0.25 text-2xs font-semibold tabular-nums text-orla-ink dark:bg-orla/30 dark:text-orla-glow">
               {totalOpenChats}
@@ -376,6 +377,7 @@ function OrlaRailListBody({
 }) {
   return (
     <>
+      <OrlaTriageRail />
       <div className="flex flex-col gap-2 border-b border-orla/15 bg-orla/[0.05] px-3 py-2.5">
         <div className="flex items-center justify-between gap-2">
           <div className="flex min-w-0 items-center gap-1.5">

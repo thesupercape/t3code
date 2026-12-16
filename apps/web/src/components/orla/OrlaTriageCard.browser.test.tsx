@@ -1,0 +1,464 @@
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import type { StartThreadTurnInput } from "@t3tools/client-runtime/operations";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  ORLA_THREAD_ID,
+  RunId,
+  ThreadId,
+  type TodayEntry,
+} from "@t3tools/contracts";
+import { AsyncResult } from "effect/reactivity";
+import * as Cause from "effect/Cause";
+import { expect, it, vi } from "vite-plus/test";
+import { userEvent } from "vite-plus/test/browser";
+import "../../index.css";
+import { render } from "../../../test/render";
+import { OrlaTriageCard } from "./OrlaTriageCard";
+import { liveTriageBoard } from "./liveTriage";
+import { parseOrlaTriageBoard } from "./orlaTriage.logic";
+import { makeThreadFixture } from "../../test-fixtures";
+import ChatMarkdown from "../ChatMarkdown";
+import { toastManager } from "../ui/toast";
+
+const shell = makeThreadFixture({ id: ThreadId.make(ORLA_THREAD_ID) });
+const { environmentId, projectId } = shell;
+const modelSelection = { ...shell.modelSelection, model: "project-default" };
+const group = "DeepRed, AYWC & Abraham";
+const code = JSON.stringify({
+  id: "triage-test",
+  title: "Wednesday triage",
+  alreadyDone: "Receipts filed",
+  tiers: {
+    red: {
+      items: [
+        {
+          id: "replies",
+          title: group,
+          points: [
+            { id: "1", label: "Steve (DeepRed)", text: "Verify reply", clientCode: "DRL" },
+            { id: "2", label: "Abraham", text: "Check in", clientCode: "AIL" },
+          ],
+        },
+      ],
+    },
+    amber: {
+      items: [{ title: "IT Ally", clientCode: "ITA", points: [{ id: "1", text: "Review fees" }] }],
+    },
+    blue: { groups: [{ title: "Agents", chips: ["Check later"] }] },
+  },
+});
+function markdown(id = shell.id, language = "orla-triage") {
+  const fence = "\x60\x60\x60";
+  return (
+    <ChatMarkdown
+      text={fence + language + "\n" + code + "\n" + fence}
+      cwd={undefined}
+      threadRef={scopeThreadRef(environmentId, id)}
+    />
+  );
+}
+
+function fixture(stack: DisposableStack, fail = false) {
+  stack.defer(() => {
+    window.localStorage.removeItem(
+      "t3code:orla-triage:v2:" + JSON.stringify([environmentId, projectId, "triage-test"]),
+    );
+    window.localStorage.removeItem("t3code:orla-triage:jump-to-chat:v1");
+  });
+  const send = vi.fn(
+    async (_: { environmentId: typeof environmentId; input: StartThreadTurnInput }) =>
+      fail ? AsyncResult.failure(Cause.fail("offline")) : AsyncResult.success(undefined),
+  );
+  const project = {
+    id: projectId,
+    environmentId,
+    title: "Workroom",
+    workspaceRoot: "/workroom",
+    repositoryIdentity: null,
+    defaultModelSelection: modelSelection,
+    scripts: [],
+    createdAt: shell.createdAt,
+    updatedAt: shell.updatedAt,
+    sections: [
+      { id: "deep", name: "HT DRL DeepRed", collapsed: false },
+      { id: "abraham", name: "HT AIL Abraham Insurance", collapsed: false },
+      { id: "ally", name: "HT ITA IT Ally", collapsed: false },
+    ],
+    sectionHistory: [],
+  };
+  const view = (
+    <OrlaTriageCard
+      board={parseOrlaTriageBoard(code)!}
+      host={{
+        environmentId,
+        project,
+        activeModel: shell.modelSelection,
+        settings: DEFAULT_SERVER_SETTINGS,
+        available: true,
+        startTurn: send,
+      }}
+    />
+  );
+  return { view, send, project };
+}
+
+it("shows three tiers and persists settled steps and tray state in the original card", async () => {
+  using stack = new DisposableStack();
+  const { view } = fixture(stack);
+  await using first = await render(view);
+  for (const label of ["Red · Do Today", "Amber · This Week", "Blue · Later / Agents"]) {
+    expect(first.getByText(label).all()).toHaveLength(2);
+  }
+  expect(first.getByText("1 left").all()).toHaveLength(3);
+  await first.getByRole("checkbox", { name: /Steve/ }).click();
+  const card = first.getByRole("article", { name: group });
+  await expect.element(card.getByText("1/2 settled")).toBeVisible();
+  await expect.element(card.getByRole("checkbox", { name: /Steve/ })).not.toBeInTheDocument();
+  await card.getByRole("button", { name: "Settled (1)" }).click();
+  await first.unmount();
+  await using screen = await render(view);
+  const red = screen.getByRole("article", { name: group });
+  await expect
+    .element(red.getByRole("button", { name: "Settled (1)" }))
+    .toHaveAttribute("aria-expanded", "true");
+  await expect.element(red.getByRole("checkbox", { name: /Steve/ })).toBeChecked();
+  await red.getByRole("checkbox", { name: /Steve/ }).click();
+  await expect.element(red.getByRole("checkbox").nth(1)).toHaveAccessibleName(/Steve/);
+  await red.getByRole("checkbox", { name: /Steve/ }).click();
+  await red.getByRole("checkbox", { name: /Abraham.*Check/ }).click();
+  await expect.element(red.getByRole("checkbox", { name: group })).toBeChecked();
+  await expect.element(screen.getByText("2 of 4 steps settled")).toBeVisible();
+  expect(screen.getByText("1 left").all()).toHaveLength(2);
+  await expect.element(screen.getByText("All done!")).toBeVisible();
+  await red.getByRole("checkbox", { name: group }).click();
+  await expect.element(red.getByText(/Settled \(/)).not.toBeInTheDocument();
+  await red.getByRole("checkbox", { name: group }).click();
+  await expect.element(red.getByText("Settled (2)")).toBeVisible();
+  await screen.getByRole("button", { name: "Reset" }).click();
+  await expect.element(screen.getByText("0 of 4 steps settled")).toBeVisible();
+});
+
+it("launches a single step in its own section with Enter, stays put and saves the chat link", async () => {
+  using toast = vi.spyOn(toastManager, "add").mockReturnValue("test");
+  using stack = new DisposableStack();
+  const { view, send } = fixture(stack);
+  await using screen = await render(view);
+  using navigate = vi.spyOn(screen.router!, "navigate").mockResolvedValue(undefined);
+  await screen.getByRole("button", { name: /Start chat for Steve/ }).click();
+  await expect.element(screen.getByRole("combobox")).toHaveValue("deep");
+  const note = screen.getByRole("textbox", { name: "Optional note" });
+  await expect.element(note).toHaveFocus();
+  await note.fill("Check December");
+  await userEvent.keyboard("{Shift>}{Enter}{/Shift}");
+  expect(send).not.toHaveBeenCalled();
+  await userEvent.keyboard("first{Enter}");
+  expect(send).toHaveBeenCalledTimes(1);
+  const command = send.mock.calls[0]![0];
+  expect(command).toMatchObject({
+    environmentId,
+    input: {
+      modelSelection,
+      bootstrap: { createThread: { projectId, sectionId: "deep", modelSelection } },
+      message: { role: "user", text: expect.stringContaining("Check December\nfirst") },
+    },
+  });
+  expect(command.input.message.text).toContain("Verify reply");
+  expect(command.input.message.text).not.toContain("Check in");
+  expect(navigate).not.toHaveBeenCalled();
+  expect(toast).toHaveBeenCalledWith(
+    expect.objectContaining({ title: "Started in HT DRL DeepRed" }),
+  );
+  await expect.element(note).not.toBeInTheDocument();
+  await screen.rerender(<div />);
+  await screen.rerender(view);
+  await screen.getByRole("button", { name: /Open chat/ }).click();
+  expect(navigate).toHaveBeenCalledWith(
+    expect.objectContaining({
+      to: "/$environmentId/$threadId",
+      params: { environmentId, threadId: command.input.threadId },
+    }),
+  );
+});
+
+it("remembers jump across remounts, supports Escape and jumps only after success", async () => {
+  using stack = new DisposableStack();
+  const { view, send } = fixture(stack);
+  await using screen = await render(view);
+  using navigate = vi.spyOn(screen.router!, "navigate").mockResolvedValue(undefined);
+  await screen.getByRole("button", { name: /Start chat for Abraham/ }).click();
+  await expect.element(screen.getByRole("combobox")).toHaveValue("abraham");
+  const jump = screen.getByRole("checkbox", { name: "Jump to chat when started" });
+  await jump.click();
+  expect(window.localStorage.getItem("t3code:orla-triage:jump-to-chat:v1")).toBe("true");
+  await userEvent.keyboard("{Escape}");
+  await expect.element(jump).not.toBeInTheDocument();
+  await screen.rerender(<div />);
+  await screen.rerender(view);
+  await screen.getByRole("button", { name: /Start chat for Abraham/ }).click();
+  await expect.element(jump).toBeChecked();
+  await screen.getByRole("button", { name: "Launch chat" }).click();
+  expect(send.mock.calls[0]![0].input).toMatchObject({
+    bootstrap: { createThread: { sectionId: "abraham" } },
+  });
+  expect(navigate).toHaveBeenCalledWith(
+    expect.objectContaining({
+      params: { environmentId, threadId: send.mock.calls[0]![0].input.threadId },
+    }),
+  );
+});
+
+it("sends only remaining steps, allows section changes and retains the note on failure", async () => {
+  using toast = vi.spyOn(toastManager, "add").mockReturnValue("test");
+  using stack = new DisposableStack();
+  const { view, send: failed } = fixture(stack, true);
+  await using screen = await render(view);
+  await screen.getByRole("checkbox", { name: /Steve/ }).click();
+  await screen.getByRole("button", { name: "Start chat for " + group }).click();
+  await expect.element(screen.getByRole("combobox")).toHaveValue("");
+  await screen.getByRole("combobox").selectOptions("HT AIL Abraham Insurance");
+  const note = screen.getByRole("textbox");
+  await note.fill("Please verify");
+  await screen.getByRole("button", { name: "Launch chat" }).click();
+  expect(toast).toHaveBeenCalledWith(expect.objectContaining({ type: "error" }));
+  await expect.element(note).toHaveValue("Please verify");
+  await expect.element(screen.getByRole("button", { name: /Open chat/ })).not.toBeInTheDocument();
+  expect(failed).toHaveBeenCalledWith(
+    expect.objectContaining({
+      input: expect.objectContaining({
+        bootstrap: { createThread: expect.objectContaining({ sectionId: "abraham" }) },
+        message: expect.objectContaining({ text: expect.not.stringContaining("Verify reply") }),
+      }),
+    }),
+  );
+  await screen.getByRole("button", { name: "Cancel" }).click();
+  await expect.element(note).not.toBeInTheDocument();
+});
+
+it("renders both fences in Orla, keeps ordinary threads and read-only hosts safe", async () => {
+  await using screen = await render(markdown(shell.id, "orla-triage-board"));
+  await expect.element(screen.getByRole("region", { name: "Wednesday triage" })).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: /Start chat for Steve/ })).toBeDisabled();
+  const other = ThreadId.make("other");
+  await screen.rerender(markdown(other));
+  await expect
+    .element(screen.getByRole("region", { name: "Wednesday triage" }))
+    .not.toBeInTheDocument();
+  await expect.element(screen.getByText(/"triage-test"/)).toBeInTheDocument();
+  await screen.rerender(markdown());
+  await expect.element(screen.getByRole("region", { name: "Wednesday triage" })).toBeVisible();
+});
+
+function liveFixture(stack: DisposableStack) {
+  const { send, project } = fixture(stack);
+  const runId = RunId.make("run-payroll");
+  const pay = makeThreadFixture({
+    id: ThreadId.make("pay"),
+    title: "Missing payroll",
+    sectionId: "ally",
+    remoteWorking: true,
+  });
+  const active = {
+    ...pay,
+    runtime: { ...pay.runtime!, activeRunId: runId, status: "running" as const },
+  };
+  const threads = [
+    makeThreadFixture({ id: ThreadId.make("ap"), title: "AP", sectionId: "ally" }),
+    active,
+  ];
+  const row: TodayEntry = {
+    id: "connect:loop:1",
+    client: "IT Ally",
+    title: "Check missing pay",
+    status: "Watching",
+    detail: "Missing hours",
+    area: "working",
+    triage: {
+      clientCode: "ITA",
+      priority: "normal",
+      threadId: "pay",
+      revision: "1",
+      fix: "Correct hours",
+      changes: "Adds two hours",
+      unchecked: "Verify the total",
+      facts: [],
+    },
+    nextAction: "",
+    machine: "Mavis",
+    nextAt: null,
+    lastAt: null,
+    chat: null,
+    url: null,
+    destination: "Connect",
+    projectId: null,
+    sectionId: null,
+  };
+  const key =
+    "t3code:orla-triage:v2:" + JSON.stringify([environmentId, "live", "live:" + environmentId]);
+  stack.defer(() => localStorage.removeItem(key));
+  const view = (update: Partial<TodayEntry> = {}) => {
+    const board = liveTriageBoard({
+      primary: environmentId,
+      projects: [project],
+      threads,
+      rows: [
+        { ...row, ...update },
+        {
+          ...row,
+          id: "connect:loop:2",
+          title: "Invoice 413",
+          client: "DeepRed",
+          triage: { ...row.triage!, threadId: "", priority: "urgent", clientCode: "DRL" },
+        },
+      ],
+      visits: {},
+      now: Date.parse("2026-12-16T16:00:00Z"),
+    });
+    return (
+      <OrlaTriageCard
+        live
+        board={board}
+        host={{
+          environmentId,
+          project,
+          threads,
+          activeModel: shell.modelSelection,
+          settings: DEFAULT_SERVER_SETTINGS,
+          available: true,
+          startTurn: send,
+        }}
+      />
+    );
+  };
+  return { view, send, row, key, threads };
+}
+
+it("keeps the exact live chat, queues the reply and promotes it above urgent items across remounts", async () => {
+  using _toast = vi.spyOn(toastManager, "add").mockReturnValue("test");
+  using stack = new DisposableStack();
+  const { view, send, key } = liveFixture(stack);
+  await using screen = await render(view());
+  const first = screen.getByRole("article").first();
+  await expect.element(first).toHaveAccessibleName("HT DRL DeepRed");
+  const ally = screen.getByRole("article", { name: "HT ITA IT Ally" });
+  await ally.getByRole("button", { name: "Check missing pay" }).click();
+  for (const title of [
+    "What we think",
+    "The fix",
+    "What it changes",
+    "Not checked yet",
+    "Missing hours",
+    "Correct hours",
+    "Adds two hours",
+    "Verify the total",
+  ])
+    await expect.element(ally.getByText(title, { exact: true })).toBeVisible();
+  await expect.element(ally.getByRole("button", { name: /Working… · Open chat/ })).toBeVisible();
+  await ally.getByRole("button", { name: "Start chat for Check missing pay" }).click();
+  await expect.element(ally.getByRole("button", { name: "Start a new chat" })).toBeVisible();
+  await ally.getByRole("button", { name: "Message existing chat" }).click();
+  await ally.getByRole("textbox", { name: "Message agent" }).fill("Have you confirmed the hours?");
+  await userEvent.keyboard("{Enter}");
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(send.mock.calls[0]![0].input).toMatchObject({
+    threadId: "pay",
+    dispatchMode: "queue",
+    message: { text: "Have you confirmed the hours?" },
+  });
+  expect(send.mock.calls[0]![0].input.bootstrap).toBeUndefined();
+  expect(JSON.parse(localStorage.getItem(key)!).bumps["connect:loop:1"]).toBeGreaterThan(0);
+  await expect.element(first).toHaveAccessibleName("HT ITA IT Ally");
+  await screen.rerender(<div />);
+  await screen.rerender(view());
+  await expect.element(first).toHaveAccessibleName("HT ITA IT Ally");
+  await ally.getByRole("button", { name: "Message agent about AP" }).click();
+  await ally.getByRole("textbox").fill("AP update");
+  await userEvent.keyboard("{Enter}");
+  expect(send.mock.calls[1]![0].input).toMatchObject({ threadId: "ap", dispatchMode: "auto" });
+});
+
+it("separates Waiting, wakes on a revised Connect item, surfaces the next point and respects proof", async () => {
+  using stack = new DisposableStack();
+  const { view, row } = liveFixture(stack);
+  await using screen = await render(view());
+  const ally = screen.getByRole("article", { name: "HT ITA IT Ally" });
+  await ally.getByRole("button", { name: "Waiting · Check missing pay" }).click();
+  await expect.element(ally.getByRole("button", { name: "Waiting (1)" })).toBeVisible();
+  await expect.element(ally.getByRole("checkbox").nth(1)).toHaveAccessibleName("AP");
+  await expect.element(ally.getByText(/Settled \(/)).not.toBeInTheDocument();
+  await screen.rerender(
+    view({ status: "Client replied", triage: { ...row.triage!, revision: "2" } }),
+  );
+  await expect.element(ally.getByRole("checkbox").nth(1)).toHaveAccessibleName("Check missing pay");
+  await expect.element(ally.getByText("Waiting (1)")).not.toBeInTheDocument();
+  await screen.rerender(
+    view({ area: "done", status: "Completed", triage: { ...row.triage!, outcome: "proved_done" } }),
+  );
+  await ally.getByRole("button", { name: "Settled (1)" }).click();
+  await expect.element(ally.getByRole("checkbox", { name: "Check missing pay" })).toBeDisabled();
+  await ally.getByRole("button", { name: "Check missing pay" }).click();
+  await expect.element(ally.getByText("Proved / FYI")).toBeVisible();
+  for (const [outcome, label] of [
+    ["not_needed", "Closed / Not needed"],
+    ["answered", "Answered · Pending verify"],
+  ] as const) {
+    await screen.rerender(view({ area: "done", triage: { ...row.triage!, outcome } }));
+    await expect.element(ally.getByText(label)).toBeVisible();
+    await expect.element(ally.getByText("Proved / FYI")).not.toBeInTheDocument();
+  }
+});
+
+it("suggests a strong match without binding the bullet until Christine picks the existing chat", async () => {
+  using _toast = vi.spyOn(toastManager, "add").mockReturnValue("test");
+  using stack = new DisposableStack();
+  const { view, send, row } = liveFixture(stack);
+  await using screen = await render(
+    view({ title: "Missing payroll", triage: { ...row.triage!, threadId: "" } }),
+  );
+  const ally = screen.getByRole("article", { name: "HT ITA IT Ally" });
+  const buttons = ally.getByRole("button", { name: "Start chat for Missing payroll" });
+  await buttons.first().click();
+  await ally.getByRole("button", { name: "Message existing chat" }).click();
+  expect(send).not.toHaveBeenCalled();
+  await ally.getByRole("textbox").fill("Check this one");
+  await userEvent.keyboard("{Enter}");
+  expect(send.mock.calls[0]![0].input.threadId).toBe("pay");
+  await expect
+    .element(ally.getByRole("button", { name: "Message agent about Missing payroll" }))
+    .toBeVisible();
+  expect(buttons.all()).toHaveLength(1);
+});
+
+it("keeps Message agent on the original thread after launching a chat in another section", async () => {
+  using _toast = vi.spyOn(toastManager, "add").mockReturnValue("test");
+  using stack = new DisposableStack();
+  const { view, send, key, threads, row } = liveFixture(stack);
+  await using screen = await render(view());
+  const ally = screen.getByRole("article", { name: "HT ITA IT Ally" });
+  await ally.getByRole("button", { name: "Start chat for Check missing pay" }).click();
+  await ally.getByRole("combobox").selectOptions("HT DRL DeepRed");
+  await ally.getByRole("button", { name: "Start a new chat" }).click();
+  const launch = send.mock.calls[0]![0].input;
+  expect(launch.bootstrap?.createThread?.sectionId).toBe("deep");
+  expect(launch.threadId).not.toBe("pay");
+  threads.push(makeThreadFixture({ id: launch.threadId, sectionId: "deep", title: "Other chat" }));
+  const stored = JSON.parse(localStorage.getItem(key)!);
+  expect(stored.chats[row.id]).toBeUndefined();
+  // A link persisted by an older version must also lose to the live binding.
+  await screen.rerender(<div />);
+  stored.chats[row.id] = {
+    environmentId,
+    threadId: launch.threadId,
+    sectionName: "HT DRL DeepRed",
+  };
+  localStorage.setItem(key, JSON.stringify(stored));
+  await screen.rerender(view());
+  const message = ally.getByRole("button", { name: "Message agent about Check missing pay" });
+  await message.click();
+  await ally.getByRole("textbox").fill("Please check payroll");
+  await ally.getByRole("button", { name: "Send message" }).click();
+  expect(send.mock.calls[1]![0].input).toMatchObject({ threadId: "pay", dispatchMode: "queue" });
+  await screen.rerender(view({ triage: { ...row.triage!, threadId: "missing-owner" } }));
+  await expect.element(message).not.toBeInTheDocument();
+  await screen.rerender(view({ triage: { ...row.triage!, threadId: "" } }));
+  await expect.element(message).not.toBeInTheDocument();
+});

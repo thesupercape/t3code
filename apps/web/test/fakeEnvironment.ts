@@ -232,6 +232,7 @@ function run(
 }
 
 export interface FakeThread {
+  readonly sectionId?: string;
   /** Makes this a side chat of that thread. */
   readonly sideChatOf?: ThreadId;
   /** Makes this a subagent the provider started under that thread, which takes no messages. */
@@ -295,6 +296,7 @@ function shellOf(thread: FakeThread): OrchestrationV2ThreadShell {
   return {
     id: thread.id,
     projectId: PROJECT_ID,
+    sectionId: thread.sectionId ?? null,
     title: thread.title,
     providerInstanceId: modelSelection.instanceId,
     modelSelection,
@@ -352,6 +354,7 @@ function projectionOf(thread: FakeThread): OrchestrationV2ThreadProjection {
     thread: {
       id: shell.id,
       projectId: shell.projectId,
+      sectionId: shell.sectionId ?? null,
       title: shell.title,
       providerInstanceId: shell.providerInstanceId,
       modelSelection: shell.modelSelection,
@@ -625,6 +628,7 @@ export function installFakeEnvironment(
   options?: {
     readonly acceptCommands?: boolean;
     readonly keybindings?: ResolvedKeybindingsConfig;
+    readonly sections?: OrchestrationProjectShell["sections"];
     readonly extraProjects?: ReadonlyArray<Pick<OrchestrationProjectShell, "id" | "title">>;
     /** Commands left unanswered even when accepting, until `rejectPendingCommand`. */
     readonly holdCommand?: (command: OrchestrationV2Command) => boolean;
@@ -646,7 +650,7 @@ export function installFakeEnvironment(
   dispatched = [];
   acceptCommands = options?.acceptCommands === true;
   projects = [
-    project,
+    options?.sections ? { ...project, sections: options.sections } : project,
     ...(options?.extraProjects ?? []).map((extra) => ({
       ...project,
       ...extra,

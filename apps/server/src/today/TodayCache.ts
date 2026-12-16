@@ -4,10 +4,10 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import type { TodaySnapshot } from "@t3tools/contracts";
 
-const CACHE_VERSION = 2;
+const CACHE_VERSION = 3;
 const CACHE_FILENAME = "today-snapshot-cache.json";
 
-export type CachedSourceKey = "local" | "millie" | "background" | "review";
+export type CachedSourceKey = "local" | "millie" | "background" | "review" | "connect";
 
 export interface StoredTodayCache {
   readonly version: number;
@@ -34,7 +34,7 @@ export async function readTodayCache(
     const parsed = JSON.parse(raw) as Partial<StoredTodayCache> | null;
     if (
       !parsed ||
-      (parsed.version !== CACHE_VERSION && parsed.version !== 1) ||
+      parsed.version !== CACHE_VERSION ||
       parsed.day !== day ||
       typeof parsed.updatedAt !== "number" ||
       !Number.isFinite(parsed.updatedAt) ||
@@ -47,7 +47,7 @@ export async function readTodayCache(
     }
     const sourceSlices: Partial<Record<CachedSourceKey, TodaySnapshot>> = {};
     if (parsed.sourceSlices && typeof parsed.sourceSlices === "object") {
-      for (const key of ["local", "millie", "background", "review"] as const) {
+      for (const key of ["local", "millie", "background", "review", "connect"] as const) {
         const slice = parsed.sourceSlices[key];
         if (slice && Array.isArray(slice.entries) && Array.isArray(slice.unavailable)) {
           sourceSlices[key] = slice;

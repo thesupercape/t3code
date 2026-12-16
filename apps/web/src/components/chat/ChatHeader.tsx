@@ -60,6 +60,7 @@ import {
   SendToConnectButton,
 } from "../ConnectButtons";
 import { contextMenuSourceOf } from "~/contextMenuSource";
+import { OrlaToggle } from "../orla/OrlaDockControls";
 import { OrlaSideQuestButton } from "../orla/OrlaSideQuestButton";
 import {
   resolveProjectDisplayTitle,
@@ -569,6 +570,7 @@ export const ChatHeader = memo(function ChatHeader({
       ) : null}
       {!isOrlaThread && (connectClient || isServerThread) ? (
         <div className="flex shrink-0 items-center gap-1">
+          <OrlaToggle />
           {connectClient ? <SeeInConnectButton client={connectClient} /> : null}
           {isServerThread ? (
             <SendToConnectButton

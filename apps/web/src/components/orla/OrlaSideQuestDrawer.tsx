@@ -11,6 +11,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { useThreadActions } from "../../hooks/useThreadActions";
+import { useOwnerWindow } from "../../lib/ownerWindow";
 import { isEditableFocused } from "../../lib/editableFocus";
 import type { SideChatParentPanel } from "../../lib/sideChatPane";
 import type { ThreadSurface } from "../../rightPanelStore";
@@ -78,6 +79,7 @@ function OpenSideQuestDrawer({
   activeThreadId,
 }: OrlaSideQuestDrawerProps & { readonly activeThreadId: ThreadId | null }) {
   const environmentId = parentRef.environmentId;
+  const view = useOwnerWindow();
   const quests = useOrlaSideQuests(environmentId);
   const active = resolveActiveSideQuest(quests, activeThreadId);
   const activeId = active?.id ?? null;
@@ -154,7 +156,7 @@ function OpenSideQuestDrawer({
   const closeDrawer = useStableCallback(() => {
     close();
     // Back to the button she opened it with, without scrolling anything into view.
-    document
+    view.document
       .querySelector<HTMLElement>("[data-orla-side-quest-button]")
       ?.focus({ preventScroll: true });
   });
@@ -170,7 +172,7 @@ function OpenSideQuestDrawer({
         event.altKey ||
         event.shiftKey ||
         // An open menu, dialog or popover takes its own Escape first.
-        document.querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR) !== null
+        view.document.querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR) !== null
       ) {
         return;
       }
@@ -185,9 +187,9 @@ function OpenSideQuestDrawer({
       event.preventDefault();
       closeDrawer();
     };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [closeDrawer]);
+    view.addEventListener("keydown", onKeyDown);
+    return () => view.removeEventListener("keydown", onKeyDown);
+  }, [closeDrawer, view]);
 
   const select = (threadId: ThreadId) => {
     if (activeId !== null && activeId !== threadId) discardIfUnused(activeId);
@@ -203,7 +205,7 @@ function OpenSideQuestDrawer({
         return;
       }
       setOrlaSideQuestOpen(environmentId, false);
-      document
+      view.document
         .querySelector<HTMLElement>("[data-orla-side-quest-button]")
         ?.focus({ preventScroll: true });
     };

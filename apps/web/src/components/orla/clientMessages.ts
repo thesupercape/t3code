@@ -77,9 +77,9 @@ export function clientMatcher(
     const found = new Set<Client>();
     const lines = new Map<string, string>();
     let summary = "";
-    const text = message.text.replace(
-      /\x60{3}orla-decisions?\s*([\s\S]*?)\x60{3}/gi,
-      (_, code: string) => {
+    const text = message.text
+      .replace(/\x60{3}orla-triage(?:-board)?\s+[\s\S]*?(?:\x60{3}|$)/gi, "\n")
+      .replace(/\x60{3}orla-decisions?\s*([\s\S]*?)\x60{3}/gi, (_, code: string) => {
         const deck = parseOrlaDecisionDeck(code);
         if (!deck) return code;
         return [
@@ -90,8 +90,7 @@ export function clientMatcher(
             ...section.questions.map((question) => question.question),
           ]),
         ].join("\n");
-      },
-    );
+      });
     for (const raw of text.split(/\r?\n/)) {
       const line = raw
         .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
