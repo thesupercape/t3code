@@ -38,7 +38,7 @@ export interface Point extends Target {
   link?: ScopedThreadRef | undefined;
   threadId?: string | undefined;
   chatOnly?: boolean | undefined;
-  duplicate?: EnvironmentThreadShell | undefined;
+  titleMatch?: { thread: EnvironmentThreadShell; unread: boolean } | undefined;
 }
 
 export interface TriageBox extends Target {

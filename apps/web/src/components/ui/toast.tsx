@@ -108,6 +108,7 @@ function createBufferedToastManager(): BaseToastManager {
 }
 
 const toastManager = createBufferedToastManager();
+const bottomToastManager = Toast.createToastManager<ThreadToastData>();
 const anchoredToastManager = createBufferedToastManager();
 type ToastId = ReturnType<typeof toastManager.add>;
 const threadToastVisibleTimeoutRemainingMs = new Map<ToastId, number>();
@@ -588,6 +589,9 @@ function ToastProvider({ children, position = "top-right", ...props }: ToastProv
     <Toast.Provider toastManager={toastManager} {...props}>
       {children}
       <Toasts position={position} />
+      <Toast.Provider toastManager={bottomToastManager}>
+        <Toasts position="bottom-right" manager={bottomToastManager} />
+      </Toast.Provider>
     </Toast.Provider>
   );
 }
@@ -603,7 +607,13 @@ function ToastWindowPortal({
   );
 }
 
-function Toasts({ position }: { position: ToastPosition }) {
+function Toasts({
+  position,
+  manager = toastManager,
+}: {
+  position: ToastPosition;
+  manager?: BaseToastManager;
+}) {
   const { toasts } = Toast.useToastManager<ThreadToastData>();
   // Toasts show in the window the user is working in, for the thread that window shows.
   const workingPopout = useWorkingThreadPopout();
@@ -618,13 +628,14 @@ function Toasts({ position }: { position: ToastPosition }) {
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- prunes the module-level remaining-time map of toasts the manager has dropped
   useEffect(() => {
+    if (manager !== toastManager) return;
     const activeToastIds = new Set(toasts.map((toast) => toast.id));
     for (const toastId of threadToastVisibleTimeoutRemainingMs.keys()) {
       if (!activeToastIds.has(toastId)) {
         threadToastVisibleTimeoutRemainingMs.delete(toastId);
       }
     }
-  }, [toasts]);
+  }, [manager, toasts]);
 
   return (
     <ToastWindowPortal data-slot="toast-portal" container={workingPopout?.popups}>
@@ -722,9 +733,7 @@ function Toasts({ position }: { position: ToastPosition }) {
                   aria-label={gt`Dismiss notification`}
                   className={toastCornerOrbClass}
                   data-slot="toast-close"
-                  onClick={() =>
-                    handleToastDismissClick(toastManager, toast.id, toast.data?.onClose)
-                  }
+                  onClick={() => handleToastDismissClick(manager, toast.id, toast.data?.onClose)}
                   type="button"
                 >
                   <XIcon className="size-3" strokeWidth={2.25} />
@@ -875,6 +884,7 @@ export {
   ToastProvider,
   type ToastPosition,
   toastManager,
+  bottomToastManager,
   AnchoredToastProvider,
   anchoredToastManager,
 };

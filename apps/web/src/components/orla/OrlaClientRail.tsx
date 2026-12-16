@@ -13,6 +13,7 @@ import {
   XIcon,
 } from "lucide-react";
 import { memo, useEffect, useState, useSyncExternalStore } from "react";
+import { useTriageScroll, useTriageValue } from "./triageView";
 import { OrlaTriageRail } from "./TriageFeed";
 import { seeInConnectUrl } from "../../connectLinks";
 import { cn } from "../../lib/utils";
@@ -147,11 +148,20 @@ export const OrlaClientRail = memo(function OrlaClientRail({
     () => true,
   );
 
-  const [desktopCollapsed, setDesktopCollapsed] = useState(false);
-  const [overlayOpen, setOverlayOpen] = useState(false);
-  const [filterQuery, setFilterQuery] = useState("");
-  const [selectedClientKey, setSelectedClientKey] = useState<string | null>(null);
-  const [expandedThreadsForKey, setExpandedThreadsForKey] = useState<string | null>(null);
+  const [desktopCollapsed, setDesktopCollapsed] = useTriageValue(
+    "collapsed:" + environmentId,
+    false,
+  );
+  const [overlayOpen, setOverlayOpen] = useTriageValue("overlay:" + environmentId, false);
+  const [filterQuery, setFilterQuery] = useTriageValue("filter:" + environmentId, "");
+  const [selectedClientKey, setSelectedClientKey] = useTriageValue<string | null>(
+    "client:" + environmentId,
+    null,
+  );
+  const [expandedThreadsForKey, setExpandedThreadsForKey] = useTriageValue<string | null>(
+    "expanded:" + environmentId,
+    null,
+  );
   const [clockNowMs, setClockNowMs] = useState(() => nowMs ?? Date.now());
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refreshes relative chat timestamps once per minute while mounted
@@ -199,7 +209,7 @@ export const OrlaClientRail = memo(function OrlaClientRail({
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [selectedClientKey, overlayOpen]);
+  }, [selectedClientKey, overlayOpen, setSelectedClientKey, setOverlayOpen]);
 
   const handleSelectClient = (clientKey: string) => {
     setSelectedClientKey((current) => (current === clientKey ? null : clientKey));
@@ -215,14 +225,6 @@ export const OrlaClientRail = memo(function OrlaClientRail({
     }
   };
 
-  const handleJumpToThread = (ref: ScopedThreadRef) => {
-    if (!dockedMode) {
-      setOverlayOpen(false);
-      setSelectedClientKey(null);
-    }
-    onOpenThread?.(ref);
-  };
-
   const effectiveNowMs = nowMs ?? clockNowMs;
 
   if (dockedMode) {
@@ -236,7 +238,7 @@ export const OrlaClientRail = memo(function OrlaClientRail({
             onShowAllThreads={() => setExpandedThreadsForKey(selectedClient.key)}
             onClose={() => setSelectedClientKey(null)}
             onAskOrla={() => handleAskOrlaForClient(selectedClient)}
-            onOpenThread={onOpenThread ? handleJumpToThread : undefined}
+            onOpenThread={onOpenThread}
             className="absolute top-3 right-[calc(16rem+0.75rem)] z-30 flex max-h-[calc(100%-1.5rem)] w-80 max-w-[calc(100%-17.5rem)] flex-col overflow-hidden rounded-xl border border-orla/35 bg-card/98 shadow-2xl backdrop-blur-md sm:w-96"
           />
         ) : null}
@@ -247,6 +249,7 @@ export const OrlaClientRail = memo(function OrlaClientRail({
           className="flex h-full w-64 shrink-0 flex-col border-l border-orla/20 bg-background/95"
         >
           <OrlaRailListBody
+            environmentId={environmentId}
             items={filteredItems}
             totalCount={items.length}
             totalOpenClients={totalOpenClients}
@@ -327,15 +330,12 @@ export const OrlaClientRail = memo(function OrlaClientRail({
                   setOverlayOpen(false);
                 }}
                 onAskOrla={() => handleAskOrlaForClient(selectedClient)}
-                onOpenThread={onOpenThread ? handleJumpToThread : undefined}
-                onAfterNavigate={() => {
-                  setOverlayOpen(false);
-                  setSelectedClientKey(null);
-                }}
+                onOpenThread={onOpenThread}
                 className="flex h-full flex-col overflow-hidden"
               />
             ) : (
               <OrlaRailListBody
+                environmentId={environmentId}
                 items={filteredItems}
                 totalCount={items.length}
                 totalOpenClients={totalOpenClients}
@@ -355,6 +355,7 @@ export const OrlaClientRail = memo(function OrlaClientRail({
 });
 
 function OrlaRailListBody({
+  environmentId,
   items,
   totalCount,
   totalOpenClients,
@@ -365,6 +366,7 @@ function OrlaRailListBody({
   onCollapse,
   isOverlay = false,
 }: {
+  readonly environmentId: EnvironmentId;
   readonly items: readonly OrlaClientRailItem[];
   readonly totalCount: number;
   readonly totalOpenClients: number;
@@ -375,6 +377,7 @@ function OrlaRailListBody({
   readonly onCollapse: () => void;
   readonly isOverlay?: boolean;
 }) {
+  const scroll = useTriageScroll("rail:" + environmentId);
   return (
     <>
       <OrlaTriageRail />
@@ -436,7 +439,7 @@ function OrlaRailListBody({
 
       <div className="min-h-0 flex-1 overflow-y-auto px-2 py-2">
         {items.length > 0 ? (
-          <ul className="flex flex-col gap-1" role="list">
+          <ul ref={scroll} className="flex flex-col gap-1" role="list">
             {items.map((item) => {
               const isSelected = selectedClientKey === item.key;
               const hasActiveAttention = item.needsYouCount > 0 || item.runningCount > 0;
@@ -553,7 +556,6 @@ function OrlaClientDetailDrawer({
   onClose,
   onAskOrla,
   onOpenThread,
-  onAfterNavigate,
   className,
 }: {
   readonly item: OrlaClientRailItem;
@@ -564,9 +566,9 @@ function OrlaClientDetailDrawer({
   readonly onClose: () => void;
   readonly onAskOrla: () => void;
   readonly onOpenThread?: ((ref: ScopedThreadRef) => void) | undefined;
-  readonly onAfterNavigate?: (() => void) | undefined;
   readonly className?: string | undefined;
 }) {
+  const scroll = useTriageScroll("drawer:" + item.key);
   const visibleThreads = showAllThreads
     ? item.threads
     : item.threads.slice(0, INITIAL_VISIBLE_THREADS);
@@ -652,7 +654,7 @@ function OrlaClientDetailDrawer({
         </div>
 
         {visibleThreads.length > 0 ? (
-          <ul className="flex flex-col gap-1" role="list">
+          <ul ref={scroll} className="flex flex-col gap-1" role="list">
             {visibleThreads.map((thread) => {
               const pill = statusPillClasses(thread.status);
               const timestamp = formatOrlaRailTimestamp(thread.lastActivityMs, nowMs);
@@ -661,7 +663,6 @@ function OrlaClientDetailDrawer({
                   <OrlaClientThreadButton
                     threadRef={thread.ref}
                     onOpenThread={onOpenThread}
-                    onAfterNavigate={onAfterNavigate}
                     className="group flex w-full flex-col gap-1 rounded-lg border border-border/60 bg-background/70 px-2.5 py-2 text-left transition-colors hover:border-orla/40 hover:bg-orla/[0.06] focus-visible:ring-2 focus-visible:ring-orla/60 focus-visible:outline-none focus-visible:ring-inset"
                   >
                     <span className="line-clamp-2 text-xs leading-snug font-medium text-foreground">
@@ -727,13 +728,11 @@ function OrlaClientDetailDrawer({
 function OrlaClientThreadButton({
   threadRef,
   onOpenThread,
-  onAfterNavigate,
   className,
   children,
 }: {
   readonly threadRef: ScopedThreadRef;
   readonly onOpenThread?: ((ref: ScopedThreadRef) => void) | undefined;
-  readonly onAfterNavigate?: (() => void) | undefined;
   readonly className?: string | undefined;
   readonly children: React.ReactNode;
 }) {
@@ -751,11 +750,7 @@ function OrlaClientThreadButton({
   }
 
   return (
-    <OrlaRouterThreadButton
-      threadRef={threadRef}
-      onAfterNavigate={onAfterNavigate}
-      className={className}
-    >
+    <OrlaRouterThreadButton threadRef={threadRef} className={className}>
       {children}
     </OrlaRouterThreadButton>
   );
@@ -763,12 +758,10 @@ function OrlaClientThreadButton({
 
 function OrlaRouterThreadButton({
   threadRef,
-  onAfterNavigate,
   className,
   children,
 }: {
   readonly threadRef: ScopedThreadRef;
-  readonly onAfterNavigate?: (() => void) | undefined;
   readonly className?: string | undefined;
   readonly children: React.ReactNode;
 }) {
@@ -778,7 +771,6 @@ function OrlaRouterThreadButton({
       type="button"
       data-orla-client-thread={threadRef.threadId}
       onClick={() => {
-        onAfterNavigate?.();
         void navigate({
           to: "/$environmentId/$threadId",
           params: buildThreadRouteParams(threadRef),

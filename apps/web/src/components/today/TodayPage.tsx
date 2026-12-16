@@ -1,5 +1,6 @@
 /* oxlint-disable shadcn/no-unknown-classes, t3code/no-untranslated-copy -- Private Today UI in English with styles in today.css. */
 import { OrlaToggle } from "../orla/OrlaDockControls";
+import { useTriageScroll, useTriageValue } from "../orla/triageView";
 import { TriageFeed } from "../orla/TriageFeed";
 import { Button } from "../ui/button";
 import { Link } from "@tanstack/react-router";
@@ -268,8 +269,11 @@ function ReviewClient({
   progress: { start: number; answered: number } | undefined;
   tone: number;
 }) {
-  const [open, setOpen] = useState(initiallyOpen);
-  const [cards, setCards] = useState<"unopened" | "shown" | "hidden">("unopened");
+  const [open, setOpen] = useTriageValue("today:open:" + review.id, initiallyOpen);
+  const [cards, setCards] = useTriageValue<"unopened" | "shown" | "hidden">(
+    "today:cards:" + review.id,
+    "unopened",
+  );
   return (
     <details
       className="today-group today-review-group"
@@ -317,10 +321,11 @@ function focusClientReview(element: HTMLHeadingElement | null) {
 }
 
 export function TodayPage(props: TodayPageProps) {
-  const [showToday, setShowToday] = useState(false);
-  const [areaId, setArea] = useState<(typeof areas)[number]["id"]>("needs");
+  const [showToday, setShowToday] = useTriageValue("today:show", false);
+  const scroll = useTriageScroll(showToday ? "today:schedule" : undefined);
+  const [areaId, setArea] = useTriageValue<(typeof areas)[number]["id"]>("today:area", "needs");
   const visibleSidebar = useSidebarVisibility();
-  const [clientReviewKey, setClientReview] = useState<string | null>(null);
+  const [clientReviewKey, setClientReview] = useTriageValue<string | null>("today:review", null);
   const reviewTrigger = useRef<HTMLElement | null>(null);
   const gamepadRoot = useRef<HTMLDivElement>(null);
   useTodayGamepad(gamepadRoot);
@@ -425,7 +430,7 @@ export function TodayPage(props: TodayPageProps) {
     >
       {isElectron ? <WorkspacePageHeader electron /> : null}
       <div className="today-scroll" ref={gamepadRoot} onKeyDown={focusTodayWithArrows}>
-        <div className={visibleSidebar ? "today-page" : "today-page today-menu-inset"}>
+        <div ref={scroll} className={visibleSidebar ? "today-page" : "today-page today-menu-inset"}>
           <header className="today-heading">
             <div className="today-heading-copy">
               <div className="flex flex-wrap items-center gap-3">

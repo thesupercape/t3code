@@ -179,19 +179,31 @@ function single<T>(values: readonly T[]) {
   return values.length === 1 ? values[0] : undefined;
 }
 
-export function exactMatch(title: string, threads: readonly Shell[]) {
+const datePrefix = /^(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?(?:\s+|$)/;
+
+export function todayChat(thread: Shell, now: number) {
+  const created = Date.parse(thread.createdAt);
+  if (!Number.isFinite(created) || triageDay(created) !== triageDay(now)) return false;
+  const stamp = datePrefix.exec(thread.title.trim());
+  if (!stamp) return true;
+  const [year, month, date] = triageDay(now).split("-");
+  return (
+    Number(stamp[1]) === Number(month) &&
+    Number(stamp[2]) === Number(date) &&
+    (!stamp[3] || year!.endsWith(stamp[3]))
+  );
+}
+
+export function exactMatch(title: string, threads: readonly Shell[], now: number) {
   const key = todayClientKey(title);
-  if (key.length < 10 || !key.includes(" ")) return undefined;
-  const open = threads.filter((t) => classifyOrlaRailThread(t).isOpen && !isSectionHelperThread(t));
-  const exact = open.filter((t) => todayClientKey(t.title) === key);
-  if (exact.length) return single(exact);
-  const invoice = /\b(?:inv|invoice) (?:number |no )?(\d{3,})\b/.exec(key)?.[1];
-  if (!invoice) return undefined;
+  if (key.length < 10 || !key.includes(" ") || key === "check this item in connect")
+    return undefined;
   return single(
-    open.filter(
-      (t) =>
-        /\b(?:inv|invoice) (?:number |no )?(\d{3,})\b/.exec(todayClientKey(t.title))?.[1] ===
-        invoice,
+    threads.filter(
+      (thread) =>
+        todayChat(thread, now) &&
+        classifyOrlaRailThread(thread).isOpen &&
+        todayClientKey(thread.title.trim().replace(datePrefix, "")) === key,
     ),
   );
 }
@@ -281,7 +293,8 @@ export function liveTriageBoard(input: {
     )
       return;
     const id =
-      target?.key ?? JSON.stringify([project?.environmentId, project?.id, clientKey(title)]);
+      target?.key ??
+      JSON.stringify(["unresolved", project?.environmentId, project?.id, clientKey(title)]);
     const box = boxes.get(id) ?? {
       id,
       title: target?.name ?? title,
@@ -311,7 +324,7 @@ export function liveTriageBoard(input: {
     const exact = byKey.get(
       JSON.stringify([row.chat?.environmentId ?? primary, row.projectId, row.sectionId]),
     );
-    const target =
+    const resolved =
       exact ??
       aliases.get(name) ??
       matchTriageSection(byClient, { clientCode: code, title: client }) ??
@@ -323,11 +336,23 @@ export function liveTriageBoard(input: {
       : rawThread
         ? localShells.get(rawThread)
         : undefined;
-    const linked = owner && (!target || target.key === keyOf(owner)) ? owner : undefined;
-    const destination = target ?? (linked ? byKey.get(keyOf(linked)) : undefined);
-    const duplicate =
-      !chat && !rawThread && destination
-        ? exactMatch(row.title, bySection.get(destination.key) ?? [])
+    const ownerSection = owner ? byKey.get(keyOf(owner)) : undefined;
+    const sameScope =
+      owner &&
+      (!row.projectId || row.projectId === owner.projectId) &&
+      (!row.sectionId || row.sectionId === owner.sectionId);
+    const destination =
+      resolved ?? (sameScope && !code && !aliases.has(name) ? ownerSection : undefined);
+    const target =
+      destination &&
+      (!row.projectId || row.projectId === destination.project.id) &&
+      (!row.sectionId || row.sectionId === destination.id) &&
+      (!chat || chat.environmentId === destination.project.environmentId)
+        ? destination
+        : undefined;
+    const linked =
+      owner && sameScope && target?.key === keyOf(owner) && todayChat(owner, now)
+        ? owner
         : undefined;
     const facts = row.triage?.facts ?? row.review?.facts;
     const fact = (prefix: RegExp) =>
@@ -335,7 +360,7 @@ export function liveTriageBoard(input: {
         ?.find((f) => prefix.test(f))
         ?.replace(prefix, "")
         .trim();
-    add(destination, client || "General / RSQ Ops", {
+    add(target, client || "General / RSQ Ops", {
       id: row.id,
       threadId: chat?.threadId || rawThread,
       outcome: row.triage?.outcome,
@@ -360,8 +385,26 @@ export function liveTriageBoard(input: {
         row.triage?.revision ?? row.review?.version ?? row.requestId ?? row.nextAt ?? undefined,
       review: Boolean(row.review || row.triage?.fix),
       ...(linked ? reference(linked, visits) : {}),
-      duplicate,
     });
+  }
+  // Only infer a link when exactly one task and one chat agree within the section.
+  for (const box of boxes.values()) {
+    if (!box.sectionId) continue;
+    const candidates = bySection.get(box.id);
+    if (!candidates) continue;
+    const titles = new Map<string, Point | null>();
+    const owned = new Set<string>();
+    for (const point of box.points) {
+      if (point.done) continue;
+      if (point.link) owned.add(point.link.threadId);
+      const key = todayClientKey(point.text);
+      titles.set(key, titles.has(key) ? null : point);
+    }
+    for (const point of titles.values()) {
+      if (!point || point.threadId) continue;
+      const thread = exactMatch(point.text, candidates, now);
+      if (thread && !owned.has(thread.id)) point.titleMatch = reference(thread, visits);
+    }
   }
   for (const item of input.snapshot?.reviewCompletions ?? []) {
     // oxlint-disable-next-line t3code/no-rpc-permission-bypass -- The review client is a business name.
