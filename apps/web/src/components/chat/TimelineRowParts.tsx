@@ -11,6 +11,40 @@ export function MessageAuthorHeading({ children }: { children: string }) {
   return <h3 className="sr-only select-none">{children}</h3>;
 }
 
+const centralTime = new Intl.DateTimeFormat("en-US", {
+  timeZone: "America/Chicago",
+  year: "2-digit",
+  month: "numeric",
+  day: "numeric",
+  hour: "numeric",
+  minute: "2-digit",
+  timeZoneName: "short",
+});
+
+export function MessageTime({
+  createdAt,
+  muted = false,
+}: {
+  createdAt: string | null;
+  muted?: boolean;
+}) {
+  const stamp = createdAt ? Date.parse(createdAt) : NaN;
+  if (!createdAt || !Number.isFinite(stamp)) return null;
+  const label = centralTime.format(stamp);
+  return (
+    <time
+      dateTime={createdAt}
+      data-thread-find-ignore=""
+      className={cn(
+        "min-w-0 tabular-nums",
+        muted && "text-center leading-none whitespace-normal text-balance text-muted-foreground",
+      )}
+    >
+      {label}
+    </time>
+  );
+}
+
 export function TimelineRowTimestamp({
   createdAt,
   timestampFormat,

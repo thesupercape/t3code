@@ -131,6 +131,7 @@ import { forwardWheelToTimeline } from "./timelineMinimapWheel";
 import { UnreadDivider, UnreadNavigation, useUnreadMessages } from "./UnreadMessages";
 import { BookmarkRail, ThreadBookmarks } from "./ThreadBookmarks";
 import {
+  READING_BOOKMARK_GUTTER,
   ReadingBookmarkBlocks,
   ReadingBookmarkContext,
   ReadingBookmarkRow,
@@ -1073,11 +1074,25 @@ const ConversationTimeline = memo(function ConversationTimeline({
     capture: (rowId, block) => {
       const viewport = listRef.current?.getScrollableNode();
       if (!viewport || rows.length === 0) return null;
+      // Marking the current view while the list opens supersedes its queued end scroll.
+      if (
+        rowId === undefined &&
+        viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop > 1
+      ) {
+        listRef.current?.cancelScroll();
+      }
       if (rowId !== undefined && block) return captureReadingBlock(viewport, rowId, block, rowId);
-      return captureReadingBookmark(viewport, rowId, (id) => {
+      const entryFor = (id: string) => {
         const row = rows.find((candidate) => candidate.id === id);
         return row?.kind === "assistant-meta" ? row.message.id : id;
-      });
+      };
+      const spot = captureReadingBookmark(viewport, rowId, entryFor);
+      if (!spot || spot.rowId !== null || rowId !== undefined) return spot;
+      // A fast scroll can leave the new viewport empty until the virtual rows mount.
+      const anchor = listRef.current?.anchorVisibleContent({ hold: false });
+      return anchor
+        ? { ...spot, rowId: anchor.key, entryId: entryFor(anchor.key), offset: anchor.offset }
+        : spot;
     },
     jump: (spot) => {
       const index = rows.findIndex((row) => row.id === spot.rowId);
@@ -1198,7 +1213,27 @@ const ConversationTimeline = memo(function ConversationTimeline({
     onManualNavigation: navigateTimeline,
   });
   const [findListReady, setFindListReady] = useState(false);
+  const [openingRowCount] = useState(rows.length);
   const handleListLoad = () => {
+    // A reused list may still be reporting the previous thread's initial scroll.
+    if (listOpenedOn === listIdentityKey) {
+      setSettlingListIdentity((current) => (current === listIdentityKey ? null : current));
+      const list = listRef.current;
+      // A reply arriving during initial placement is not followed by the virtual list.
+      if (
+        list &&
+        rows.length > openingRowCount &&
+        isWorking &&
+        liveFollowEnabled &&
+        !opensAwayFromEnd &&
+        !citationPositioning &&
+        !messageLink &&
+        !anchorMessageId &&
+        (list.getState().isAtEnd || list.getState().isFollowingEnd)
+      ) {
+        void list.scrollToEnd({ animated: !prefersReducedMotion });
+      }
+    }
     onCitationListLoad();
     setFindListReady(true);
   };
@@ -1227,8 +1262,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
   useMessageLinkHighlight(
     messageLink,
     linkedRow?.id,
-    timelineViewportElement,
-    viewportRef,
+    attachedViewport,
+    listRef,
     findListReady && !restoringThreadPosition,
   );
   const alwaysRenderKeys = [
@@ -1586,7 +1621,10 @@ const ConversationTimeline = memo(function ConversationTimeline({
     setMinimapHasPersistentGutter((current) =>
       current === nextHasPersistentGutter ? current : nextHasPersistentGutter,
     );
-    const nextHitStrip = resolveTimelineMinimapHitStrip(sideGutter);
+    // The minimap sits above the row. Its hit area must end before the line bookmark.
+    const nextHitStrip = resolveTimelineMinimapHitStrip(
+      readingTimeline ? sideGutter - READING_BOOKMARK_GUTTER : sideGutter,
+    );
     setMinimapHitStrip((current) =>
       current.left === nextHitStrip.left && current.width === nextHitStrip.width
         ? current
@@ -1607,7 +1645,13 @@ const ConversationTimeline = memo(function ConversationTimeline({
     }
     handleScroll();
   });
+  const expandedLiveTurn =
+    isWorking &&
+    lastMessageRow?.kind === "message" &&
+    lastMessageRow.message.runId !== null &&
+    paintedExpandedRunIds.has(lastMessageRow.message.runId);
   const maintainScrollAtEnd =
+    messageLink !== null ||
     citationPositioning ||
     (restoringThreadPosition && opensAwayFromEnd) ||
     anchoredEndSpace ||
@@ -1618,9 +1662,37 @@ const ConversationTimeline = memo(function ConversationTimeline({
           !syncing &&
           !prefersReducedMotion &&
           settlingListIdentity === null &&
+          // Open work details can keep measuring while the next reply streams.
+          !expandedLiveTurn &&
           !insetSettling
         ? TIMELINE_MAINTAIN_SCROLL_AT_END_SMOOTH
         : TIMELINE_MAINTAIN_SCROLL_AT_END;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- A shorter composer can reveal an unmeasured row before the list reports its initial scroll.
+  useLayoutEffect(() => {
+    if (!insetSettling || !attachedViewport || !maintainScrollAtEnd) return;
+    const node = attachedViewport.scrollNode;
+    const content = node.firstElementChild;
+    if (!content) return;
+    let height = node.scrollHeight;
+    if (
+      !listRef.current?.getState().isFollowingEnd &&
+      height - node.clientHeight - node.scrollTop > 1
+    )
+      return;
+    // The browser clamps the first scroll to the preliminary height. Correct it when the
+    // list writes the measured height, before the next resize delivery or paint.
+    const observer = new MutationObserver(() => {
+      const measured = node.scrollHeight;
+      if (measured !== height) node.scrollTop = measured;
+      height = measured;
+    });
+    observer.observe(content, { subtree: true, attributes: true, attributeFilter: ["style"] });
+    const unsubscribe = attachedViewport.subscribe(() => observer.disconnect());
+    return () => {
+      unsubscribe();
+      observer.disconnect();
+    };
+  }, [attachedViewport, insetSettling, listRef, maintainScrollAtEnd]);
   // Legend animates every end pin of an animated list and queues resize pins behind a running
   // smooth scroll, so narrowing the timeline or shrinking its height pushes the live end away.
   // The scroll observer fires before Legend's item ResizeObserver, so also pin after rewrapped
@@ -2054,7 +2126,11 @@ const ConversationTimeline = memo(function ConversationTimeline({
           data-timeline-root="true"
         >
           {readingTimeline ? (
-            <ReadingBookmarkRow rowId={item.id} canBookmark={canBookmarkRow(item)} />
+            <ReadingBookmarkRow
+              rowId={item.id}
+              createdAt={item.kind === "message" ? item.message.createdAt : item.createdAt}
+              canBookmark={canBookmarkRow(item)}
+            />
           ) : null}
           <AudioPreviewUnmountContext value={onAudioUnmount}>
             <MarkdownFindContext value={findActive || blockBookmarkRowIds.has(item.id)}>
@@ -2063,7 +2139,11 @@ const ConversationTimeline = memo(function ConversationTimeline({
           </AudioPreviewUnmountContext>
         </div>
         {readingTimeline && canBookmarkRow(item) ? (
-          <ReadingBookmarkBlocks key={item.id} rowId={item.id} />
+          <ReadingBookmarkBlocks
+            key={item.id}
+            rowId={item.id}
+            createdAt={item.kind === "message" ? item.message.createdAt : item.createdAt}
+          />
         ) : null}
       </div>
     </TimelineRowCtx>
@@ -2205,7 +2285,10 @@ const ConversationTimeline = memo(function ConversationTimeline({
                 renderItem={renderItem}
                 estimatedItemSize={90}
                 initialScrollAtEnd={
-                  !findActive && citationRequest === null && rememberedPosition?.atEnd !== false
+                  !findActive &&
+                  !messageLink &&
+                  citationRequest === null &&
+                  rememberedPosition?.atEnd !== false
                 }
                 // Legend needs a data refresh to mount new pins without a scroll event.
                 dataVersion={`${readyCitationRequest?.key ?? listIdentityKey}:${alwaysRenderKeys.join(",")}`}
