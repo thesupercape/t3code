@@ -1557,6 +1557,63 @@ it.effect("a task paused while the scheduler checks for a queued run does not st
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
+it.effect("aligns only the unchanged idle launch and leaves the schedule and thread intact", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const created = "2026-11-19T17:46:18.162Z";
+    const now = "2026-12-16T10:00:00.000Z";
+    const prompt = "Follow the procedure, and leave every email reply unsent.";
+    yield* insertRow(
+      sql,
+      {
+        id: "scheduled-task:test",
+        next: "2026-12-17T04:00:00.000Z",
+        enabled: 1,
+        status: "succeeded",
+        prompt,
+      },
+      created,
+    );
+    yield* sql`UPDATE scheduled_tasks SET thread_id = 'thread:test', thread_mode = 'fresh_session',
+      updated_at = '2026-12-16T04:00:02.215Z'`;
+    yield* sql`INSERT INTO orchestration_v2_projection_threads
+      (thread_id,project_id,title,default_provider,runtime_mode,interaction_mode,created_at,updated_at,payload_json)
+      VALUES ('thread:test','project:test','task','codex','full-access','default',${created},${created},'{}')`;
+    const read = () =>
+      sql<{
+        readonly prompt: string;
+        readonly updated_at: string;
+      }>`SELECT * FROM scheduled_tasks`.pipe(Effect.map((rows) => rows[0]!));
+    const before = yield* read();
+    const repair = ScheduledTaskService.alignLegacyLaunch(
+      now,
+      "5d4a574a14e5f46e964563ec49b833e016019ad78360f5a7152f03d66e5918ee",
+    );
+    yield* ScheduledTaskService.alignLegacyLaunch(now, "unrelated");
+    assert.deepEqual(yield* read(), before);
+    yield* sql`UPDATE scheduled_tasks SET prompt = 'Leave all drafts unsent.'`;
+    yield* repair;
+    assert.equal((yield* read()).prompt, "Leave all drafts unsent.");
+    yield* sql`UPDATE scheduled_tasks SET prompt = ${prompt}, enabled = 0`;
+    yield* repair;
+    assert.equal((yield* read()).prompt, prompt);
+    yield* sql`UPDATE scheduled_tasks SET enabled = 1`;
+    yield* sql`INSERT INTO orchestration_v2_projection_runs
+      (run_id,thread_id,ordinal,provider,status,requested_at,payload_json) VALUES
+      ('active','thread:test',1,'codex','queued',${now},'{}')`;
+    yield* repair;
+    assert.deepEqual(yield* read(), before);
+    yield* sql`UPDATE orchestration_v2_projection_runs SET completed_at = ${now}, status = 'completed'`;
+    yield* repair;
+    const after = yield* read();
+    assert.include(after.prompt, "qualified invoice-entry and payment-applied acknowledgments");
+    assert.include(after.prompt, "Keep other replies unsent");
+    assert.deepEqual(after, { ...before, updated_at: now, prompt: after.prompt });
+    yield* repair;
+    assert.deepEqual(yield* read(), after);
+  }).pipe(Effect.provide(Layer.mergeAll(NodeCrypto.layer, SqlitePersistence.layerMemory))),
+);
+
 it.effect("repairs only the exact legacy schedule after its held occurrence is discarded", () =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
