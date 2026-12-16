@@ -1,6 +1,6 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Hash local identifiers before returning Today snapshots.
 import * as NodeCrypto from "node:crypto";
-import type { TodayEntry } from "@t3tools/contracts";
+import { TriageAnswer, type TodayEntry } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { emptyEntry, execute } from "./TodayT3.ts";
 
@@ -88,7 +88,57 @@ for c in cards:
 for key, row in loops.items():
     if not row['outcome'] and (key, row['at']) in revisions:
         row['outcome'] = 'answered'
-print(json.dumps(dict(loops=list(loops.values()), decisions=decisions,
+def handoffs():
+    import re, sqlite3
+    path = Path.home()/'.t3/orla/triage-answers.sqlite3'
+    if not path.is_file():
+        return
+    try:
+        with closing(review.read_db(path)) as saved:
+            records = [r[0] for r in saved.execute(
+                "select body from answers where length(body)<=16384 order by rowid desc limit 1000")]
+        if not records:
+            return
+        with closing(review.read_db(review.CHAT)) as db:
+            for body, title in db.execute("""
+                select a.value, t.title
+                from json_each(?) a join orchestration_v2_projection_threads t
+                  on t.thread_id=json_extract(a.value,'$.threadId')
+                join projection_projects p on p.project_id=t.project_id
+                join orchestration_v2_projection_messages u on u.message_id=(
+                    select message_id from orchestration_v2_projection_messages
+                    where thread_id=t.thread_id and role='user' order by created_at desc limit 1)
+                where t.project_id=json_extract(a.value,'$.projectId')
+                  and json_extract(t.payload_json,'$.sectionId')=json_extract(a.value,'$.sectionId')
+                  and exists (select 1 from json_each(p.sections_json) s
+                      where json_extract(s.value,'$.id')=json_extract(a.value,'$.sectionId') and json_extract(s.value,'$.name')<>'Otis work')
+                  and t.archived_at is null and t.deleted_at is null
+                  and p.archived_at is null and p.deleted_at is null
+                  and t.thread_id not in ('orla-main','otis-main')
+                  and json_extract(t.payload_json,'$.lineage.relationshipToParent') is not 'subagent'
+                  and t.thread_id not like 'thread:delegated-task:%'
+                  and json_extract(t.payload_json,'$.delegatedFrom') is null
+                  and coalesce(json_extract(t.payload_json,'$.lineage.sideChat'),0)=0
+                  and coalesce(json_extract(t.payload_json,'$.lineage.workflowStep'),0)=0
+                  and not exists(select 1 from json_each(t.payload_json,'$.tags') where value='otis-infrastructure')
+                  and coalesce(json_extract(t.payload_json,'$.snoozedUntil'),'') <= strftime('%Y-%m-%dT%H:%M:%fZ','now')
+                  and (json_extract(t.payload_json,'$.createdBy') is not 'agent' or
+                      (lower(t.title) not like '/root%' and lower(t.title) not like 'otis repair%'
+                      and (json_extract(t.payload_json,'$.lineage.relationshipToParent') is not 'child'
+                        or json_extract(t.payload_json,'$.lineage.parentThreadId')='orla-main')))
+                  and lower(t.title) not like '%[private]%'
+                  and lower(u.payload_json) not like '%[private]%'
+                  and u.created_at<=json_extract(a.value,'$.savedAt')
+                """, ('['+','.join(records)+']',)):
+                answer = json.loads(body)
+                label = re.sub(r'^\\d{1,2}/\\d{1,2}(?:/\\d{2,4})?\\s+', '', title).strip()
+                if answer.get('title') and answer['title'].casefold()!=label.casefold():
+                    continue
+                yield answer
+    except (sqlite3.Error, ValueError, OSError):
+        return
+
+print(json.dumps(dict(loops=list(loops.values()), decisions=decisions, answers=list(handoffs()),
                       resolved=['loop:'+key for key in resolved_keys])))
 `;
 
@@ -119,6 +169,7 @@ const rowSchema = Schema.Struct({
 const decode = Schema.decodeUnknownSync(
   Schema.fromJsonString(
     Schema.Struct({
+      answers: Schema.optionalKey(Schema.Array(Schema.Unknown)),
       loops: Schema.Array(rowSchema),
       decisions: Schema.Array(rowSchema),
       resolved: Schema.Array(Schema.String),
@@ -155,8 +206,10 @@ function opaque(value: string) {
   return NodeCrypto.createHash("sha256").update(value).digest("hex");
 }
 
+const isAnswer = Schema.is(TriageAnswer);
+
 function connectEntries(output: string) {
-  const { loops, decisions, resolved } = decode(output);
+  const { loops, decisions, resolved, answers = [] } = decode(output);
   const covered = new Set(resolved);
   for (const decision of decisions) if (decision.loopId) covered.add(decision.loopId);
   const entries: TodayEntry[] = [];
@@ -210,10 +263,49 @@ function connectEntries(output: string) {
       },
     });
   }
-  return entries;
+  const triageAnswers: TriageAnswer[] = [];
+  for (const record of answers) {
+    if (!isAnswer(record) || !stamp(record.savedAt)) continue;
+    const { threadId, projectId, sectionId, item, title } = record;
+    if (!threadId || !projectId || !sectionId || (!item && (title || record.revision))) continue;
+    if (item) {
+      const target = entries.find((row) => row.id === item);
+      if (
+        !target?.triage ||
+        !record.revision ||
+        target.triage.revision !== record.revision ||
+        Date.parse(target.lastAt ?? "") > Date.parse(record.savedAt) ||
+        (title ? target.title !== title || !plain(title) : target.triage.threadId !== threadId)
+      )
+        continue;
+    }
+    const [think, fix, changed, unchecked] = [
+      record.think,
+      record.fix,
+      record.changed,
+      record.unchecked,
+    ].map((value) =>
+      value.length > 400 || /[\x60{}<>]|\b[\da-f]{7,}\b/i.test(value) ? "" : plain(value),
+    );
+    if (think && fix && changed && unchecked)
+      triageAnswers.push({
+        savedAt: record.savedAt,
+        revision: record.revision,
+        threadId,
+        projectId,
+        sectionId,
+        item,
+        title,
+        think,
+        fix,
+        changed,
+        unchecked,
+      });
+  }
+  return { entries, triageAnswers };
 }
 
 export async function readConnectTriage(read = execute) {
-  const output = await read("/usr/bin/python3", ["-I", "-B", "-c", projection]);
-  return { entries: connectEntries(output), unavailable: [] };
+  const output = await read("/usr/bin/python3", ["-I", "-B", "-c", projection], undefined, 30_000);
+  return { ...connectEntries(output), unavailable: [] };
 }

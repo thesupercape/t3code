@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Uses the same read-only SQLite snapshot on each Mac.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Uses the same read-only SQLite snapshot on each Mac.
 import * as NodeChildProcess from "node:child_process";
 import {
   MIN_SCHEDULED_TASK_INTERVAL_MS,
@@ -158,12 +158,17 @@ export function easternDay(at: number | Date) {
   return localDay.format(at);
 }
 
-export function execute(file: string, args: readonly string[], input?: string): Promise<string> {
+export function execute(
+  file: string,
+  args: readonly string[],
+  input?: string,
+  timeout = 8_000,
+): Promise<string> {
   return new Promise((resolve, reject) => {
     const child = NodeChildProcess.execFile(
       file,
       [...args],
-      { timeout: 8_000, maxBuffer: 8 * 1024 * 1024 },
+      { timeout, maxBuffer: 8 * 1024 * 1024 },
       (error, out) => (error ? reject(new Error("Today source unavailable")) : resolve(out)),
     );
     child.stdin?.on("error", () => {});

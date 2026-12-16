@@ -15,6 +15,7 @@ import {
 import {
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
+  type TriageAnswer,
   type MessageId,
   type ModelSelection,
   type ServerSettings,
@@ -34,6 +35,8 @@ import {
   ArrowUpRightIcon,
 } from "lucide-react";
 import { useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+import { TriageSearch, initialFilter } from "./TriageSearch";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { useTriageScroll, useTriageValue } from "./triageView";
 import { useTriageUndo } from "./triageUndo";
@@ -70,6 +73,7 @@ import {
   comparePriority,
   exactMatch,
   pointRevision,
+  privateTriageChat,
   rankPoint,
   reviewBoundary,
   todayChat,
@@ -79,6 +83,7 @@ import {
 import { classifyOrlaRailThread } from "./orlaClientRail.logic";
 
 const State = Schema.Struct({
+  touches: Schema.optionalKey(Schema.Record(Schema.String, Schema.Number)),
   marks: Schema.Record(
     Schema.String,
     Schema.Struct({
@@ -145,6 +150,8 @@ export function OrlaTriageCardGate({
 }
 
 interface Host {
+  answers?: readonly TriageAnswer[] | undefined;
+  visits?: Readonly<Record<string, string>> | undefined;
   environmentId: EnvironmentId;
   project: EnvironmentProject | null;
   available: boolean;
@@ -194,7 +201,12 @@ type Draft = {
   threadId: ThreadId;
   messageId: MessageId;
 };
-type RankedPoint = Point & { rank: ReturnType<typeof rankPoint> };
+type RankedPoint = Point & {
+  rank: ReturnType<typeof rankPoint>;
+  worked: number;
+  search: string;
+  bucket: "Done" | "Waiting" | "Open";
+};
 type RankedBox = TriageBox & {
   open: RankedPoint[];
   waiting: RankedPoint[];
@@ -208,6 +220,7 @@ type BoardProps = {
   compact?: boolean;
   limit?: number;
   viewId?: string | undefined;
+  searchBar?: HTMLElement | null | undefined;
 };
 
 function canWrite(host: Host, environmentId: EnvironmentId) {
@@ -273,7 +286,7 @@ async function launch(
 function prepareBoard(board: Board, host: Host, state: typeof State.Type, now: number) {
   const threads = new Map(
     (host.threads ?? [])
-      .filter((t) => t.archivedAt === null && t.deletedAt == null)
+      .filter((t) => t.archivedAt === null && t.deletedAt == null && !privateTriageChat(t))
       .map((t) => [scopedThreadKey(scopeThreadRef(t.environmentId, t.id)), t]),
   );
   function savedChat(box: TriageBox, point?: Point) {
@@ -290,7 +303,9 @@ function prepareBoard(board: Board, host: Host, state: typeof State.Type, now: n
         : saved.sectionName !== section?.name
     )
       return undefined;
-    const thread = threads.get(scopedThreadKey(saved));
+    // A stored launch also has a projectId, which makes a generic scoped key identify the project.
+    const ref = scopeThreadRef(saved.environmentId, saved.threadId);
+    const thread = threads.get(scopedThreadKey(ref));
     if (!thread) {
       // Bridge the short gap between launch confirmation and the first shell update.
       return saved.started &&
@@ -299,18 +314,18 @@ function prepareBoard(board: Board, host: Host, state: typeof State.Type, now: n
         !host.threads?.some(
           (t) => t.environmentId === saved.environmentId && t.id === saved.threadId,
         )
-        ? saved
+        ? ref
         : undefined;
     }
     return thread.projectId === project.id &&
       (thread.sectionId ?? "") === (section?.id ?? "") &&
-      eligible(thread, project)
-      ? saved
+      eligible(thread, project, point?.done)
+      ? ref
       : undefined;
   }
-  function eligible(thread: EnvironmentThreadShell, project: EnvironmentProject) {
+  function eligible(thread: EnvironmentThreadShell, project: EnvironmentProject, finished = false) {
     return (
-      todayChat(thread, now) &&
+      (finished || todayChat(thread, now)) &&
       !isSectionHelperThread(thread) &&
       !isOtisWorkThread(thread, [project]) &&
       !effectiveSnoozed(thread, { now: new Date(now).toISOString() })
@@ -318,9 +333,15 @@ function prepareBoard(board: Board, host: Host, state: typeof State.Type, now: n
   }
   const inferred = new Map<string, Point | null>();
   function resolvePoint(box: TriageBox, source: Point): Point {
-    if (source.link || source.chatOnly) return source;
+    if (source.chatOnly) return source;
     const saved = savedChat(box, source);
-    if (saved) return { ...source, link: saved, thread: threads.get(scopedThreadKey(saved)) };
+    if (saved) {
+      const launched = threads.get(scopedThreadKey(saved));
+      const created = Date.parse(launched?.createdAt ?? "") || state.chats[source.id]?.started || 0;
+      if (!source.thread || created >= Date.parse(source.thread.createdAt))
+        return { ...source, link: saved, thread: launched };
+    }
+    if (source.link) return source;
     if (source.titleMatch) {
       const { thread } = source.titleMatch;
       const key = scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
@@ -372,6 +393,11 @@ function prepareBoard(board: Board, host: Host, state: typeof State.Type, now: n
       link: scopeThreadRef(thread.environmentId, thread.id),
     });
   }
+  const answers = new Map<string, TriageAnswer>();
+  for (const answer of host.answers ?? []) {
+    const key = JSON.stringify([answer.threadId, answer.item]);
+    if ((answers.get(key)?.savedAt ?? "") < answer.savedAt) answers.set(key, answer);
+  }
   const boxes: RankedBox[] = [];
   for (const tier of board.tiers)
     for (const box of tier.boxes) {
@@ -395,7 +421,63 @@ function prepareBoard(board: Board, host: Host, state: typeof State.Type, now: n
           now,
         );
         const bucket = rank.settled ? settled : rank.waiting ? waiting : open;
-        bucket.push({ ...point, rank });
+        const thread = point.thread;
+        const ref = point.link;
+        let answer: TriageAnswer | undefined;
+        if (answers.size && thread && ref?.environmentId === host.environmentId) {
+          const match = answers.get(JSON.stringify([ref.threadId, point.chatOnly ? "" : point.id]));
+          if (
+            match &&
+            (point.chatOnly || match.revision === point.revision) &&
+            match.projectId === thread.projectId &&
+            match.sectionId === thread.sectionId &&
+            !thread.source.pendingRuntimeRequest &&
+            Date.parse(match.savedAt) >=
+              Math.max(
+                Date.parse(thread.latestUserMessageAt ?? "") || 0,
+                Date.parse(point.chatOnly ? "" : (point.settledAt ?? "")) || 0,
+              )
+          )
+            answer = match;
+        }
+        const worked = Math.max(
+          state.touches?.[point.id] ?? 0,
+          state.marks[point.id]?.at ?? 0,
+          state.bumps[point.id] ?? 0,
+          Date.parse(thread?.latestUserMessageAt ?? "") || 0,
+          Date.parse(thread?.lastVisitedAt ?? "") || 0,
+          Date.parse(ref ? (host.visits?.[scopedThreadKey(ref)] ?? "") : "") || 0,
+        );
+        const search = [
+          box.title,
+          box.section,
+          box.clientLabel,
+          point.clientName,
+          point.clientCode,
+          point.label,
+          point.text,
+          thread?.title,
+          answer?.think ?? point.detail,
+          answer?.fix ?? point.fix,
+          answer?.changed ?? point.changes,
+          answer?.unchecked ?? point.unchecked,
+          point.prompt,
+          point.facts?.join(" "),
+        ]
+          .join(" ")
+          .toLowerCase();
+        bucket.push({
+          ...point,
+          rank,
+          worked,
+          search,
+          answer,
+          bucket: rank.waiting
+            ? "Waiting"
+            : rank.settled || triageProgress(point) === "Done"
+              ? "Done"
+              : "Open",
+        });
       }
       if (!open.length && !waiting.length && !settled.length) continue;
       open.sort((a, b) => comparePriority(a.rank, b.rank));
@@ -409,20 +491,61 @@ function prepareBoard(board: Board, host: Host, state: typeof State.Type, now: n
   return { boxes, threads, savedChat };
 }
 
-function PointReview({ point, host }: { point: Point; host: Host }) {
+function filterPoints(
+  boxes: RankedBox[],
+  filter: typeof initialFilter,
+  pinned?: { id: string; index: number } | null,
+) {
+  const terms = filter.query.toLowerCase().trim().split(/\s+/);
+  const results = boxes.flatMap((box) => {
+    if (filter.company && filter.company !== (box.clientLabel ?? box.title)) return [];
+    return [...box.open, ...box.waiting, ...box.settled]
+      .filter(
+        (point) =>
+          (filter.status === "All" || filter.status === point.bucket) &&
+          terms.every((word) => point.search.includes(word)),
+      )
+      .map((point) => ({ box, point }));
+  });
+  if (filter.recent) results.sort((a, b) => b.point.worked - a.point.worked);
+  if (filter.recent && pinned) {
+    const index = results.findIndex((r) => r.point.id === pinned.id);
+    if (index >= 0 && index !== pinned.index)
+      results.splice(pinned.index, 0, ...results.splice(index, 1));
+  }
+  return results;
+}
+
+function PointReview({ point, host }: { point: RankedPoint; host: Host }) {
   const boundary = reviewBoundary(point);
+  const complete = point.bucket === "Done" || triageProgress(point) === "Done";
+  const answer = point.answer;
   const latest = point.thread?.source.latestVisibleMessage;
   const facts = new Set(point.facts);
-  const fields = [
-    ["What we think", point.detail || point.prompt || point.status || point.text],
-    ["The fix", point.fix],
-    ["What it changes", point.changes],
-    [
-      "Not checked yet",
-      point.unchecked || (!point.done && point.thread?.source.pendingRuntimeRequest?.text),
-    ],
-    ["Latest update", latest?.role === "assistant" && latest.text !== point.detail && latest.text],
-  ] as const;
+  const fields =
+    answer || complete
+      ? ([
+          [
+            "What we think",
+            answer?.think || (!point.chatOnly && point.detail) || "No assessment recorded.",
+          ],
+          ["The fix", answer?.fix || point.fix || "No fix recorded."],
+          ["What changed", answer?.changed || "No change recorded."],
+          ["Not checked yet", answer?.unchecked || point.unchecked || "No checks listed."],
+        ] as const)
+      : ([
+          ["What we think", point.detail || point.prompt || point.status || point.text],
+          ["The fix", point.fix],
+          ["What it changes", point.changes],
+          [
+            "Not checked yet",
+            point.unchecked || (!point.done && point.thread?.source.pendingRuntimeRequest?.text),
+          ],
+          [
+            "Latest update",
+            latest?.role === "assistant" && latest.text !== point.detail && latest.text,
+          ],
+        ] as const);
   return (
     <div className="my-1 grid min-w-0 gap-2 rounded-lg bg-muted/50 p-2 text-sm">
       <span
@@ -444,7 +567,7 @@ function PointReview({ point, host }: { point: Point; host: Host }) {
           ) : null,
         )}
       </dl>
-      {facts.size > 0 && (
+      {!answer && facts.size > 0 && (
         <ul className="grid list-disc gap-1 pl-4 text-xs text-muted-foreground">
           {[...facts]
             .filter((f) => f !== point.detail)
@@ -492,6 +615,7 @@ export function OrlaTriageCard({
   compact = false,
   limit,
   viewId,
+  searchBar,
 }: BoardProps) {
   const navigate = useNavigate();
   const now = Date.parse(useNowMinute() + ":00Z");
@@ -512,6 +636,30 @@ export function OrlaTriageCard({
   const [details, setDetails] = useTriageValue<string | null>(viewKey + ":details", null);
   const [more, setMore] = useTriageValue<readonly string[]>(viewKey + ":more", []);
   const { boxes, threads, savedChat } = prepareBoard(board, host, state, now);
+  const [filter, updateFilter] = useTriageValue(viewKey + ":search", initialFilter);
+  const [pinned, pin] = useTriageValue<{ id: string; index: number } | null>(
+    viewKey + ":reading",
+    null,
+  );
+  const searching =
+    live &&
+    !limit &&
+    (filter.status !== "All" || filter.query.trim() !== "" || !!filter.company || filter.recent);
+  const results = searching ? filterPoints(boxes, filter, pinned) : [];
+  const clients = [...new Set(boxes.map((box) => box.clientLabel ?? box.title))].sort((a, b) =>
+    a.localeCompare(b),
+  );
+  const toolbar =
+    live && !limit ? (
+      <TriageSearch
+        filter={filter}
+        clients={clients}
+        update={(value) => {
+          pin(null);
+          updateFilter(value);
+        }}
+      />
+    ) : null;
   const done = boxes.flatMap((b) => b.settled);
   const total = boxes.reduce((n, b) => n + b.open.length + b.waiting.length + b.settled.length, 0);
   const waiting = boxes.reduce((n, b) => n + b.waiting.length, 0);
@@ -519,6 +667,18 @@ export function OrlaTriageCard({
     const at = p.done ? Date.parse(p.settledAt ?? "") : state.marks[p.id]?.at;
     return at && Number.isFinite(at) && triageDay(at) === triageDay(now);
   }).length;
+  function togglePoint(point: RankedPoint, at: number) {
+    const show = details !== point.id;
+    setDetails(show ? point.id : null);
+    pin(
+      filter.recent && show
+        ? { id: point.id, index: results.findIndex((r) => r.point.id === point.id) }
+        : null,
+    );
+    if (show && live) {
+      save((prev) => ({ ...prev, touches: { ...prev.touches, [point.id]: at } }));
+    }
+  }
   function open(ref: ScopedThreadRef) {
     void navigate({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(ref) });
   }
@@ -531,10 +691,12 @@ export function OrlaTriageCard({
     const changes: { id: string; before: Mark | undefined; after: Mark }[] = [];
     const at = Date.now();
     save((previous) => {
+      const touches = { ...previous.touches };
       const marks = { ...previous.marks };
       const bumps = { ...previous.bumps };
       for (const p of points) {
         if (p.done) continue;
+        touches[p.id] = at;
         if (value === "open") {
           delete marks[p.id];
           delete bumps[p.id];
@@ -545,7 +707,7 @@ export function OrlaTriageCard({
           marks[p.id] = after;
         }
       }
-      return { ...previous, marks, bumps };
+      return { ...previous, marks, bumps, touches };
     });
     if (!changes.length) return;
     recordCheck(card ? "Card checked off" : "Item checked off", () => {
@@ -591,6 +753,21 @@ export function OrlaTriageCard({
     });
   }
 
+  function waitingControl(point: RankedPoint, name: string) {
+    if (point.done || point.rank.settled) return null;
+    return (
+      <Button
+        variant="ghost-muted"
+        size="icon-sm"
+        title={point.rank.waiting ? "Return to action" : "Waiting on client or other"}
+        aria-label={(point.rank.waiting ? "Return to action · " : "Waiting · ") + name}
+        aria-pressed={point.rank.waiting}
+        onClick={() => mark([point], point.rank.waiting ? "open" : "waiting")}
+      >
+        <Clock3Icon aria-hidden />
+      </Button>
+    );
+  }
   function controls(box: RankedBox, point?: RankedPoint) {
     const name = point ? (point.label ?? point.text) : box.title;
     const project = box.project ?? host.project;
@@ -626,18 +803,7 @@ export function OrlaTriageCard({
             <SendIcon aria-hidden /> Message <span className="hidden @sm/triage:inline">agent</span>
           </Button>
         )}
-        {point && !point.done && !point.rank.settled && (
-          <Button
-            variant="ghost-muted"
-            size="icon-sm"
-            title={point.rank.waiting ? "Return to action" : "Waiting on client or other"}
-            aria-label={(point.rank.waiting ? "Return to action · " : "Waiting · ") + name}
-            aria-pressed={point.rank.waiting}
-            onClick={() => mark([point], point.rank.waiting ? "open" : "waiting")}
-          >
-            <Clock3Icon aria-hidden />
-          </Button>
-        )}
+        {point && waitingControl(point, name)}
         <Button
           size={point ? "icon-sm" : "xs"}
           variant="ghost-muted"
@@ -653,28 +819,29 @@ export function OrlaTriageCard({
     );
   }
 
-  function editor(box: RankedBox, point?: RankedPoint) {
+  function editor(box: RankedBox, point?: RankedPoint, question?: ScopedThreadRef) {
     const key = point?.id ?? box.id;
-    if (!draft || draft.key !== key) return null;
-    const current = draft;
+    const current = draft?.key === key && (!question || draft.reply) ? draft : undefined;
+    if (!current && !question) return null;
     const project = box.project ?? host.project;
     const sections = project?.sections ?? [];
-    const selected = sections.find((s) => s.id === current.sectionId);
+    const selected = sections.find((s) => s.id === current?.sectionId);
     const context = point ? [point] : box.open.length ? box.open : box.waiting;
     const ref = point?.link ?? (!point ? savedChat(box) : undefined);
     const existing = ref ? (threads.get(scopedThreadKey(ref)) ?? point?.thread) : undefined;
     const existingRef = existing ? scopeThreadRef(existing.environmentId, existing.id) : undefined;
-    const reply = current.reply;
+    const reply = current ? current.reply : question;
     const changed =
       reply && (!existingRef || scopedThreadKey(existingRef) !== scopedThreadKey(reply));
     const duplicate = existing && classifyOrlaRailThread(existing).isOpen;
     const disabled =
       busy ||
+      !current ||
       (reply
         ? changed || !current.note.trim() || !canWrite(host, reply.environmentId)
         : !project || !canWrite(host, project.environmentId) || (!!current.sectionId && !selected));
     async function submit() {
-      if (disabled) return;
+      if (disabled || !current) return;
       setBusy(true);
       const sentAt = Date.now();
       let ok = false;
@@ -726,8 +893,9 @@ export function OrlaTriageCard({
         return {
           ...previous,
           bumps,
+          touches: { ...previous.touches, [key]: sentAt },
           chats:
-            point?.link || reply || point?.chatOnly
+            reply || point?.chatOnly || (point?.link && current.sectionId !== box.sectionId)
               ? previous.chats
               : {
                   ...previous.chats,
@@ -746,7 +914,7 @@ export function OrlaTriageCard({
       else
         toastManager.add({
           type: "success",
-          title: reply ? "Message sent" : "Started in " + sectionName,
+          title: question ? "Question sent" : reply ? "Message sent" : "Started in " + sectionName,
         });
     }
 
@@ -761,10 +929,19 @@ export function OrlaTriageCard({
           }
         }}
       >
-        <strong className="text-xs">
-          {reply ? "Message agent · " + (existing?.title ?? "Chat unavailable") : box.title}
-        </strong>
-        {!reply && (
+        {question && reply ? (
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            <Button size="sm" variant="outline" onClick={() => open(question)}>
+              Open chat <ArrowUpRightIcon aria-hidden />
+            </Button>
+            <span className="text-xs text-muted-foreground">{existing?.title}</span>
+          </div>
+        ) : (
+          <strong className="text-xs">
+            {reply ? "Message agent · " + (existing?.title ?? "Chat unavailable") : box.title}
+          </strong>
+        )}
+        {!reply && current && (
           <>
             <div className="max-h-36 overflow-auto text-sm">
               {context.map((item) => (
@@ -816,17 +993,34 @@ export function OrlaTriageCard({
         {changed && <p role="alert">This chat changed. Check the link before sending.</p>}
         <Textarea
           key={reply ? "reply" : "launch"}
-          autoFocus
+          autoFocus={!question}
           size="sm"
-          aria-label={reply ? "Message agent" : "Optional note"}
-          disabled={busy}
-          value={current.note}
-          placeholder={
-            reply
-              ? "Ask for an update or give direction…"
-              : "Optional note · Enter to launch, Shift+Enter for a new line"
+          aria-label={
+            question && reply ? "Ask a question" : reply ? "Message agent" : "Optional note"
           }
-          onChange={(event) => setDraft({ ...current, note: event.target.value })}
+          disabled={
+            busy || Boolean(question && (changed || !canWrite(host, question.environmentId)))
+          }
+          value={current?.note ?? ""}
+          placeholder={
+            question && reply
+              ? "Ask a question in this chat…"
+              : reply
+                ? "Ask for an update or give direction…"
+                : "Optional note · Enter to launch, Shift+Enter for a new line"
+          }
+          onChange={(event) =>
+            setDraft({
+              ...(current ?? {
+                key,
+                sectionId: box.sectionId ?? "",
+                reply: question ?? null,
+                threadId: question!.threadId,
+                messageId: newMessageId(),
+              }),
+              note: event.target.value,
+            })
+          }
           onKeyDown={(event) => {
             if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
               event.preventDefault();
@@ -849,12 +1043,20 @@ export function OrlaTriageCard({
             </label>
           )}
           <div className="ml-auto flex flex-wrap items-center gap-1">
-            <Button size="sm" variant="ghost" disabled={busy} onClick={() => setDraft(null)}>
-              Cancel
-            </Button>
+            {current && (
+              <Button size="sm" variant="ghost" disabled={busy} onClick={() => setDraft(null)}>
+                Cancel
+              </Button>
+            )}
             <Button size="sm" disabled={Boolean(disabled)} onClick={() => void submit()}>
               {busy && <Spinner />}
-              {reply ? "Send message" : duplicate ? "Start a new chat" : "Launch chat"}
+              {reply
+                ? question
+                  ? "Send question"
+                  : "Send message"
+                : duplicate
+                  ? "Start a new chat"
+                  : "Launch chat"}
             </Button>
           </div>
         </div>
@@ -864,6 +1066,7 @@ export function OrlaTriageCard({
 
   function row(box: RankedBox, point: RankedPoint) {
     const expanded = details === point.id;
+    const finished = point.bucket === "Done" || triageProgress(point) === "Done";
     const name = [point.label, point.text].filter(Boolean).join(" · ");
     return (
       <div key={point.id} className="min-w-0 border-t border-border/60 py-1.5">
@@ -880,7 +1083,7 @@ export function OrlaTriageCard({
             <button
               type="button"
               aria-expanded={expanded}
-              onClick={() => setDetails(expanded ? null : point.id)}
+              onClick={() => togglePoint(point, Date.now())}
               className={cn(
                 "min-w-0 flex-1 cursor-pointer text-left leading-snug hover:underline",
                 point.rank.settled && "text-muted-foreground line-through",
@@ -897,7 +1100,22 @@ export function OrlaTriageCard({
               />
             </button>
           </div>
-          {controls(box, point)}
+          {finished ? (
+            <div className="flex items-center gap-1">
+              <Button
+                size="xs-pill"
+                variant="secondary"
+                aria-expanded={expanded}
+                onClick={() => togglePoint(point, Date.now())}
+              >
+                {point.rank.waiting ? "Waiting · Done" : "Done"}{" "}
+                <ChevronRightIcon aria-hidden className={cn(expanded && "rotate-90")} />
+              </Button>
+              {waitingControl(point, point.label ?? point.text)}
+            </div>
+          ) : (
+            controls(box, point)
+          )}
         </div>
         {!point.rank.settled && (
           <div className="flex flex-wrap gap-1 pl-6 text-xs">
@@ -916,7 +1134,18 @@ export function OrlaTriageCard({
           </div>
         )}
         {expanded && <PointReview point={point} host={host} />}
-        {editor(box, point)}
+        {expanded && finished ? (
+          point.link ? (
+            editor(box, point, point.link)
+          ) : (
+            <div className="text-xs text-muted-foreground">
+              No linked chat for this item.{controls(box, point)}
+              {editor(box, point)}
+            </div>
+          )
+        ) : (
+          !finished && editor(box, point)
+        )}
       </div>
     );
   }
@@ -1002,12 +1231,43 @@ export function OrlaTriageCard({
   }
 
   const shown = limit ? boxes.filter((b) => b.open.length).slice(0, limit) : boxes;
-  return (
-    <section
-      ref={scroll}
-      aria-label={board.title ?? "Triage"}
-      className="@container/triage grid min-w-0 gap-3 text-sm text-foreground [overflow-wrap:anywhere]"
-    >
+  const filtered = searching ? (
+    <>
+      <div role="status" className="text-xs font-medium text-muted-foreground">
+        {results.length === 0
+          ? "No matching items."
+          : results.length + (results.length === 1 ? " item" : " items")}
+      </div>
+      {results.slice(0, filter.count).map(({ box, point }) => (
+        <article
+          key={point.id}
+          aria-label={box.title}
+          className="grid min-w-0 gap-1 rounded-xl border bg-card px-3 pt-2"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <strong>{box.title}</strong>
+            {filter.recent && (
+              <span className="text-muted-foreground">
+                {point.worked ? dueLabel.format(point.worked) + " CT" : "No visit recorded"}
+              </span>
+            )}
+            {point.rank.waiting && <span className={cn(pill, tint.neutral)}>Waiting</span>}
+          </div>
+          {row(box, point)}
+        </article>
+      ))}
+      {results.length > filter.count && (
+        <Button
+          variant="outline"
+          onClick={() => updateFilter({ ...filter, count: filter.count + 50 })}
+        >
+          Show more items
+        </Button>
+      )}
+    </>
+  ) : null;
+  const regular = searching ? null : (
+    <>
       {board.title && (
         <div>
           <div className="text-lg font-semibold">{board.title}</div>
@@ -1101,6 +1361,16 @@ export function OrlaTriageCard({
           ) : null;
         })}
       {!shown.length && <p className="text-muted-foreground">No open points here.</p>}
+    </>
+  );
+  return (
+    <section
+      ref={scroll}
+      aria-label={board.title ?? "Triage"}
+      className="@container/triage grid min-w-0 gap-3 text-sm text-foreground [overflow-wrap:anywhere]"
+    >
+      {searchBar && toolbar ? createPortal(toolbar, searchBar) : toolbar}
+      {searching ? filtered : regular}
     </section>
   );
 }

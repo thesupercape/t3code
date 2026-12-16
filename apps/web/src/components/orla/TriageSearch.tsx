@@ -1,0 +1,91 @@
+/* oxlint-disable t3code/no-untranslated-copy -- Christine's private triage filters */
+import { ArrowDownWideNarrowIcon, SearchIcon } from "lucide-react";
+import { Button } from "../ui/button";
+import { Input } from "../ui/input";
+
+const choices = ["All", "Open", "Waiting", "Done"] as const;
+type Filter = {
+  query: string;
+  company: string;
+  status: (typeof choices)[number];
+  recent: boolean;
+  count: number;
+};
+export const initialFilter: Filter = {
+  query: "",
+  company: "",
+  status: "All",
+  recent: false,
+  count: 50,
+};
+
+export function TriageSearch({
+  filter,
+  clients,
+  update,
+}: {
+  filter: Filter;
+  clients: readonly string[];
+  update: (value: Filter) => void;
+}) {
+  function change(value: Partial<Filter>) {
+    update({ ...filter, ...value, count: initialFilter.count });
+  }
+  const active = filter.recent || filter.company || filter.query || filter.status !== "All";
+  return (
+    <div className="grid min-w-0 gap-2 pb-2" role="search" aria-label="Triage">
+      <div className="flex min-w-0 flex-wrap items-center gap-2">
+        <label className="flex min-w-0 flex-1 basis-64 items-center gap-2">
+          <SearchIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+          <Input
+            type="search"
+            size="lg"
+            aria-label="Search triage"
+            placeholder="Find an item, client, section or chat"
+            value={filter.query}
+            onChange={(e) => change({ query: e.target.value })}
+          />
+        </label>
+        <select
+          aria-label="Filter by client"
+          className="min-w-0 max-w-full flex-1 basis-44 rounded-md border border-input bg-card px-2 py-1.5 text-sm"
+          value={filter.company}
+          onChange={(e) => change({ company: e.target.value })}
+        >
+          <option value="">All clients</option>
+          {filter.company && !clients.includes(filter.company) && <option>{filter.company}</option>}
+          {clients.map((c) => (
+            <option key={c}>{c}</option>
+          ))}
+        </select>
+      </div>
+      <div className="flex flex-wrap items-center gap-1">
+        {choices.map((status) => (
+          <Button
+            key={status}
+            size="sm"
+            variant={filter.status === status ? "default" : "ghost-muted"}
+            aria-pressed={filter.status === status}
+            onClick={() => change({ status })}
+          >
+            {status}
+          </Button>
+        ))}
+        <Button
+          size="sm"
+          variant={filter.recent ? "secondary" : "outline"}
+          aria-pressed={filter.recent}
+          onClick={() => change({ recent: !filter.recent })}
+        >
+          <ArrowDownWideNarrowIcon aria-hidden />
+          Last worked on
+        </Button>
+        {active && (
+          <Button size="sm" variant="ghost" onClick={() => update(initialFilter)}>
+            Clear filters
+          </Button>
+        )}
+      </div>
+    </div>
+  );
+}

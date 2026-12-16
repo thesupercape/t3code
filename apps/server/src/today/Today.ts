@@ -67,6 +67,7 @@ interface SourceSlot<T> {
 function serializeSourceSlice(source: EntrySource): TodaySnapshot {
   return {
     entries: source.entries,
+    ...(source.triageAnswers ? { triageAnswers: source.triageAnswers } : {}),
     unavailable: source.unavailable,
     ...(source.clients ? { clients: source.clients } : {}),
     ...(source.reviewProgress ? { reviewProgress: source.reviewProgress } : {}),
@@ -350,6 +351,23 @@ function buildComposedSnapshot(
         ? addReviewAliases(mergeTodayClients(clients), threadMaps, reviewChats)
         : (store.snapshot?.clients ?? []);
 
+    const triageAnswers = store.sources.connect.value?.triageAnswers?.filter((answer) => {
+      if (!answer.title) return true;
+      const target = entries.find((entry) => entry.id === answer.item);
+      if (!target) return false;
+      const { client: name } = target;
+      if (!name) return false;
+      const groups = mergedClients.filter(
+        (group) => group.name === name || group.aliases.includes(name),
+      );
+      return (
+        groups.length === 1 &&
+        groups[0]!.sections.some(
+          (section) =>
+            section.projectId === answer.projectId && section.sectionId === answer.sectionId,
+        )
+      );
+    });
     const expectedScheduledSources = liveHome ? 2 : 1;
     const effectiveDayProgress =
       scheduledSources === expectedScheduledSources
@@ -373,6 +391,7 @@ function buildComposedSnapshot(
           : entries,
       unavailable: [...new Set(unavailable)],
       clients: mergedClients,
+      ...(triageAnswers ? { triageAnswers } : {}),
       ...(preferences ? { preferences } : {}),
       ...(collection ? { collection } : {}),
       ...(effectiveReviewProgress ? { reviewProgress: effectiveReviewProgress } : {}),

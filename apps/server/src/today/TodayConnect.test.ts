@@ -172,3 +172,42 @@ it("retains parked dismissed loops as not_needed in the Connect projection scrip
   expect(script).toContain("dismissed = r.get('decision') in ('not_needed', 'dismissed')");
   expect(script).toContain("if (r['status'] == 'parked' and not dismissed)");
 });
+
+it("limits handoffs to complete plain answers on the matching Connect owner and item", async () => {
+  const snapshot = await readConnectTriage(async () =>
+    JSON.stringify({ loops: [base], decisions: [], resolved: [] }),
+  );
+  const answer = {
+    revision: snapshot.entries[0]!.triage!.revision,
+    savedAt: "2026-12-16T19:05:00Z",
+    threadId: "pay",
+    projectId: "work",
+    sectionId: "books",
+    item: snapshot.entries[0]!.id,
+    title: "",
+    think: "Two hours were missed.",
+    fix: "Use Friday’s time sheet.",
+    changed: "Added two hours.",
+    unchecked: "Verify the next pay stub.",
+  };
+  const result = await readConnectTriage(async () =>
+    JSON.stringify({
+      loops: [base],
+      decisions: [],
+      resolved: [],
+      answers: [
+        answer,
+        { ...answer, threadId: "other" },
+        { ...answer, savedAt: "2026-12-15T12:00:00Z" },
+        { ...answer, item: "unknown" },
+        { ...answer, revision: "previous" },
+        { ...answer, unchecked: "" },
+        { ...answer, think: "Open /Users/test/private.md" },
+        { ...answer, changed: "See 1ab23ef" },
+        { ...answer, fix: "`code`" },
+        null,
+      ],
+    }),
+  );
+  expect(decodeSnapshot(result).triageAnswers).toEqual([answer]);
+});
