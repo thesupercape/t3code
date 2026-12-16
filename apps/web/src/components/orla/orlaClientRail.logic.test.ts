@@ -8,6 +8,7 @@ import {
   filterOrlaClientRailItems,
   formatOrlaRailTimestamp,
   parseOrlaClientLabel,
+  resolveSectionChats,
   shouldInsertAskOrlaPrompt,
   type OrlaRailProjectInput,
   type OrlaRailThreadInput,
@@ -125,6 +126,54 @@ describe("buildOrlaClientRailItems", () => {
       ],
     },
   ];
+
+  it("opens the most recently active open chat across a folder, then the newest settled chat", () => {
+    const project = projects[0]!;
+    const folder = project.sections![0]!;
+    const settled = makeThread("settled", "sec-ita", {
+      updatedAt: "2026-12-15T22:00:00Z",
+      settledOverride: "settled",
+    });
+    const older = makeThread("approval", "sec-ita", { hasPendingApprovals: true });
+    const launch = makeThread("launch", "sec-ita-ap", {
+      source: { createdBy: "agent" },
+      lineage: { parentThreadId: ORLA_THREAD_ID, relationshipToParent: "child" },
+      latestUserMessageAt: "2026-12-15T21:00:00Z",
+    });
+    const hidden = [
+      { archivedAt: settled.updatedAt },
+      { deletedAt: settled.updatedAt },
+      { delegatedFrom: { threadId: "parent" } },
+      { lineage: { parentThreadId: "parent", relationshipToParent: "subagent" } },
+      { lineage: { parentThreadId: "parent", relationshipToParent: "child", sideChat: true } },
+      { source: { createdBy: "agent", title: "/root/helper" } },
+      { source: { createdBy: "agent", title: "Otis repair 1" } },
+      { source: { tags: ["otis-infrastructure"] } },
+      { id: ThreadId.make("thread:delegated-task:1") },
+      { projectId: ProjectId.make("other") },
+      { environmentId: EnvironmentId.make("other") },
+      { sectionId: "sec-falr" },
+    ].map((overrides, i) =>
+      makeThread(`hidden-${i}`, "sec-ita", {
+        updatedAt: "2026-12-15T23:00:00Z",
+        ...overrides,
+      }),
+    );
+    const result = resolveSectionChats(project, folder, [older, settled, launch, ...hidden]);
+    expect(result.chats.map((chat) => chat.ref.threadId)).toEqual([
+      "settled",
+      "launch",
+      "approval",
+    ]);
+    expect(result.newest?.ref.threadId).toBe(launch.id);
+    expect(
+      resolveSectionChats(project, folder, [
+        { ...older, hasPendingApprovals: false, settledOverride: "settled" },
+        settled,
+      ]).newest?.ref.threadId,
+    ).toBe(settled.id);
+    expect(resolveSectionChats(project, folder, hidden)).toEqual({ chats: [], newest: undefined });
+  });
 
   it("triage-sorts clients, rolls up nested work sections, excludes helpers/Orla/Otis, and matches Connect counts", () => {
     const threads: OrlaRailThreadInput[] = [
