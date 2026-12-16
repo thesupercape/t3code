@@ -230,6 +230,7 @@ import { matchInlineSkills } from "@t3tools/shared/inlineSkills";
 import { collectComposerModelMentions } from "@t3tools/client-runtime/composer-model-mentions";
 import { splitMarkdownBlocks } from "./chat/markdownStreamBlocks";
 import { MarkdownMermaidCodeBlock } from "./chat/MarkdownMermaidCodeBlock";
+import { OrlaTriageCardGate } from "./orla/OrlaTriageCard";
 import { OrlaDecisionCardGate } from "./orla/OrlaDecisionCard";
 import { MarkdownTable } from "./chat/MarkdownTable";
 import { MarkdownDetails } from "./chat/MarkdownDetails";
@@ -2112,9 +2113,15 @@ const CHAT_MARKDOWN_COMPONENTS = {
         </Suspense>
       </RenderErrorBoundary>
     );
-    if ((language === "orla-decisions" || language === "orla-decision") && threadRef) {
+    const OrlaCardGate =
+      language === "orla-triage" || language === "orla-triage-board"
+        ? OrlaTriageCardGate
+        : language === "orla-decisions" || language === "orla-decision"
+          ? OrlaDecisionCardGate
+          : null;
+    if (OrlaCardGate && threadRef) {
       return (
-        <OrlaDecisionCardGate
+        <OrlaCardGate
           code={codeBlock.code}
           threadRef={threadRef}
           canOperateHost={canOperateHost}

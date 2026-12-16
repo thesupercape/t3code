@@ -19,6 +19,7 @@ import * as Stream from "effect/Stream";
 import { expect, it, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
 
+import { toastManager } from "./ui/toast";
 import { readPositionKey, recordAcceptedSend } from "./chat/unreadMessages.logic";
 import { AppRoot } from "~/AppRoot";
 import appStyles from "~/index.css?inline";
@@ -1580,4 +1581,238 @@ it("By client keeps Orla's composer and renders only the opened conversation on 
   await toggle.click();
   await expect.element(app.getByText(lines[2]!)).toBeVisible();
   await expect.element(editor).toHaveTextContent("Keep this draft");
+});
+
+function triageWorkspace(stack: DisposableStack, initialPath = "/") {
+  const threads = [
+    orlaThread(),
+    { ...threadWithHistory("triage-pay", 1), title: "Payroll cutoff", sectionId: "ally" },
+    { ...threadWithHistory("triage-ar", 1), title: "Receivables", sectionId: "nh" },
+  ];
+  stack.use(
+    installFakeEnvironment(threads, {
+      acceptCommands: true,
+      sections: [
+        { id: "ally", name: "HT ITA IT Ally", collapsed: false },
+        { id: "nh", name: "BE NH New Hope", collapsed: false },
+      ],
+    }),
+  );
+  stack.use(
+    answerRpc(WS_METHODS.todayView, () => Stream.succeed({ entries: [], unavailable: [] })),
+  );
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const styles = document.createElement("style");
+  styles.textContent = appStyles;
+  document.head.append(styles);
+  const key = "t3code:orla-dock:v1:" + ENVIRONMENT_ID;
+  stack.defer(() => {
+    styles.remove();
+    localStorage.removeItem(key);
+    localStorage.removeItem(
+      "t3code:orla-triage:v2:" + JSON.stringify([ENVIRONMENT_ID, "live", "live:" + ENVIRONMENT_ID]),
+    );
+  });
+  return { router: getRouter(createMemoryHistory({ initialEntries: [initialPath] })), key };
+}
+
+it("keeps live Triage beside a resizable Orla, snaps the same composer, and switches to a phone drawer", async () => {
+  using stack = new DisposableStack();
+  const { router, key } = triageWorkspace(stack);
+  await page.viewport(1540, 940);
+  await router.load();
+  await using app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  await expect.element(app.getByRole("heading", { name: "Triage" })).toBeVisible();
+  const pay = app.getByRole("article", { name: "HT ITA IT Ally" });
+  await expect.element(pay).toBeVisible();
+  await app.getByRole("button", { name: "Open Orla" }).click();
+  const panel = app.getByRole("complementary", { name: "Orla companion" });
+  await expect.element(panel).toHaveAttribute("data-dock", "right");
+  const editor = panel.getByTestId("composer-editor");
+  await expect.element(editor).toBeVisible();
+  const original = editor.element();
+  await panel.getByRole("button", { name: "Dock left" }).click();
+  await expect.element(panel).toHaveAttribute("data-dock", "left");
+  await panel.getByRole("separator", { name: "Resize Orla" }).click();
+  await userEvent.keyboard("{ArrowRight}");
+  const width = JSON.parse(localStorage.getItem(key)!).width;
+  expect(width).toBeGreaterThan(460);
+  await userEvent.dragAndDrop(panel.getByText("Orla", { exact: true }).first(), pay);
+  await expect.element(panel).toHaveAttribute("data-dock", "right");
+  expect(editor.element()).toBe(original);
+  await pay.getByRole("button", { name: /Open chat/ }).click();
+  await expect
+    .element(app.getByText("Answer 0 for triage-pay.", { exact: true }).first())
+    .toBeVisible();
+  expect(editor.element()).toBe(original);
+  await panel.getByRole("button", { name: "Close companion" }).click();
+  const rail = app.getByRole("region", { name: "Section triage · HT ITA IT Ally" });
+  await expect.element(rail).toBeVisible();
+  await expect.element(rail.getByText("Receivables")).not.toBeInTheDocument();
+  await rail.getByRole("checkbox", { name: "Payroll cutoff" }).click();
+  await rail.getByRole("button", { name: "← Back to Triage" }).click();
+  await expect.element(pay.getByRole("button", { name: "Settled (1)" })).toBeVisible();
+  expect(router.state.location.pathname).toBe("/");
+  await app.getByRole("button", { name: "Open Orla" }).click();
+  await expect
+    .element(panel.getByRole("separator", { name: "Resize Orla" }))
+    .toHaveAttribute("aria-valuenow", String(width));
+  await page.viewport(393, 852);
+  await expect.element(panel).toHaveAttribute("data-dock", "drawer");
+  await expect
+    .element(panel.getByRole("separator", { name: "Resize Orla" }))
+    .not.toBeInTheDocument();
+  await panel.getByRole("button", { name: "Close companion" }).click();
+  await expect.element(panel).not.toBeInTheDocument();
+});
+
+it("opens the Orla route from the browser dock, recovers blocked pop-ups and reattaches", async () => {
+  using stack = new DisposableStack();
+  const { router, key } = triageWorkspace(stack);
+  await page.viewport(1540, 940);
+  await router.load();
+  await using app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  const panel = app.getByRole("complementary", { name: "Orla companion" });
+  await app.getByRole("button", { name: "Open Orla" }).click();
+  const detach = panel.getByRole("button", { name: "Pop out Orla" });
+  using toast = vi.spyOn(toastManager, "add").mockReturnValue("test");
+  using open = vi.spyOn(window, "open").mockReturnValueOnce(null);
+  await detach.click();
+  expect(toast).toHaveBeenCalledWith(
+    expect.objectContaining({ type: "error", title: expect.stringContaining("Allow pop-ups") }),
+  );
+  await expect.element(panel).toBeVisible();
+  // The test server hosts Vitest at the chat URL. Use a real blank child for storage and close events.
+  const child = window.open("about:blank", "", "popup")!;
+  stack.defer(() => child.close());
+  open.mockReturnValueOnce(child);
+  await detach.click();
+  expect(open).toHaveBeenLastCalledWith(
+    "/" + ENVIRONMENT_ID + "/" + ORLA,
+    expect.stringMatching(/^t3-orla:/),
+    expect.stringContaining("popup"),
+  );
+  await expect.element(panel).not.toBeInTheDocument();
+  child.localStorage.setItem(key, JSON.stringify({ open: true, side: "left", width: 440 }));
+  child.close();
+  await expect.element(panel).toHaveAttribute("data-dock", "left");
+  const second = window.open("about:blank", "", "popup")!;
+  stack.defer(() => second.close());
+  open.mockReturnValueOnce(second);
+  await detach.click();
+  await app.getByRole("button", { name: "Dock right" }).click();
+  await expect.element(panel).toHaveAttribute("data-dock", "right");
+  expect(second.closed).toBe(true);
+  expect(router.state.location.pathname).toBe("/");
+});
+
+it("runs the browser pop-out route with a live Orla composer and returns its dock choice", async () => {
+  using stack = new DisposableStack();
+  const { router, key } = triageWorkspace(stack, "/" + ENVIRONMENT_ID + "/" + ORLA);
+  using _name = stubGlobal("name", "t3-orla:example");
+  using close = vi.spyOn(window, "close").mockImplementation(() => {});
+  await page.viewport(600, 850);
+  await router.load();
+  await using app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  await app.getByRole("button", { name: "Expand composer" }).click();
+  await expect.element(app.getByTestId("composer-editor")).toBeVisible();
+  await app.getByRole("button", { name: "Dock left" }).click();
+  expect(JSON.parse(localStorage.getItem(key)!)).toMatchObject({ side: "left", open: true });
+  expect(close).toHaveBeenCalledOnce();
+});
+
+it("detaches Orla into a live T3 window and docks back from either window without leaving Triage", async () => {
+  using stack = new DisposableStack();
+  const { router } = triageWorkspace(stack);
+  await page.viewport(1540, 940);
+  await router.load();
+  await using app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  const ref = scopeThreadRef(ENVIRONMENT_ID, ORLA);
+  const panel = app.getByRole("complementary", { name: "Orla companion" });
+  await app.getByRole("button", { name: "Open Orla" }).click();
+  for (const child of [true, false]) {
+    await expect.element(panel.getByTestId("composer-editor")).toBeVisible();
+    const allow = vi.fn();
+    {
+      using _bridge = stubGlobal("desktopBridge", { allowThreadPopout: allow });
+      await panel.getByRole("button", { name: "Pop out Orla" }).click();
+    }
+    expect(allow).toHaveBeenCalledOnce();
+    await vi.waitFor(() => expect(threadPopoutWindow(ref)).toBeDefined());
+    const popout = threadPopoutWindow(ref)!.document;
+    await expect.element(panel).not.toBeInTheDocument();
+    await vi.waitFor(() =>
+      expect(popout.querySelector('[data-testid="composer-editor"]')).not.toBeNull(),
+    );
+    if (child) {
+      const button = [...popout.querySelectorAll("button")].find((b) =>
+        b.textContent?.includes("Dock left"),
+      );
+      button!.click();
+    } else await app.getByRole("button", { name: "Dock right" }).click();
+    await expect.element(panel).toHaveAttribute("data-dock", child ? "left" : "right");
+    expect(threadPopoutWindow(ref)).toBeUndefined();
+    expect(router.state.location.pathname).toBe("/");
+  }
+});
+
+it("dispatches a triage reply to the selected chat and launches a fresh request in its section", async () => {
+  using stack = new DisposableStack();
+  const { router } = triageWorkspace(stack);
+  using launch = holdRpc<OrchestrationV2ThreadLaunchInput>(
+    ORCHESTRATION_V2_WS_METHODS.launchThread,
+    Effect.fail(new LaunchRefused()),
+  );
+  await page.viewport(1280, 860);
+  await router.load();
+  await using app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  const box = app.getByRole("article", { name: "BE NH New Hope" });
+  await box.getByRole("button", { name: "Message agent about Receivables" }).click();
+  await box.getByRole("textbox", { name: "Message agent" }).fill("Which invoices are open?");
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() =>
+    expect(dispatchedCommands()).toContainEqual(
+      expect.objectContaining({
+        type: "message.dispatch",
+        threadId: "triage-ar",
+        text: "Which invoices are open?",
+      }),
+    ),
+  );
+  await expect.element(app.getByRole("article").first()).toHaveAccessibleName("BE NH New Hope");
+  await box.getByRole("button", { name: "Start chat for Receivables" }).click();
+  await expect.element(box.getByRole("combobox")).toHaveValue("nh");
+  const note = box.getByRole("textbox", { name: "Optional note" });
+  await note.fill("Review a separate month");
+  await box.getByRole("button", { name: "Start a new chat" }).click();
+  await vi.waitFor(() => expect(launch.calls).toHaveLength(1));
+  expect(launch.calls[0]).toMatchObject({
+    projectId: PROJECT_ID,
+    sectionId: "nh",
+    initialMessage: {
+      text: expect.stringContaining("Review a separate month"),
+    },
+  });
+  launch.release();
+  await expect.element(note).toBeEnabled();
+  await expect.element(note).toHaveValue("Review a separate month");
+  expect(router.state.location.pathname).toBe("/");
 });

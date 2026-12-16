@@ -441,6 +441,7 @@ export function AppSidebarLayout({
     usePanelAnimationSettings();
   // The rendered route, not the location: a navigation moves the location one commit before
   // its route renders, and suppressing from there rendered the outgoing thread once more.
+  const triageHome = useMatches({ select: (matches) => matches.at(-1)?.routeId === "/_chat/" });
   const renderedPathname = useMatches({ select: (matches) => matches.at(-1)?.pathname ?? "" });
   const panelAnimationsSuppressed = usePanelNavigationSuppression(
     renderedPathname,
@@ -483,6 +484,7 @@ export function AppSidebarLayout({
       <SidebarProvider
         className="h-dvh! min-h-0!"
         data-panel-animations={routePanelAnimationsActive ? "true" : "false"}
+        defaultOpen={!triageHome}
         storageKey="chat_thread_sidebar_open"
         style={sidebarProviderStyle}
       >

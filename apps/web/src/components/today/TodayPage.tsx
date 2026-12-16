@@ -1,4 +1,7 @@
 /* oxlint-disable shadcn/no-unknown-classes, t3code/no-untranslated-copy -- Private Today UI in English with styles in today.css. */
+import { OrlaToggle } from "../orla/OrlaDockControls";
+import { TriageFeed } from "../orla/TriageFeed";
+import { Button } from "../ui/button";
 import { Link } from "@tanstack/react-router";
 import { ArrowUpRightIcon, ChevronRightIcon } from "lucide-react";
 import type {
@@ -47,13 +50,19 @@ import { todayDragons } from "./todayDragons";
 import { focusTodayWithArrows, useTodayGamepad } from "./useTodayGamepad";
 import "./today.css";
 
+const triageHeading = new Intl.DateTimeFormat("en-US", {
+  timeZone: "America/Chicago",
+  weekday: "long",
+  month: "long",
+  day: "numeric",
+});
 const areas = [
   { id: "needs", label: "Needs you", empty: "Nothing needs you right now 🐉" },
   { id: "working", label: "Working and scheduled", empty: "A quiet schedule for now." },
   { id: "done", label: "Done today", empty: "Finished work will show up here." },
 ] as const;
 
-type Props = {
+export type TodayPageProps = {
   rows: readonly TodayEntry[];
   projects: readonly EnvironmentProject[];
   threads: readonly EnvironmentThreadShell[];
@@ -69,8 +78,8 @@ type Props = {
   onPreferencesChange?: (change: TodayPreferencesChange) => Promise<boolean>;
   onClaimHatch?: (dragon: TodayDragon) => Promise<boolean>;
 };
-type RowProps = Pick<Props, "now" | "connected"> & {
-  openReview: Props["openReview"];
+type RowProps = Pick<TodayPageProps, "now" | "connected"> & {
+  openReview: TodayPageProps["openReview"];
   watched: ReadonlySet<string>;
   onWatch: (key: string) => void;
 };
@@ -307,7 +316,8 @@ function focusClientReview(element: HTMLHeadingElement | null) {
   element?.focus();
 }
 
-export function TodayPage(props: Props) {
+export function TodayPage(props: TodayPageProps) {
+  const [showToday, setShowToday] = useState(false);
   const [areaId, setArea] = useState<(typeof areas)[number]["id"]>("needs");
   const visibleSidebar = useSidebarVisibility();
   const [clientReviewKey, setClientReview] = useState<string | null>(null);
@@ -418,9 +428,13 @@ export function TodayPage(props: Props) {
         <div className={visibleSidebar ? "today-page" : "today-page today-menu-inset"}>
           <header className="today-heading">
             <div className="today-heading-copy">
-              <h1>Today</h1>
+              <div className="flex flex-wrap items-center gap-3">
+                <h1>{showToday ? "Today" : "Triage"}</h1>
+                <OrlaToggle />
+              </div>
               <p className="today-heading-meta">
-                {todayHeadingDate.format(props.now)} <span aria-hidden>·</span> Eastern time
+                {(showToday ? todayHeadingDate : triageHeading).format(props.now)}{" "}
+                <span aria-hidden>·</span> {showToday ? "Eastern time" : "Central time"}
                 {freshness ? (
                   <>
                     {" "}
@@ -447,170 +461,194 @@ export function TodayPage(props: Props) {
             </div>
             <img className="today-header-dragon" src={dragon.portrait} alt="" />
           </header>
-          <MyClients
-            snapshot={props.progress}
-            rows={props.rows}
-            now={props.now}
-            connected={props.connected}
-            dragon={selectedDragon}
-            onChange={onPreferencesChange}
-            onReview={(key) => {
-              reviewTrigger.current =
-                document.activeElement instanceof HTMLElement ? document.activeElement : null;
-              setClientReview(key);
-            }}
-          />
-          {clientReview ? (
-            <section
-              className="today-groups today-pin-review"
-              aria-labelledby="today-pin-review-heading"
+          <div className="mb-3 flex flex-wrap items-center gap-2">
+            <Button
+              size="sm"
+              variant={showToday ? "outline" : "default"}
+              aria-pressed={!showToday}
+              onClick={() => setShowToday(false)}
             >
-              <div className="today-pins-heading">
-                <h2
-                  id="today-pin-review-heading"
-                  tabIndex={-1}
-                  key={clientReview.key}
-                  ref={focusClientReview}
+              Live triage
+            </Button>
+            <Button
+              size="sm"
+              variant={showToday ? "default" : "outline"}
+              aria-pressed={showToday}
+              onClick={() => setShowToday(true)}
+            >
+              My clients &amp; schedule
+            </Button>
+          </div>
+          {!showToday ? (
+            <TriageFeed feed={props} />
+          ) : (
+            <>
+              <MyClients
+                snapshot={props.progress}
+                rows={props.rows}
+                now={props.now}
+                connected={props.connected}
+                dragon={selectedDragon}
+                onChange={onPreferencesChange}
+                onReview={(key) => {
+                  reviewTrigger.current =
+                    document.activeElement instanceof HTMLElement ? document.activeElement : null;
+                  setClientReview(key);
+                }}
+              />
+              {clientReview ? (
+                <section
+                  className="today-groups today-pin-review"
+                  aria-labelledby="today-pin-review-heading"
                 >
-                  Dragon Review <span>· {clientReview.name}</span>
-                </h2>
-                <button
-                  type="button"
-                  className="today-open"
-                  onClick={() => {
-                    setClientReview(null);
-                    reviewTrigger.current?.focus();
-                  }}
-                >
-                  Back to My clients
-                </button>
-              </div>
-              {clientReview.questions.length ? (
-                <div className="today-group">
-                  {clientReview.questions.map((row) => (
-                    <Row key={row.id} {...rowProps} row={row} client={clientReview.name} />
-                  ))}
-                </div>
-              ) : (
-                <p className="today-empty">
-                  {props.unavailable.includes("Dragon Review")
-                    ? "Dragon Review is unavailable right now."
-                    : "No open review questions."}
-                </p>
-              )}
-            </section>
-          ) : null}
-          <nav aria-label="Today sections" className="today-tabs">
-            {areas.map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                aria-pressed={item.id === areaId}
-                onClick={() => setArea(item.id)}
-              >
-                {item.label}{" "}
-                {item.id === "needs" ? (
-                  <span className="today-needs-count">
-                    {props.loading ? "" : needsCount(needs)}
-                  </span>
-                ) : (
-                  <span>{props.rows.filter((row) => row.area === item.id).length}</span>
-                )}
-              </button>
-            ))}
-          </nav>
-          {props.loading ? (
-            <p className="today-source" role="status">
-              Checking today’s work…
-            </p>
-          ) : null}
-          <section aria-label={area.label} className="today-groups">
-            {groups.length === 0 && !props.loading ? (
-              <p className="today-empty">
-                {props.unavailable.length ? "No other items to show." : area.empty}
-              </p>
-            ) : null}
-            {areaId === "needs" && needs.chats.length ? (
-              <section className="today-timeline">
-                <h2>Chats waiting for you</h2>
-                <div className="today-group">
-                  {needs.chats.map(({ row, clientName }) => (
-                    <Row
-                      key={`${row.chat?.environmentId}:${row.id}`}
-                      {...rowProps}
-                      row={row}
-                      client={clientName}
-                    />
-                  ))}
-                </div>
-              </section>
-            ) : null}
-            {areaId === "needs" && needs.reviews.length ? (
-              <section className="today-groups">
-                <h2>Dragon Review</h2>
-                {needs.reviews.map((review, index) => (
-                  <ReviewClient
-                    key={review.id}
-                    {...rowProps}
-                    review={review}
-                    progress={progressByClient.get(review.id)}
-                    tone={index % 3}
-                    initiallyOpen={index < 3}
-                  />
+                  <div className="today-pins-heading">
+                    <h2
+                      id="today-pin-review-heading"
+                      tabIndex={-1}
+                      key={clientReview.key}
+                      ref={focusClientReview}
+                    >
+                      Dragon Review <span>· {clientReview.name}</span>
+                    </h2>
+                    <button
+                      type="button"
+                      className="today-open"
+                      onClick={() => {
+                        setClientReview(null);
+                        reviewTrigger.current?.focus();
+                      }}
+                    >
+                      Back to My clients
+                    </button>
+                  </div>
+                  {clientReview.questions.length ? (
+                    <div className="today-group">
+                      {clientReview.questions.map((row) => (
+                        <Row key={row.id} {...rowProps} row={row} client={clientReview.name} />
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="today-empty">
+                      {props.unavailable.includes("Dragon Review")
+                        ? "Dragon Review is unavailable right now."
+                        : "No open review questions."}
+                    </p>
+                  )}
+                </section>
+              ) : null}
+              <nav aria-label="Today sections" className="today-tabs">
+                {areas.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    aria-pressed={item.id === areaId}
+                    onClick={() => setArea(item.id)}
+                  >
+                    {item.label}{" "}
+                    {item.id === "needs" ? (
+                      <span className="today-needs-count">
+                        {props.loading ? "" : needsCount(needs)}
+                      </span>
+                    ) : (
+                      <span>{props.rows.filter((row) => row.area === item.id).length}</span>
+                    )}
+                  </button>
                 ))}
-              </section>
-            ) : null}
-            {areaId === "working" &&
-              workingTimeline(groups, props.now).map(({ label, items }) => {
-                const rows = items.map(({ row, clientName }) => (
-                  <Row
-                    key={`${row.machine}:${row.id}`}
-                    {...rowProps}
-                    row={row}
-                    client={clientName}
-                  />
-                ));
-                return label === "Other work" || label === "Later dates" ? (
-                  <details className="today-group" key={label}>
-                    <summary>
-                      <ChevronRightIcon aria-hidden />
-                      <h3>{label}</h3>
-                    </summary>
-                    {rows}
-                  </details>
-                ) : (
-                  <section className="today-timeline" key={label}>
-                    <h2>{label}</h2>
-                    <div className="today-group">{rows}</div>
+              </nav>
+              {props.loading ? (
+                <p className="today-source" role="status">
+                  Checking today’s work…
+                </p>
+              ) : null}
+              <section aria-label={area.label} className="today-groups">
+                {groups.length === 0 && !props.loading ? (
+                  <p className="today-empty">
+                    {props.unavailable.length ? "No other items to show." : area.empty}
+                  </p>
+                ) : null}
+                {areaId === "needs" && needs.chats.length ? (
+                  <section className="today-timeline">
+                    <h2>Chats waiting for you</h2>
+                    <div className="today-group">
+                      {needs.chats.map(({ row, clientName }) => (
+                        <Row
+                          key={`${row.chat?.environmentId}:${row.id}`}
+                          {...rowProps}
+                          row={row}
+                          client={clientName}
+                        />
+                      ))}
+                    </div>
                   </section>
-                );
-              })}
-            {areaId === "done" &&
-              groups.map((group, index) => (
-                <details
-                  key={group.id}
-                  className="today-group"
-                  data-tone={index % 3}
-                  open={index < 3}
-                >
-                  <summary>
-                    <ChevronRightIcon />
-                    <h3>{group.label}</h3>
-                    <span>{group.rows.length}</span>
-                  </summary>
-                  <div>
-                    {group.rows.map((row) => (
-                      <Row
-                        key={`${row.machine}:${row.id}`}
-                        row={row}
+                ) : null}
+                {areaId === "needs" && needs.reviews.length ? (
+                  <section className="today-groups">
+                    <h2>Dragon Review</h2>
+                    {needs.reviews.map((review, index) => (
+                      <ReviewClient
+                        key={review.id}
                         {...rowProps}
-                        client={group.clientName}
+                        review={review}
+                        progress={progressByClient.get(review.id)}
+                        tone={index % 3}
+                        initiallyOpen={index < 3}
                       />
                     ))}
-                  </div>
-                </details>
-              ))}
-          </section>
+                  </section>
+                ) : null}
+                {areaId === "working" &&
+                  workingTimeline(groups, props.now).map(({ label, items }) => {
+                    const rows = items.map(({ row, clientName }) => (
+                      <Row
+                        key={`${row.machine}:${row.id}`}
+                        {...rowProps}
+                        row={row}
+                        client={clientName}
+                      />
+                    ));
+                    return label === "Other work" || label === "Later dates" ? (
+                      <details className="today-group" key={label}>
+                        <summary>
+                          <ChevronRightIcon aria-hidden />
+                          <h3>{label}</h3>
+                        </summary>
+                        {rows}
+                      </details>
+                    ) : (
+                      <section className="today-timeline" key={label}>
+                        <h2>{label}</h2>
+                        <div className="today-group">{rows}</div>
+                      </section>
+                    );
+                  })}
+                {areaId === "done" &&
+                  groups.map((group, index) => (
+                    <details
+                      key={group.id}
+                      className="today-group"
+                      data-tone={index % 3}
+                      open={index < 3}
+                    >
+                      <summary>
+                        <ChevronRightIcon />
+                        <h3>{group.label}</h3>
+                        <span>{group.rows.length}</span>
+                      </summary>
+                      <div>
+                        {group.rows.map((row) => (
+                          <Row
+                            key={`${row.machine}:${row.id}`}
+                            row={row}
+                            {...rowProps}
+                            client={group.clientName}
+                          />
+                        ))}
+                      </div>
+                    </details>
+                  ))}
+              </section>
+            </>
+          )}
           {collection || props.progress?.preferences ? (
             <div className="today-dragons-footer">
               <TodayDragonCollection

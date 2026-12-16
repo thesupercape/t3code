@@ -1,11 +1,12 @@
 import { useAtomValue } from "@effect/atom-react";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
-import type { KeybindingCommand, ScopedThreadRef } from "@t3tools/contracts";
+import { ORLA_THREAD_ID, type KeybindingCommand, type ScopedThreadRef } from "@t3tools/contracts";
 import { type NavigateOptions, RouterContextProvider, useRouter } from "@tanstack/react-router";
 import { T } from "gt-react";
 import { type CSSProperties, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
+import { DockBack } from "./orla/OrlaDockControls";
 import { ComposerHandleContext } from "../composerHandleContext";
 import { OwnerWindowContext } from "../lib/ownerWindow";
 import { moveWorkspaceFocus, startWorkspaceFocusIn } from "../lib/workspaceFocus";
@@ -159,6 +160,11 @@ function ThreadPopoutWindow({ popout }: { readonly popout: ThreadPopout }) {
             <ConfirmDialogHost />
             <SharedTooltipProvider>
               <ComposerHandleContext value={composerRef}>
+                {threadRef.threadId === ORLA_THREAD_ID && (
+                  <div className="flex justify-end border-b p-1 [-webkit-app-region:no-drag]">
+                    <DockBack threadRef={threadRef} />
+                  </div>
+                )}
                 <ChatView
                   environmentId={threadRef.environmentId}
                   threadId={threadRef.threadId}

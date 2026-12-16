@@ -5,7 +5,7 @@ import {
   ThreadId,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
-import { expect, it } from "vite-plus/test";
+import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import "../../index.css";
 
@@ -104,6 +104,9 @@ it("renders the desktop right-hand rail, filters, expands a client drawer, jumps
 
   const rail = screen.container.querySelector('[data-orla-client-rail="docked"]');
   expect(rail).not.toBeNull();
+  using navigate = vi.spyOn(screen.router!, "navigate").mockResolvedValue(undefined);
+  await screen.getByRole("button", { name: "Open Full Triage" }).click();
+  expect(navigate).toHaveBeenCalledWith({ to: "/" });
 
   // Direct Review Open Items link is present at the top of the rail.
   const railReviewLink = screen.container.querySelector<HTMLAnchorElement>(

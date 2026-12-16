@@ -514,6 +514,7 @@ type ChatViewProps =
       forceExpandedMobileComposer?: boolean;
       /** A side chat in its parent's right panel; the parent keeps the keyboard and workspace UI. */
       embedded?: SideChatParentPanel;
+      companion?: boolean;
       routeKind: "server";
       draftId?: never;
     }
@@ -606,7 +607,8 @@ export default function ChatView(props: ChatViewProps) {
     forceExpandedMobileComposer = false,
     embedded: parentPanel,
   } = props;
-  const embedded = parentPanel !== undefined;
+  const companion = routeKind === "server" && props.companion === true;
+  const embedded = parentPanel !== undefined || companion;
   const view = useOwnerWindow();
   // A thread pop-out draws the whole workspace in its own window. It is pinned to its thread:
   // only the main window's chat follows the app's route and takes app-wide actions.
@@ -4837,7 +4839,7 @@ export default function ChatView(props: ChatViewProps) {
               onAskOrla={askOrlaAboutClientStable}
             />
           ) : null}
-          {!embedded && !poppedOut && isServerThread && activeThread.id === ORLA_THREAD_ID ? (
+          {(!embedded || companion) && isServerThread && activeThread.id === ORLA_THREAD_ID ? (
             <OrlaSideQuestDrawer
               parentRef={sideChatParentPanel.hostRef}
               parentPanel={sideChatParentPanel}

@@ -47,6 +47,7 @@ import {
 import { ThreadDetailsBlocks } from "./ThreadDetailsBlocks";
 import { useClientSettings } from "../../hooks/useSettings";
 import { useProject, useServerConfigs, useThreadShell } from "../../state/entities";
+import { SectionTriageRail } from "../orla/TriageFeed";
 import { SectionNeedsPanel } from "../clientPanel/SectionNeedsPanel";
 import { useDeveloperDetails } from "../clientPanel/developerDetails";
 import { filesystemEnvironment } from "../../state/filesystem";
@@ -356,14 +357,26 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
             <ThreadDetailsMachineLoad environmentId={props.environmentId} />
           ) : null,
         };
-        const clientPanel = section ? (
-          <SectionNeedsPanel
-            environmentId={props.environmentId}
-            projectId={props.projectId}
-            sectionId={section.id}
-            sectionName={section.name}
-          />
-        ) : null;
+        const clientPanel =
+          section && props.threadId !== ORLA_THREAD_ID ? (
+            <SectionTriageRail
+              section={{
+                environmentId: props.environmentId,
+                projectId: props.projectId,
+                sectionId: section.id,
+              }}
+              name={section.name}
+            />
+          ) : null;
+        const technicalSummary =
+          developer && section ? (
+            <SectionNeedsPanel
+              environmentId={props.environmentId}
+              projectId={props.projectId}
+              sectionId={section.id}
+              sectionName={section.name}
+            />
+          ) : null;
         if (!developer)
           return (
             clientPanel ?? (
@@ -384,6 +397,7 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
         return (
           <>
             {clientPanel}
+            {technicalSummary}
             <div className="group/details-items">
               <ThreadDetailsBlocks order={order} blocks={blocks} density={density} />
 
