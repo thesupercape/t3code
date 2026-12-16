@@ -47,6 +47,22 @@ it("projects live replies, review evidence and proof on the same stable Connect 
     },
   });
   expect(reply.triage?.revision).not.toBe(prior.triage?.revision);
+  const assigned = { assignedElsewhere: true, needs: true, replyAt: "2026-12-16T19:02:00Z" };
+  expect(await read(assigned)).toMatchObject({
+    id: prior.id,
+    area: "working",
+    status: "Client replied",
+    triage: { assignedElsewhere: true },
+  });
+  const review = await readConnectTriage(async () =>
+    JSON.stringify({
+      loops: [],
+      decisions: [{ ...base, ...assigned, loopId: base.id }],
+      resolved: [],
+    }),
+  );
+  expect(review.entries[0]?.area).toBe("needs");
+  expect(review.entries[0]?.triage?.assignedElsewhere).toBeUndefined();
   expect(
     await read({
       outcome: "proved_done",

@@ -31,6 +31,7 @@ export interface Point extends Target {
   cadence?: string | undefined;
   revision?: string | undefined;
   settledAt?: string | undefined;
+  assignedElsewhere?: boolean | undefined;
   needs?: boolean | undefined;
   done?: boolean | undefined;
   outcome?: NonNullable<TodayEntry["triage"]>["outcome"];

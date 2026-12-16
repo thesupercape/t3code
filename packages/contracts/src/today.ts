@@ -48,6 +48,7 @@ export const TodayEntry = Schema.Struct({
   triage: Schema.optionalKey(
     Schema.Struct({
       outcome: Schema.optionalKey(Schema.Literals(["proved_done", "not_needed", "answered"])),
+      assignedElsewhere: Schema.optionalKey(Schema.Boolean),
       clientCode: Text,
       priority: Text,
       cadence: Schema.optionalKey(Text),
