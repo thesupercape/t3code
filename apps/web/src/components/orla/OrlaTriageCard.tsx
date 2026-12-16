@@ -29,6 +29,10 @@ import { useNavigate } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
 import {
   ChevronRightIcon,
+  LightbulbIcon,
+  WrenchIcon,
+  CircleCheckIcon,
+  TriangleAlertIcon,
   Clock3Icon,
   MessageSquarePlusIcon,
   SendIcon,
@@ -516,38 +520,142 @@ function filterPoints(
   return results;
 }
 
-function PointReview({ point, host }: { point: RankedPoint; host: Host }) {
-  const boundary = reviewBoundary(point);
-  const complete = point.bucket === "Done" || triageProgress(point) === "Done";
+const stockAnswers = new Set([
+  "none",
+  "nothing",
+  "n/a",
+  "na",
+  "not applicable",
+  "not provided",
+  "not recorded",
+  "unknown",
+  "no further step recorded",
+  "the original request matches this item",
+  "the work still needs separate proof",
+  "keep the request open until the result is checked against the original",
+  "nothing left",
+  "nothing to report",
+  "nothing to change",
+  "no further checks",
+  "no further checks needed",
+  "no outstanding checks",
+  "confirm what would finish this request",
+  "verify the result after your decision",
+  "check the original request with orla before approving this",
+  "the request alone doesn't confirm the result or give permission to act",
+  "nothing to check",
+  "nothing left to check",
+  "nothing outstanding",
+  "nothing changed",
+  "nothing yet",
+  "no further action needed",
+  "no action needed",
+]);
+
+function answerText(value?: string) {
+  const text = value?.trim();
+  if (!text) return;
+  const key = text
+    .toLowerCase()
+    .replaceAll("’", "'")
+    .replace(
+      /^(?:what we think|the fix|proposed action|suggestion|what changed|what it changes|not checked yet|what's left|latest update)\s*[·:]\s*/,
+      "",
+    )
+    .replace(/\s+/g, " ")
+    .replace(/[.!…:–—\s-]+$/, "");
+  if (
+    !key ||
+    stockAnswers.has(key) ||
+    /^no (?:assessment|fix|changes?|updates?|checks?|further steps?|details?|answer)(?: (?:(?:was|were) )?(?:recorded|made|listed|provided|needed|reported|available))?(?: yet)?$/.test(
+      key,
+    )
+  )
+    return;
+  return text;
+}
+
+function reviewFields(point: RankedPoint, finished: boolean) {
   const answer = point.answer;
-  const latest = point.thread?.source.latestVisibleMessage;
-  const facts = new Set(point.facts);
-  const fields =
-    answer || complete
-      ? ([
-          [
-            "What we think",
-            answer?.think || (!point.chatOnly && point.detail) || "No assessment recorded.",
-          ],
-          ["The fix", answer?.fix || point.fix || "No fix recorded."],
-          ["What changed", answer?.changed || "No change recorded."],
-          ["Not checked yet", answer?.unchecked || point.unchecked || "No checks listed."],
-        ] as const)
-      : ([
-          ["What we think", point.detail || point.prompt || point.status || point.text],
-          ["The fix", point.fix],
-          ["What it changes", point.changes],
-          [
-            "Not checked yet",
-            point.unchecked || (!point.done && point.thread?.source.pendingRuntimeRequest?.text),
-          ],
-          [
-            "Latest update",
-            latest?.role === "assistant" && latest.text !== point.detail && latest.text,
-          ],
-        ] as const);
+  const actual = !!answer || finished;
+  const fields = [
+    {
+      label: "What we think",
+      icon: LightbulbIcon,
+      color: "text-sky-800 dark:text-sky-300",
+      accent: "border-sky-500",
+      value: answer ? answer.think : finished && point.chatOnly ? undefined : point.detail,
+    },
+    {
+      label: "The fix",
+      icon: WrenchIcon,
+      color: "text-violet-800 dark:text-violet-300",
+      accent: "border-violet-500",
+      value: answer ? answer.fix : point.fix,
+    },
+    {
+      label: actual ? "What changed" : "What it changes",
+      icon: CircleCheckIcon,
+      color: "text-emerald-800 dark:text-emerald-300",
+      accent: "border-emerald-500",
+      value: actual ? answer?.changed : point.changes,
+    },
+    {
+      label: "Not checked yet",
+      icon: TriangleAlertIcon,
+      color: "text-amber-900 dark:text-amber-200",
+      accent: "border-amber-500 bg-amber-50 dark:bg-amber-950",
+      value: answer
+        ? answer.unchecked
+        : (answerText(point.unchecked) ??
+          (finished ? undefined : point.thread?.source.pendingRuntimeRequest?.text)),
+    },
+  ];
+  return fields.filter((field) => answerText(field.value));
+}
+
+function ReviewLink({ host }: { host: Host }) {
+  if (!host.openReview) return <ReviewOpenItemsConnectLink variant="rail" />;
   return (
-    <div className="my-1 grid min-w-0 gap-2 rounded-lg bg-muted/50 p-2 text-sm">
+    <div>
+      <Button
+        size="sm"
+        variant="outline"
+        onClick={async () => {
+          if (!(await host.openReview?.()))
+            toastManager.add({ type: "error", title: "Couldn’t open Dragon Review." });
+        }}
+      >
+        Open Dragon Review <ArrowUpRightIcon />
+      </Button>
+    </div>
+  );
+}
+
+function PointReview({
+  point,
+  host,
+  fields,
+}: {
+  point: RankedPoint;
+  host: Host;
+  fields: ReturnType<typeof reviewFields>;
+}) {
+  if (!fields.length) return !point.link && point.review ? <ReviewLink host={host} /> : null;
+  const boundary = reviewBoundary(point);
+  const latest = point.thread?.source.latestVisibleMessage;
+  const update =
+    !point.answer &&
+    !point.rank.settled &&
+    triageProgress(point) !== "Done" &&
+    latest?.role === "assistant"
+      ? answerText(latest.text)
+      : undefined;
+  const facts = new Set(
+    point.answer ? [] : point.facts?.map(answerText).filter((f) => f && f !== point.detail),
+  );
+  return (
+    <div className="my-2 grid min-w-0 gap-3 rounded-lg bg-white p-3 text-sm text-triage-ink dark:bg-triage-ink dark:text-triage-paper">
       <span
         className={cn(
           pill,
@@ -557,42 +665,36 @@ function PointReview({ point, host }: { point: RankedPoint; host: Host }) {
       >
         {boundary}
       </span>
-      <dl className="grid gap-1.5">
-        {fields.map(([label, value]) =>
-          value ? (
-            <div key={label}>
-              <dt className="text-xs font-semibold">{label}</dt>
-              <dd className="max-h-40 overflow-auto whitespace-pre-wrap">{value}</dd>
-            </div>
-          ) : null,
-        )}
-      </dl>
-      {!answer && facts.size > 0 && (
-        <ul className="grid list-disc gap-1 pl-4 text-xs text-muted-foreground">
-          {[...facts]
-            .filter((f) => f !== point.detail)
-            .map((f) => (
-              <li key={f}>{f}</li>
-            ))}
-        </ul>
-      )}
-      {point.review && host.openReview && (
-        <div>
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={async () => {
-              if (!(await host.openReview?.()))
-                toastManager.add({ type: "error", title: "Couldn’t open Dragon Review." });
-            }}
+      <dl className="grid min-w-0 gap-3">
+        {fields.map(({ label, value, icon: Icon, color, accent }) => (
+          <div
+            key={label}
+            className={cn("grid min-w-0 gap-1 rounded-r-md border-l-4 px-3 py-2", accent)}
           >
-            Open Dragon Review <ArrowUpRightIcon />
-          </Button>
+            <dt className={cn("flex items-center gap-2 font-bold", color)}>
+              <Icon aria-hidden className="size-4 shrink-0" />
+              {label}
+            </dt>
+            <dd className="whitespace-pre-wrap leading-relaxed">{value}</dd>
+          </div>
+        ))}
+      </dl>
+      {update && update !== point.detail && (
+        <div className="whitespace-pre-wrap">
+          <strong>Latest update</strong>
+          <p>{update}</p>
         </div>
       )}
-      {point.review && !host.openReview && <ReviewOpenItemsConnectLink variant="rail" />}
+      {facts.size > 0 && (
+        <ul className="grid list-disc gap-1 pl-4">
+          {[...facts].map((f) => (
+            <li key={f}>{f}</li>
+          ))}
+        </ul>
+      )}
+      {point.review && <ReviewLink host={host} />}
       {(point.review || boundary === "Ready for your OK") && (
-        <p className="text-xs text-muted-foreground">
+        <p className="text-xs">
           Checking this item only updates your list. Give approval in the original request.
         </p>
       )}
@@ -1067,6 +1169,9 @@ export function OrlaTriageCard({
   function row(box: RankedBox, point: RankedPoint) {
     const expanded = details === point.id;
     const finished = point.bucket === "Done" || triageProgress(point) === "Done";
+    const fields = expanded ? reviewFields(point, finished) : [];
+    const askOnly =
+      expanded && !fields.length && point.link && !(draft?.key === point.id && !draft.reply);
     const name = [point.label, point.text].filter(Boolean).join(" · ");
     return (
       <div key={point.id} className="min-w-0 border-t border-border/60 py-1.5">
@@ -1113,6 +1218,8 @@ export function OrlaTriageCard({
               </Button>
               {waitingControl(point, point.label ?? point.text)}
             </div>
+          ) : askOnly ? (
+            waitingControl(point, name)
           ) : (
             controls(box, point)
           )}
@@ -1133,8 +1240,8 @@ export function OrlaTriageCard({
             )}
           </div>
         )}
-        {expanded && <PointReview point={point} host={host} />}
-        {expanded && finished ? (
+        {expanded && <PointReview point={point} host={host} fields={fields} />}
+        {expanded && (finished || askOnly) ? (
           point.link ? (
             editor(box, point, point.link)
           ) : (
