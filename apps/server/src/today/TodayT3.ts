@@ -151,10 +151,10 @@ SELECT json_object(
 `;
 }
 
-const EASTERN = "America/New_York";
-const localDay = new Intl.DateTimeFormat("en-CA", { timeZone: EASTERN });
+const CENTRAL = "America/Chicago";
+const localDay = new Intl.DateTimeFormat("en-CA", { timeZone: CENTRAL });
 
-export function easternDay(at: number | Date) {
+export function centralDay(at: number | Date) {
   return localDay.format(at);
 }
 
@@ -270,7 +270,9 @@ export async function readT3(
       requestId: string;
     }[];
   };
-  const easternNow = DateTime.makeZonedUnsafe(now, { timeZone: EASTERN });
+  // Fixed-time schedules follow the Macs' Eastern clock, even when viewed in Central time.
+  const scheduleNow = DateTime.makeZonedUnsafe(now, { timeZone: "America/New_York" });
+  const centralNow = DateTime.makeZonedUnsafe(now, { timeZone: CENTRAL });
   const tasks = new Map(
     data.tasks.map(({ scheduleJson, ...task }) => {
       const schedule = Option.getOrUndefined(decodeSchedule(scheduleJson));
@@ -281,7 +283,7 @@ export async function readT3(
           trigger: schedule?.type ?? null,
           schedule,
           dueAt: task.nextAt,
-          nextAt: nextOccurrence(task, schedule, easternNow),
+          nextAt: nextOccurrence(task, schedule, scheduleNow),
         },
       ] as const;
     }),
@@ -304,9 +306,9 @@ export async function readT3(
         chat: chatTarget(mac, row.threadId, null),
       }))
     : [];
-  const today = easternDay(now);
+  const today = centralDay(now);
   const midnight = DateTime.toEpochMillis(
-    DateTime.startOf(DateTime.add(easternNow, { days: 1 }), "day"),
+    DateTime.startOf(DateTime.add(centralNow, { days: 1 }), "day"),
   );
   const latestDispatch = new Map<string, number>();
   const completed = new Map<string, { id: string; at: number }>();
@@ -334,7 +336,7 @@ export async function readT3(
       request.taskId,
       Math.max(latestDispatch.get(request.taskId) ?? 0, dispatchedAt),
     );
-    if (easternDay(dispatchedAt) !== today) continue;
+    if (centralDay(dispatchedAt) !== today) continue;
     dispatchedToday++;
     if (request.runStatus === "completed" && request.runId)
       recordCompleted(request.messageId, request.runId, request.completedAt);
@@ -343,7 +345,7 @@ export async function readT3(
   }
   let remainingToday = 0;
   for (const task of tasks.values()) {
-    remainingToday += remainingOccurrences(task, easternNow, midnight, latestDispatch.get(task.id));
+    remainingToday += remainingOccurrences(task, centralNow, midnight, latestDispatch.get(task.id));
   }
   return {
     entries: [
@@ -407,7 +409,7 @@ function remainingOccurrences(
     !isMissedFixedTimeRun(schedule, DateTime.makeUnsafe(storedDue), now)
       ? storedDue
       : nextAt;
-  return Number.isFinite(due) && due < midnight && easternDay(due) === easternDay(nowMs) ? 1 : 0;
+  return Number.isFinite(due) && due < midnight && centralDay(due) === centralDay(nowMs) ? 1 : 0;
 }
 
 export const emptyEntry = {
@@ -523,7 +525,7 @@ function runEntry(
   if (
     run.status !== "completed" ||
     !run.completedAt ||
-    easternDay(Date.parse(run.completedAt)) !== easternDay(now)
+    centralDay(Date.parse(run.completedAt)) !== centralDay(now)
   )
     return [];
   return [

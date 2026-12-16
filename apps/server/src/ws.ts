@@ -157,6 +157,7 @@ import * as ServerConfig from "./config.ts";
 import {
   setTodayPreferences,
   startTodayWarmup,
+  changeTodayTriage,
   todayClientDirectory,
   todayView,
 } from "./today/Today.ts";
@@ -3332,6 +3333,7 @@ export const layerWsRpc = (
           ),
         [WS_METHODS.todayClientDirectory]: () => todayClientDirectory(config, currentSession),
         [WS_METHODS.todayView]: () => todayView(config, currentSession),
+        [WS_METHODS.todayChangeTriage]: (input) => changeTodayTriage(config, currentSession, input),
         [WS_METHODS.todaySetPreferences]: (input) =>
           setTodayPreferences(config, currentSession, input),
         [WS_METHODS.todayOpenReview]: () => openTodayReview(config, currentSession),

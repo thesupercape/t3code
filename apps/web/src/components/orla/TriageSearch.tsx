@@ -8,6 +8,7 @@ type Filter = {
   query: string;
   company: string;
   status: (typeof choices)[number];
+  due: boolean;
   recent: boolean;
   count: number;
 };
@@ -15,6 +16,7 @@ export const initialFilter: Filter = {
   query: "",
   company: "",
   status: "All",
+  due: false,
   recent: false,
   count: 50,
 };
@@ -31,7 +33,8 @@ export function TriageSearch({
   function change(value: Partial<Filter>) {
     update({ ...filter, ...value, count: initialFilter.count });
   }
-  const active = filter.recent || filter.company || filter.query || filter.status !== "All";
+  const active =
+    filter.due || filter.recent || filter.company || filter.query || filter.status !== "All";
   return (
     <div className="grid min-w-0 gap-2 pb-2" role="search" aria-label="Triage">
       <div className="flex min-w-0 flex-wrap items-center gap-2">
@@ -46,18 +49,22 @@ export function TriageSearch({
             onChange={(e) => change({ query: e.target.value })}
           />
         </label>
-        <select
-          aria-label="Filter by client"
-          className="min-w-0 max-w-full flex-1 basis-44 rounded-md border border-input bg-card px-2 py-1.5 text-sm"
-          value={filter.company}
-          onChange={(e) => change({ company: e.target.value })}
-        >
-          <option value="">All clients</option>
-          {filter.company && !clients.includes(filter.company) && <option>{filter.company}</option>}
-          {clients.map((c) => (
-            <option key={c}>{c}</option>
-          ))}
-        </select>
+        {clients.length > 0 && (
+          <select
+            aria-label="Filter by client"
+            className="min-w-0 max-w-full flex-1 basis-44 rounded-md border border-input bg-card px-2 py-1.5 text-sm"
+            value={filter.company}
+            onChange={(e) => change({ company: e.target.value })}
+          >
+            <option value="">All clients</option>
+            {filter.company && !clients.includes(filter.company) && (
+              <option>{filter.company}</option>
+            )}
+            {clients.map((c) => (
+              <option key={c}>{c}</option>
+            ))}
+          </select>
+        )}
       </div>
       <div className="flex flex-wrap items-center gap-1">
         {choices.map((status) => (
@@ -75,10 +82,18 @@ export function TriageSearch({
           size="sm"
           variant={filter.recent ? "secondary" : "outline"}
           aria-pressed={filter.recent}
-          onClick={() => change({ recent: !filter.recent })}
+          onClick={() => change({ recent: !filter.recent, due: false })}
         >
           <ArrowDownWideNarrowIcon aria-hidden />
           Last worked on
+        </Button>
+        <Button
+          size="sm"
+          variant={filter.due ? "secondary" : "outline"}
+          aria-pressed={filter.due}
+          onClick={() => change({ due: !filter.due, recent: false })}
+        >
+          Due date
         </Button>
         {active && (
           <Button size="sm" variant="ghost" onClick={() => update(initialFilter)}>

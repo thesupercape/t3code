@@ -97,6 +97,7 @@ export function TriageFeed({
             activeModel: orla?.modelSelection ?? null,
             settings: environment?.serverConfig?.settings ?? DEFAULT_SERVER_SETTINGS,
             openReview: feed.openReview,
+            changeTriage: feed.changeTriage,
           }}
         />
       )}

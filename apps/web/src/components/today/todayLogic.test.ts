@@ -2,7 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 import type { TodayEntry } from "@t3tools/contracts";
 import {
   chatHref,
-  easternTime,
+  centralTime,
   formatFreshnessNote,
   groupBySidebar,
   needsCount,
@@ -53,9 +53,10 @@ describe("Today links and times", () => {
     );
   });
 
-  it("shows today's and weekday run times in Eastern", () => {
-    expect(easternTime("2026-12-06T21:00:00Z", now)).toBe("Today 4:00 PM");
-    expect(easternTime("2026-12-08T12:00:00Z", now)).toBe("Tue 7:00 AM");
+  it("shows today's and weekday run times in Central", () => {
+    expect(centralTime("2026-12-06T21:00:00Z", now)).toBe("Today 3:00 PM");
+    expect(centralTime("2026-12-07T05:59:00Z", now)).toBe("Today 11:59 PM");
+    expect(centralTime("2026-12-08T12:00:00Z", now)).toBe("Tue 6:00 AM");
   });
 });
 

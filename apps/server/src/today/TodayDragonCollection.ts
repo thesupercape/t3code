@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- The collection is private local T3 server state.
+/* oxlint-disable effecttsgo/node-builtin-import -- The collection is private local T3 server state. */
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
@@ -11,7 +11,7 @@ import {
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 import type { DragonReceipt } from "./TodayDragonWork.ts";
-import { easternDay } from "./TodayT3.ts";
+import { centralDay } from "./TodayT3.ts";
 
 type Milestone = {
   id: TodayDragon;
@@ -102,7 +102,7 @@ function mergeWork(current: CollectionState, work: DragonWork, now: number): Col
       const hatchedAt = Date.parse(receipt[1]);
       newHatches.push({
         id: goal.id,
-        on: easternDay(hatchedAt),
+        on: centralDay(hatchedAt),
         celebrateUntil:
           previous.observed && hatchedAt >= Math.max(current.startedAt, now - celebrationWindow)
             ? now + celebrationWindow

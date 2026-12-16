@@ -40,9 +40,35 @@ export function triageDay(at: number) {
   return day.format(at);
 }
 
+// Calendar deadlines expire at the following Central midnight, including DST changes.
 function dueAt(value: string | undefined) {
+  if (value && /^\d{4}-\d\d-\d\d$/.test(value)) {
+    const early = Date.parse(value + "T05:00:00Z") + dayMs;
+    if (Number.isFinite(early)) return (triageDay(early) === value ? early + 3600000 : early) - 1;
+  }
   const stamp = Date.parse(value ?? "");
   return Number.isFinite(stamp) ? stamp : Infinity;
+}
+
+function statedDeadline(text: string, at: number) {
+  const match =
+    /\b(?:due(?: date)?|deadline|cutoff|file by|submit by|cancel by|notice by|close by|payroll by|no later than)\s*(?:is |on |: *)?(?:(20\d\d-\d\d-\d\d)|([a-z]{3,9})\.?\s+(\d{1,2})(?:st|nd|rd|th)?(?:,?\s+(20\d\d))?)\b/i.exec(
+      text,
+    );
+  if (!match) return undefined;
+  if (match[1]) return match[1];
+  const month =
+    ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"].indexOf(
+      match[2]!.slice(0, 3).toLowerCase(),
+    ) + 1;
+  if (!month) return undefined;
+  const base = triageDay(at);
+  const diff = month - Number(base.slice(5, 7));
+  const year = match[4] ?? String(Number(base.slice(0, 4)) + (diff < -6 ? 1 : diff > 6 ? -1 : 0));
+  const value = year + "-" + String(month).padStart(2, "0") + "-" + match[3]!.padStart(2, "0");
+  return Number.isFinite(Date.parse(value)) && new Date(value).toISOString().startsWith(value)
+    ? value
+    : undefined;
 }
 
 export function triageProgress(point: Point) {
@@ -58,6 +84,7 @@ export function triageProgress(point: Point) {
     if (status.kind === "settled" || status.label === "Done") return "Done";
   }
   if (point.done) return "Done";
+  if (point.thread) return "";
   if (point.needs) return "Needs your check";
   return point.link && !point.thread ? "Starting…" : "Not started";
 }
@@ -119,7 +146,13 @@ export function rankPoint(
   const dueSince = deadline && mark && (due > mark.at + 2 * dayMs || (due > mark.at && due <= now));
   const wake = !!mark && !point.done && (asked || changed || dueSince);
   const settled = point.done || (!wake && mark?.state === "settled");
-  const waiting = !settled && !wake && mark?.state === "waiting";
+  const followUp =
+    point.owner === "Client contact" &&
+    (point.status === "Client replied" || (!!point.remind && point.remind <= triageDay(now)));
+  const waiting =
+    !settled &&
+    !followUp &&
+    (point.owner === "Client contact" || (!wake && mark?.state === "waiting"));
   const urgent =
     point.priority === "urgent" ||
     point.priority === "today" ||
@@ -133,12 +166,15 @@ export function rankPoint(
   const monthly = /\bmonthly\b/i.test(point.cadence || text);
   const cleanup = /\b(?:quarterly|annually|annual|year.end)\b/i.test(point.cadence || text);
   const hot = asked && bump >= now - dayMs;
-  const tone: Tone =
-    hot || deadline || urgent || needs || wake || base === "red" || hard
-      ? "red"
-      : due <= now + 7 * dayMs || point.unread || monthly || base === "amber"
-        ? "amber"
-        : "blue";
+  const tone: Tone = followUp
+    ? "red"
+    : point.assignedElsewhere
+      ? "blue"
+      : hot || deadline || urgent || needs || wake || base === "red" || hard
+        ? "red"
+        : due <= now + 7 * dayMs || point.unread || monthly || base === "amber"
+          ? "amber"
+          : "blue";
   const weight =
     (hot ? 1000 : 0) +
     (deadline ? 300 : 0) +
@@ -154,6 +190,7 @@ export function rankPoint(
     due,
     bump: hot ? bump : 0,
     settled: Boolean(settled),
+    followUp,
     waiting: Boolean(waiting),
   };
 }
@@ -192,7 +229,7 @@ export function privateTriageChat(thread: Shell) {
   ].some((text) => text && /\[private\]/i.test(text));
 }
 
-export function todayChat(thread: Shell, now: number) {
+function todayChat(thread: Shell, now: number) {
   const created = Date.parse(thread.createdAt);
   if (!Number.isFinite(created) || triageDay(created) !== triageDay(now)) return false;
   const stamp = datePrefix.exec(thread.title.trim());
@@ -322,13 +359,7 @@ export function liveTriageBoard(input: {
   }
 
   for (const row of rows) {
-    if (
-      !row.triage &&
-      !row.review &&
-      !row.id.startsWith("schedule:") &&
-      !row.id.startsWith("remote-waiting:")
-    )
-      continue;
+    if (!row.triage && !row.review && !row.id.startsWith("remote-waiting:")) continue;
     // oxlint-disable-next-line t3code/no-rpc-permission-bypass -- A Connect client name is business data.
     const { client: rawClient } = row;
     const client = rawClient?.trim() || "";
@@ -363,13 +394,7 @@ export function liveTriageBoard(input: {
       (!chat || chat.environmentId === destination.project.environmentId)
         ? destination
         : undefined;
-    const linked =
-      owner &&
-      sameScope &&
-      target?.key === keyOf(owner) &&
-      (row.area === "done" || todayChat(owner, now))
-        ? owner
-        : undefined;
+    const linked = owner && sameScope && target?.key === keyOf(owner) ? owner : undefined;
     const facts = row.triage?.facts ?? row.review?.facts;
     const fact = (prefix: RegExp) =>
       facts
@@ -378,6 +403,11 @@ export function liveTriageBoard(input: {
         .trim();
     add(target, client || "General / RSQ Ops", {
       id: row.id,
+      source: true,
+      actionKey: row.triage?.actionKey,
+      owner: row.triage?.owner,
+      waitingOn: row.triage?.waitingOn,
+      remind: row.triage?.remind,
       threadId: chat?.threadId || rawThread,
       outcome: row.triage?.outcome,
       text: row.title,
@@ -387,7 +417,12 @@ export function liveTriageBoard(input: {
       detail: row.detail ?? undefined,
       priority: row.triage?.priority,
       cadence: row.triage?.cadence,
-      due: row.nextAt ?? undefined,
+      due:
+        row.nextAt ??
+        statedDeadline(
+          [row.title, row.detail, row.nextAction].join(" "),
+          Date.parse(row.lastAt ?? "") || now,
+        ),
       fix: row.triage?.fix || fact(/^(?:the fix|proposed action|suggestion)\s*[·:]\s*/i),
       changes: row.triage?.changes || fact(/^what it changes\s*[·:]\s*/i),
       unchecked:
@@ -405,6 +440,21 @@ export function liveTriageBoard(input: {
       ...(linked ? reference(linked, visits) : {}),
     });
   }
+  for (const box of boxes.values()) {
+    const reviews = box.points.filter((p) => p.id.startsWith("review:") && !p.done);
+    if (reviews.length) {
+      box.points = box.points.filter((p) => !reviews.includes(p));
+      box.points.push({
+        id: "dragon:" + box.id,
+        source: true,
+        review: true,
+        text:
+          reviews.length +
+          (reviews.length === 1 ? " transaction" : " transactions") +
+          " to review in Dragon Review",
+      });
+    }
+  }
   // Only infer a link when exactly one task and one chat agree within the section.
   for (const box of boxes.values()) {
     if (!box.sectionId) continue;
@@ -419,7 +469,7 @@ export function liveTriageBoard(input: {
       titles.set(key, titles.has(key) ? null : point);
     }
     for (const point of titles.values()) {
-      if (!point || point.threadId) continue;
+      if (!point || point.threadId || point.id.startsWith("dragon:")) continue;
       const thread = exactMatch(point.text, candidates, now);
       if (thread && !owned.has(thread.id)) point.titleMatch = reference(thread, visits);
     }

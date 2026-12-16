@@ -1,6 +1,6 @@
-// @effect-diagnostics globalFetch:off -- The internal Desk reader is loopback-only.
+/* oxlint-disable effecttsgo/global-fetch -- The internal Desk reader is loopback-only. */
 import type { TodayEntry, TodaySnapshot } from "@t3tools/contracts";
-import { easternDay, emptyEntry } from "./TodayT3.ts";
+import { centralDay, emptyEntry } from "./TodayT3.ts";
 
 const desk = "http://127.0.0.1:3499/v2/";
 const customLabel = "Something else (type it in the box)";
@@ -110,7 +110,7 @@ export function reviewSnapshot(
     });
   }
 
-  const today = easternDay(now);
+  const today = centralDay(now);
   const history = new Map<string, { answer: Answer; time: number }[]>();
   for (const answer of [...(answers.history ?? []), ...Object.values(answers.cards)]) {
     if (!answer.saved) continue;
@@ -128,7 +128,7 @@ export function reviewSnapshot(
   // tell us which cards we can reconstruct, even if an answered card has since disappeared.
   for (const id of new Set([...cards.keys(), ...history.keys()])) {
     const revisions = history.get(id)?.sort((left, right) => left.time - right.time) ?? [];
-    const todayAt = revisions.findIndex(({ time }) => easternDay(time) === today);
+    const todayAt = revisions.findIndex(({ time }) => centralDay(time) === today);
     const card = cards.get(id);
     const current = answers.cards[id];
     const client = card?.client ?? current?.client ?? revisions.at(-1)?.answer.client;
