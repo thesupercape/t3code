@@ -1,4 +1,6 @@
 /* oxlint-disable t3code/no-untranslated-copy -- Orla's internal English triage board for Christine */
+import { effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
+import { isOtisWorkThread, isSectionHelperThread } from "../sidebar/projectSections.logic";
 import type { StartThreadTurnInput } from "@t3tools/client-runtime/operations";
 import type {
   EnvironmentProject,
@@ -33,6 +35,8 @@ import {
 } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { useNowMinute } from "../../hooks/useNowMinute";
+import { useTriageScroll, useTriageValue } from "./triageView";
+import { useTriageUndo } from "./triageUndo";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { cn, newMessageId, newThreadId } from "../../lib/utils";
 import { resolveProjectDefaultProviderModelSelection } from "../../providerInstances";
@@ -68,6 +72,7 @@ import {
   pointRevision,
   rankPoint,
   reviewBoundary,
+  todayChat,
   triageDay,
   triageProgress,
 } from "./liveTriage";
@@ -86,7 +91,14 @@ const State = Schema.Struct({
   expanded: Schema.Array(Schema.String),
   chats: Schema.Record(
     Schema.String,
-    Schema.Struct({ threadId: ThreadId, environmentId: EnvironmentId, sectionName: Schema.String }),
+    Schema.Struct({
+      threadId: ThreadId,
+      environmentId: EnvironmentId,
+      sectionName: Schema.String,
+      started: Schema.optionalKey(Schema.Number),
+      projectId: Schema.optionalKey(Schema.String),
+      sectionId: Schema.optionalKey(Schema.String),
+    }),
   ),
 });
 const empty: typeof State.Type = { marks: {}, bumps: {}, expanded: [], chats: {} };
@@ -189,7 +201,14 @@ type RankedBox = TriageBox & {
   settled: RankedPoint[];
   tone: Tone;
 };
-type BoardProps = { board: Board; host: Host; live?: boolean; compact?: boolean; limit?: number };
+type BoardProps = {
+  board: Board;
+  host: Host;
+  live?: boolean;
+  compact?: boolean;
+  limit?: number;
+  viewId?: string | undefined;
+};
 
 function canWrite(host: Host, environmentId: EnvironmentId) {
   return (
@@ -257,51 +276,102 @@ function prepareBoard(board: Board, host: Host, state: typeof State.Type, now: n
       .filter((t) => t.archivedAt === null && t.deletedAt == null)
       .map((t) => [scopedThreadKey(scopeThreadRef(t.environmentId, t.id)), t]),
   );
-  function resolvePoint(box: TriageBox, source: Point): Point {
-    // Live links have already been checked against the environment, project and section.
-    if (source.link || source.chatOnly) return source;
+  function savedChat(box: TriageBox, point?: Point) {
+    const saved = state.chats[point?.id ?? box.id];
     const project = box.project ?? host.project;
+    if (!saved || !project || saved.environmentId !== project.environmentId) return undefined;
     const section = box.project
-      ? project?.sections?.find((entry) => entry.id === box.sectionId)
-      : matchTriageSection(project?.sections ?? [], triageTarget(box, source));
-    if (!project || !section) return source;
-    const matches = (thread: EnvironmentThreadShell) =>
-      thread.environmentId === project.environmentId &&
-      thread.projectId === project.id &&
-      thread.sectionId === section.id;
-    if (source.threadId) {
-      // An unavailable live owner must not be replaced by a local chat or title match.
-      if (box.project) return source;
-      const thread = threads.get(
-        scopedThreadKey(scopeThreadRef(project.environmentId, ThreadId.make(source.threadId))),
-      );
-      return thread && matches(thread)
-        ? { ...source, link: scopeThreadRef(thread.environmentId, thread.id), thread }
-        : source;
-    }
-    const saved = state.chats[source.id];
+      ? project.sections?.find((entry) => entry.id === box.sectionId)
+      : matchTriageSection(project.sections ?? [], triageTarget(box, point));
+    if (saved.projectId && saved.projectId !== project.id) return undefined;
     if (
-      saved &&
-      saved.environmentId === project.environmentId &&
-      saved.sectionName === section.name
-    ) {
-      const thread = threads.get(scopedThreadKey(saved));
-      if (!thread || matches(thread)) return { ...source, link: saved, thread };
+      saved.sectionId !== undefined
+        ? saved.sectionId !== (section?.id ?? "")
+        : saved.sectionName !== section?.name
+    )
+      return undefined;
+    const thread = threads.get(scopedThreadKey(saved));
+    if (!thread) {
+      // Bridge the short gap between launch confirmation and the first shell update.
+      return saved.started &&
+        triageDay(saved.started) === triageDay(now) &&
+        now - saved.started < 60_000 &&
+        !host.threads?.some(
+          (t) => t.environmentId === saved.environmentId && t.id === saved.threadId,
+        )
+        ? saved
+        : undefined;
     }
-    return box.project
-      ? source
-      : { ...source, duplicate: exactMatch(source.text, [...threads.values()].filter(matches)) };
+    return thread.projectId === project.id &&
+      (thread.sectionId ?? "") === (section?.id ?? "") &&
+      eligible(thread, project)
+      ? saved
+      : undefined;
+  }
+  function eligible(thread: EnvironmentThreadShell, project: EnvironmentProject) {
+    return (
+      todayChat(thread, now) &&
+      !isSectionHelperThread(thread) &&
+      !isOtisWorkThread(thread, [project]) &&
+      !effectiveSnoozed(thread, { now: new Date(now).toISOString() })
+    );
+  }
+  const inferred = new Map<string, Point | null>();
+  function resolvePoint(box: TriageBox, source: Point): Point {
+    if (source.link || source.chatOnly) return source;
+    const saved = savedChat(box, source);
+    if (saved) return { ...source, link: saved, thread: threads.get(scopedThreadKey(saved)) };
+    if (source.titleMatch) {
+      const { thread } = source.titleMatch;
+      const key = scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
+      inferred.set(key, inferred.has(key) ? null : source);
+      return source;
+    }
+    // Live rows are matched only against the visible shells in their own environment.
+    const project = host.project;
+    if (box.project || !project) return source;
+    const section = matchTriageSection(project.sections ?? [], triageTarget(box, source));
+    if (!section) return source;
+    const candidates = [...threads.values()].filter(
+      (t) =>
+        t.environmentId === project.environmentId &&
+        t.projectId === project.id &&
+        t.sectionId === section.id &&
+        eligible(t, project),
+    );
+    const thread = source.threadId
+      ? candidates.find((t) => t.id === source.threadId)
+      : exactMatch(source.text, candidates, now);
+    if (!thread) return source;
+    const link = scopeThreadRef(thread.environmentId, thread.id);
+    if (source.threadId) return { ...source, thread, link };
+    const key = scopedThreadKey(link);
+    inferred.set(key, inferred.has(key) ? null : source);
+    return source;
   }
   const bound = new Set<string>();
   const resolved = new Map<Point, Point>();
   for (const tier of board.tiers)
     for (const box of tier.boxes) {
+      const cardChat = savedChat(box);
+      if (cardChat) inferred.set(scopedThreadKey(cardChat), null);
       for (const source of box.points) {
         const point = resolvePoint(box, source);
         resolved.set(source, point);
         if (point.link && !point.chatOnly && !point.done) bound.add(scopedThreadKey(point.link));
       }
     }
+  for (const [key, source] of inferred) {
+    if (!source || bound.has(key)) continue;
+    bound.add(key);
+    const thread = source.titleMatch?.thread ?? threads.get(key)!;
+    resolved.set(source, {
+      ...source,
+      thread,
+      unread: source.titleMatch?.unread,
+      link: scopeThreadRef(thread.environmentId, thread.id),
+    });
+  }
   const boxes: RankedBox[] = [];
   for (const tier of board.tiers)
     for (const box of tier.boxes) {
@@ -336,7 +406,7 @@ function prepareBoard(board: Board, host: Host, state: typeof State.Type, now: n
       ? comparePriority(a.open[0].rank, b.open[0].rank)
       : Number(!!b.open.length) - Number(!!a.open.length),
   );
-  return { boxes, threads };
+  return { boxes, threads, savedChat };
 }
 
 function PointReview({ point, host }: { point: Point; host: Host }) {
@@ -415,15 +485,21 @@ const dueLabel = new Intl.DateTimeFormat("en-US", {
   minute: "2-digit",
 });
 
-export function OrlaTriageCard({ board, host, live = false, compact = false, limit }: BoardProps) {
+export function OrlaTriageCard({
+  board,
+  host,
+  live = false,
+  compact = false,
+  limit,
+  viewId,
+}: BoardProps) {
   const navigate = useNavigate();
   const now = Date.parse(useNowMinute() + ":00Z");
-  const [state, save] = useLocalStorage(
+  const storageKey =
     "t3code:orla-triage:v2:" +
-      JSON.stringify([host.environmentId, live ? "live" : host.project?.id, board.id]),
-    empty,
-    State,
-  );
+    JSON.stringify([host.environmentId, live ? "live" : host.project?.id, board.id]);
+  const recordCheck = useTriageUndo();
+  const [state, save] = useLocalStorage(storageKey, empty, State);
   const [jump, setJump] = useLocalStorage(
     "t3code:orla-triage:jump-to-chat:v1",
     false,
@@ -431,9 +507,11 @@ export function OrlaTriageCard({ board, host, live = false, compact = false, lim
   );
   const [draft, setDraft] = useState<Draft | null>(null);
   const [busy, setBusy] = useState(false);
-  const [details, setDetails] = useState<string | null>(null);
-  const [more, setMore] = useState<readonly string[]>([]);
-  const { boxes, threads } = prepareBoard(board, host, state, now);
+  const viewKey = JSON.stringify([storageKey, viewId, compact, limit]);
+  const scroll = useTriageScroll(live ? viewKey : undefined);
+  const [details, setDetails] = useTriageValue<string | null>(viewKey + ":details", null);
+  const [more, setMore] = useTriageValue<readonly string[]>(viewKey + ":more", []);
+  const { boxes, threads, savedChat } = prepareBoard(board, host, state, now);
   const done = boxes.flatMap((b) => b.settled);
   const total = boxes.reduce((n, b) => n + b.open.length + b.waiting.length + b.settled.length, 0);
   const waiting = boxes.reduce((n, b) => n + b.waiting.length, 0);
@@ -444,7 +522,13 @@ export function OrlaTriageCard({ board, host, live = false, compact = false, lim
   function open(ref: ScopedThreadRef) {
     void navigate({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(ref) });
   }
-  function mark(points: readonly Point[], value: "waiting" | "settled" | "open") {
+  function mark(
+    points: readonly RankedPoint[],
+    value: "waiting" | "settled" | "open",
+    card?: string,
+  ) {
+    type Mark = (typeof state.marks)[string];
+    const changes: { id: string; before: Mark | undefined; after: Mark }[] = [];
     const at = Date.now();
     save((previous) => {
       const marks = { ...previous.marks };
@@ -454,9 +538,35 @@ export function OrlaTriageCard({ board, host, live = false, compact = false, lim
         if (value === "open") {
           delete marks[p.id];
           delete bumps[p.id];
-        } else marks[p.id] = { state: value, at, revision: pointRevision(p) };
+        } else {
+          if (value === "settled" && p.rank.settled) continue;
+          const after = { state: value, at, revision: pointRevision(p) };
+          if (value === "settled") changes.push({ id: p.id, before: marks[p.id], after });
+          marks[p.id] = after;
+        }
       }
       return { ...previous, marks, bumps };
+    });
+    if (!changes.length) return;
+    recordCheck(card ? "Card checked off" : "Item checked off", () => {
+      let restored = false;
+      save((previous) => {
+        const marks = { ...previous.marks };
+        for (const { id, before, after } of changes) {
+          const current = marks[id];
+          if (
+            current?.state !== "settled" ||
+            current.at !== after.at ||
+            current.revision !== after.revision
+          )
+            continue;
+          if (before) marks[id] = before;
+          else delete marks[id];
+          restored = true;
+        }
+        return { ...previous, marks };
+      });
+      return restored;
     });
   }
   function toggleTray(id: string) {
@@ -484,7 +594,7 @@ export function OrlaTriageCard({ board, host, live = false, compact = false, lim
   function controls(box: RankedBox, point?: RankedPoint) {
     const name = point ? (point.label ?? point.text) : box.title;
     const project = box.project ?? host.project;
-    const ref = point?.link ?? (!point ? state.chats[box.id] : undefined);
+    const ref = point?.link ?? (!point ? savedChat(box) : undefined);
     const thread = ref ? (threads.get(scopedThreadKey(ref)) ?? point?.thread) : undefined;
     const status = point
       ? triageProgress(point)
@@ -500,7 +610,7 @@ export function OrlaTriageCard({ board, host, live = false, compact = false, lim
             title={thread?.title ?? name}
             onClick={() => open(ref)}
           >
-            {status && status + " · "}Open chat ↗
+            {status && status + " · "}Open in chat ↗
           </Button>
         ) : point ? (
           <span className={cn(pill, "text-muted-foreground")}>{status}</span>
@@ -551,8 +661,8 @@ export function OrlaTriageCard({ board, host, live = false, compact = false, lim
     const sections = project?.sections ?? [];
     const selected = sections.find((s) => s.id === current.sectionId);
     const context = point ? [point] : box.open.length ? box.open : box.waiting;
-    const ref = point?.link ?? (!point ? state.chats[key] : undefined);
-    const existing = ref ? (threads.get(scopedThreadKey(ref)) ?? point?.thread) : point?.duplicate;
+    const ref = point?.link ?? (!point ? savedChat(box) : undefined);
+    const existing = ref ? (threads.get(scopedThreadKey(ref)) ?? point?.thread) : undefined;
     const existingRef = existing ? scopeThreadRef(existing.environmentId, existing.id) : undefined;
     const reply = current.reply;
     const changed =
@@ -617,9 +727,18 @@ export function OrlaTriageCard({ board, host, live = false, compact = false, lim
           ...previous,
           bumps,
           chats:
-            point?.threadId || (reply && ref)
+            point?.link || reply || point?.chatOnly
               ? previous.chats
-              : { ...previous.chats, [key]: { ...link, sectionName } },
+              : {
+                  ...previous.chats,
+                  [key]: {
+                    ...link,
+                    sectionName,
+                    started: sentAt,
+                    projectId: project!.id,
+                    sectionId: current.sectionId,
+                  },
+                },
         };
       });
       setDraft(null);
@@ -782,6 +901,9 @@ export function OrlaTriageCard({ board, host, live = false, compact = false, lim
         </div>
         {!point.rank.settled && (
           <div className="flex flex-wrap gap-1 pl-6 text-xs">
+            {point.thread && !point.chatOnly && (
+              <span className="font-medium text-primary">{point.thread.title}</span>
+            )}
             {point.unread && <span className={cn(pill, tint.blue)}>Unread</span>}
             {point.status && point.status !== triageProgress(point) && (
               <span className="text-muted-foreground">{point.status}</span>
@@ -847,7 +969,7 @@ export function OrlaTriageCard({ board, host, live = false, compact = false, lim
               className="size-4 shrink-0 accent-success"
               checked={allDone}
               disabled={all.every((p) => p.done)}
-              onChange={(e) => mark(all, e.target.checked ? "settled" : "open")}
+              onChange={(e) => mark(all, e.target.checked ? "settled" : "open", box.title)}
             />
             {box.title}
           </label>
@@ -882,6 +1004,7 @@ export function OrlaTriageCard({ board, host, live = false, compact = false, lim
   const shown = limit ? boxes.filter((b) => b.open.length).slice(0, limit) : boxes;
   return (
     <section
+      ref={scroll}
       aria-label={board.title ?? "Triage"}
       className="@container/triage grid min-w-0 gap-3 text-sm text-foreground [overflow-wrap:anywhere]"
     >

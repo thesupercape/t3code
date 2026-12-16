@@ -78,6 +78,7 @@ export function TriageFeed({
         <OrlaTriageCard
           key={JSON.stringify([environmentId, section])}
           live
+          viewId={section?.sectionId}
           compact={compact}
           {...(top ? { limit: 3 } : {})}
           board={board}

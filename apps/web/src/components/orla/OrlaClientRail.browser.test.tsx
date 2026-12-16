@@ -88,7 +88,7 @@ it("renders the desktop right-hand rail, filters, expands a client drawer, jumps
   const askedPrompts: string[] = [];
   const openedThreads: ScopedThreadRef[] = [];
 
-  await using screen = await render(
+  const view = () => (
     <div className="relative flex h-[760px] w-[1200px]">
       <div className="flex-1 bg-background" />
       <OrlaClientRail
@@ -99,8 +99,9 @@ it("renders the desktop right-hand rail, filters, expands a client drawer, jumps
         onAskOrla={(prompt) => askedPrompts.push(prompt)}
         onOpenThread={(ref) => openedThreads.push(ref)}
       />
-    </div>,
+    </div>
   );
+  await using screen = await render(view());
 
   const rail = screen.container.querySelector('[data-orla-client-rail="docked"]');
   expect(rail).not.toBeNull();
@@ -154,13 +155,17 @@ it("renders the desktop right-hand rail, filters, expands a client drawer, jumps
   expect(openedThreads).toEqual([
     { environmentId: ENV, threadId: ThreadId.make("mcp:launch:ita") },
   ]);
+  await screen.rerender(<div>Chat</div>);
+  await screen.rerender(view());
+  await expect.element(filterInput).toHaveValue("ally");
+  await expect.element(screen.getByText("IT Ally November bank feed review")).toBeVisible();
 });
 
 it("collapses behind a clean purple toggle pill at phone width (Pixel 11 Pro) and opens on tap", async () => {
   await page.viewport(390, 844);
   const askedPrompts: string[] = [];
 
-  await using screen = await render(
+  const view = () => (
     <div className="relative flex h-[780px] w-[390px] overflow-hidden">
       <div className="flex-1 bg-background" />
       <OrlaClientRail
@@ -171,8 +176,9 @@ it("collapses behind a clean purple toggle pill at phone width (Pixel 11 Pro) an
         onAskOrla={(prompt) => askedPrompts.push(prompt)}
         onOpenThread={() => {}}
       />
-    </div>,
+    </div>
   );
+  await using screen = await render(view());
 
   // Docked rail is hidden on narrow/mobile screens; clean toggle pill is visible.
   expect(screen.container.querySelector('[data-orla-client-rail="docked"]')).toBeNull();
@@ -185,7 +191,10 @@ it("collapses behind a clean purple toggle pill at phone width (Pixel 11 Pro) an
   expect(screen.container.querySelector('[data-orla-client-rail="overlay"]')).not.toBeNull();
 
   await userEvent.click(screen.getByText("HT FALR"));
-  await expect.element(screen.getByText("Faler Roofing deposit check")).toBeInTheDocument();
+  await userEvent.click(screen.getByText("Faler Roofing deposit check"));
+  await screen.rerender(<div>Chat</div>);
+  await screen.rerender(view());
+  await expect.element(screen.getByText("Faler Roofing deposit check")).toBeVisible();
 
   await userEvent.click(screen.getByRole("button", { name: "Ask Orla about HT FALR" }));
   expect(askedPrompts).toEqual(["What's the latest on HT FALR (Faler Roofing)?"]);
