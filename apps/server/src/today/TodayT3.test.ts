@@ -15,7 +15,7 @@ import {
 } from "@t3tools/contracts";
 import { withClientAliases } from "./clientAliases.ts";
 import { readTodayCache, writeTodayCache } from "./TodayCache.ts";
-import { easternDay, plainResult, queuedWork, readT3, todayQuery } from "./TodayT3.ts";
+import { centralDay, plainResult, queuedWork, readT3, todayQuery } from "./TodayT3.ts";
 
 const mac = { name: "Mavis", environmentId: "environment", webOrigin: null };
 
@@ -51,9 +51,9 @@ describe("Today run status", () => {
     expect(queuedWork({ ...queued, busy: 1 }, now).detail).toContain("earlier request");
   });
 
-  it("uses the Eastern calendar day at the UTC date boundary", () => {
-    expect(easternDay(Date.parse("2026-12-06T04:30:00Z"))).toBe("2026-12-05");
-    expect(easternDay(Date.parse("2026-12-06T05:00:00Z"))).toBe("2026-12-06");
+  it("uses the Central calendar day at midnight", () => {
+    expect(centralDay(Date.parse("2026-12-06T05:59:59Z"))).toBe("2026-12-05");
+    expect(centralDay(Date.parse("2026-12-06T06:00:00Z"))).toBe("2026-12-06");
   });
 
   it("keeps a sentence from the result and handles missing written evidence", () => {
@@ -238,7 +238,7 @@ describe("Today schedules", () => {
       run("cancelled", "2026-12-07T01:20:00.000Z", "cancelled"),
       run("active", active, "running"),
       run("manual", "2026-12-06T22:00:00.000Z", "completed", "manual"),
-      run("yesterday", "2026-12-06T04:59:59.000Z", "completed"),
+      run("yesterday", "2026-12-06T05:59:59.000Z", "completed"),
     ];
     const continuation = {
       ...runs[1]!,
@@ -288,7 +288,7 @@ describe("Today schedules", () => {
       Date.parse(now),
       true,
     );
-    expect(result.dayProgress).toEqual({ done: 2, total: 7 });
+    expect(result.dayProgress).toEqual({ done: 2, total: 8 });
     expect(result.entries.find((entry) => entry.id === "completed")).toMatchObject({
       watchable: true,
       countsTowardDay: true,
@@ -314,10 +314,10 @@ describe("Today schedules", () => {
   });
 
   it.each([
-    ["2026-03-08T05:00:00Z", "2026-03-08T06:00:00Z", 22],
-    ["2026-11-01T04:00:00Z", "2026-11-01T05:00:00Z", 24],
+    ["2026-03-08T06:00:00Z", "2026-03-08T07:00:00Z", 22],
+    ["2026-11-01T05:00:00Z", "2026-11-01T06:00:00Z", 24],
   ])(
-    "counts hourly occurrences through the Eastern daylight-saving change at %s",
+    "counts hourly occurrences through the Central daylight-saving change at %s",
     async (now, nextAt, total) => {
       const { dayProgress } = await readT3(
         async () =>

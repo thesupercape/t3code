@@ -1,4 +1,4 @@
-/* oxlint-disable shadcn/no-unknown-classes -- These classes are defined in today.css. */
+/* oxlint-disable shadcn/no-unknown-classes, t3code/no-untranslated-copy -- Private English Today workspace styled in today.css. */
 import { Link } from "@tanstack/react-router";
 import { ArrowUpRightIcon, PlusIcon, XIcon } from "lucide-react";
 import type {
@@ -12,7 +12,7 @@ import { useState } from "react";
 import { isElectron } from "../../env";
 import { myClients } from "./todayPinnedClients";
 import { todayDragons } from "./todayDragons";
-import { chatHref, easternTime } from "./todayLogic";
+import { chatHref, centralTime } from "./todayLogic";
 
 const colors = [
   { color: "green", name: "Fine" },
@@ -144,7 +144,7 @@ export function MyClients({
       {pins.length ? (
         <ul className="today-pin-list">
           {pins.map((pin) => {
-            const last = pin.lastAt ? easternTime(pin.lastAt, now) : null;
+            const last = pin.lastAt ? centralTime(pin.lastAt, now) : null;
             const counts = [
               `${pin.waiting} waiting ${pin.waiting === 1 ? "chat" : "chats"}`,
               reviewUnavailable

@@ -273,6 +273,9 @@ function liveFixture(stack: DisposableStack) {
     makeThreadFixture({ id: ThreadId.make("ap"), title: "AP", sectionId: "ally" }),
     active,
   ];
+  const changeTriage = vi.fn(
+    async (_change: import("@t3tools/contracts").TriageChange) => "receipt",
+  );
   const row: TodayEntry = {
     id: "connect:loop:1",
     client: "IT Ally",
@@ -281,6 +284,8 @@ function liveFixture(stack: DisposableStack) {
     detail: "Missing hours",
     area: "working",
     triage: {
+      actionKey: "payroll",
+      owner: "Christine",
       clientCode: "ITA",
       priority: "normal",
       threadId: "pay",
@@ -330,6 +335,7 @@ function liveFixture(stack: DisposableStack) {
           project,
           threads,
           answers,
+          changeTriage,
           activeModel: shell.modelSelection,
           settings: DEFAULT_SERVER_SETTINGS,
           available: true,
@@ -338,7 +344,7 @@ function liveFixture(stack: DisposableStack) {
       />
     );
   };
-  return { view, send, row, key, threads, project };
+  return { view, send, row, key, threads, project, changeTriage };
 }
 
 it("keeps the exact live chat, queues the reply and promotes it above urgent items across remounts", async () => {
@@ -442,8 +448,20 @@ it("separates Waiting, wakes on a revised Connect item, surfaces the next point 
   await using screen = await render(view());
   const ally = screen.getByRole("article", { name: "HT ITA IT Ally" });
   await ally.getByRole("button", { name: "Waiting · Check missing pay" }).click();
+  await ally.getByLabelText("Remind me").fill("2099-12-15");
+  await ally.getByRole("button", { name: "Save waiting" }).click();
+  await screen.rerender(
+    view({
+      triage: {
+        ...row.triage!,
+        owner: "Client contact",
+        waitingOn: "Client",
+        remind: "2099-12-15",
+      },
+    }),
+  );
   await expect.element(ally.getByRole("button", { name: "Waiting (1)" })).toBeVisible();
-  await expect.element(ally.getByRole("checkbox").nth(1)).toHaveAccessibleName("AP");
+  await expect.element(ally.getByRole("checkbox", { name: "AP" })).not.toBeInTheDocument();
   await expect.element(ally.getByText(/Settled \(/)).not.toBeInTheDocument();
   await screen.rerender(
     view({ status: "Client replied", triage: { ...row.triage!, revision: "2" } }),
@@ -577,10 +595,10 @@ it("removes the undo button after ten seconds without reopening the item", async
   await expect.element(screen.getByText("1/2 settled")).toBeVisible();
 });
 
-it("launches fresh in the right section for an older owner, even when that chat was updated today", async () => {
+it("keeps the verified owner after Central midnight and drops an archived chat", async () => {
   using stack = new DisposableStack();
   using _toast = vi.spyOn(toastManager, "add").mockReturnValue("test");
-  const { view, threads, send, key, row } = liveFixture(stack);
+  const { view, threads } = liveFixture(stack);
   threads[1] = {
     ...threads[1]!,
     title: "12/15 Missing payroll",
@@ -589,15 +607,63 @@ it("launches fresh in the right section for an older owner, even when that chat 
   };
   await using screen = await render(view());
   const ally = screen.getByRole("article", { name: "HT ITA IT Ally" });
-  await expect
-    .element(ally.getByRole("button", { name: "Message agent about Check missing pay" }))
-    .not.toBeInTheDocument();
-  await ally.getByRole("button", { name: "Start chat for Check missing pay" }).click();
-  await ally.getByRole("button", { name: "Launch chat" }).click();
-  const launch = send.mock.calls[0]![0].input;
-  expect(launch.threadId).not.toBe("pay");
-  expect(launch.bootstrap?.createThread?.sectionId).toBe("ally");
-  expect(JSON.parse(localStorage.getItem(key)!).chats[row.id].threadId).toBe(launch.threadId);
+  const message = ally.getByRole("button", { name: "Message agent about Check missing pay" });
+  await expect.element(message).toBeVisible();
+  threads[1] = { ...threads[1]!, archivedAt: "2026-12-16T15:10:00Z" };
+  await screen.rerender(view());
+  await expect.element(message).not.toBeInTheDocument();
+});
+
+it("confirms a client check, saves Waiting and undoes both on Connect", async () => {
+  using stack = new DisposableStack();
+  const { view, changeTriage } = liveFixture(stack);
+  await using screen = await render(view({ nextAt: "2026-12-15" }));
+  const ally = screen.getByRole("article", { name: "HT ITA IT Ally" });
+  await expect.element(ally.getByText("Due Dec 15", { exact: true })).toBeVisible();
+  await ally.getByRole("checkbox", { name: /Close Connect/ }).click();
+  expect(changeTriage).not.toHaveBeenCalled();
+  await ally.getByRole("button", { name: "Confirm close" }).click();
+  expect(changeTriage).toHaveBeenCalledWith({ action: "settle", keys: ["payroll"] });
+  await userEvent.keyboard("{Meta>}z{/Meta}");
+  expect(changeTriage).toHaveBeenLastCalledWith({ action: "undo", token: "receipt" });
+  await ally.getByRole("button", { name: "Waiting · Check missing pay" }).click();
+  await ally.getByRole("combobox").selectOptions("Vendor");
+  await ally.getByLabelText("Remind me").fill("2099-01-08");
+  await ally.getByRole("button", { name: "Save waiting" }).click();
+  expect(changeTriage).toHaveBeenLastCalledWith({
+    action: "wait",
+    keys: ["payroll"],
+    who: "Vendor",
+    date: "2099-01-08",
+  });
+  await userEvent.keyboard("{Meta>}z{/Meta}");
+  expect(changeTriage).toHaveBeenLastCalledWith({ action: "undo", token: "receipt" });
+});
+
+it("summarizes bulk review once and excludes routines", () => {
+  using stack = new DisposableStack();
+  const { row, project } = liveFixture(stack);
+  const { triage: _triage, ...plain } = row;
+  const board = liveTriageBoard({
+    primary: environmentId,
+    projects: [project],
+    threads: [],
+    visits: {},
+    now: Date.parse("2026-12-16"),
+    rows: [
+      { ...plain, id: "schedule:job" },
+      ...Array.from({ length: 192 }, (_, i) => ({
+        ...plain,
+        id: "review:" + i,
+        review: { id: String(i), version: "v", facts: [], choices: [] },
+      })),
+      { ...row, title: "Sales tax due Dec 23" },
+    ],
+  });
+  const points = board.tiers.flatMap((t) => t.boxes.flatMap((b) => b.points));
+  expect(points).toHaveLength(2);
+  expect(points[0]?.due).toBe("2026-12-23");
+  expect(points[1]?.text).toBe("192 transactions to review in Dragon Review");
 });
 
 it("returns from a linked chat to the same scroll position and open details", async () => {
@@ -638,7 +704,7 @@ it("undoes a newer check on an unmounted board before the visible board", async 
   await screen.rerender(original.view);
   await userEvent.keyboard("{Meta>}z{/Meta}");
   await expect.element(screen.getByText("1/2 settled")).toBeVisible();
-  expect(JSON.parse(localStorage.getItem(live.key)!).marks).toEqual({});
+  expect(live.changeTriage).toHaveBeenLastCalledWith({ action: "undo", token: "receipt" });
 });
 
 it("refuses two loops sharing a title and recovers a verified source with missing client metadata", () => {
@@ -765,35 +831,20 @@ it("expands Done, restores the search and sends only to the same chat", async ()
   expect(toast).toHaveBeenCalledWith(expect.objectContaining({ title: "Question sent" }));
 });
 
-it("keeps a finished agent in Done without checking off the task or redirecting a draft", async () => {
+it("keeps an open task out of Done when an agent finishes", async () => {
   using stack = new DisposableStack();
-  const { view, send, threads, row } = liveFixture(stack);
-  const chat = makeThreadFixture({
+  const { view, threads } = liveFixture(stack);
+  threads[1] = makeThreadFixture({
     id: ThreadId.make("pay"),
     sectionId: "ally",
-    title: "12/16 Missing payroll",
-    createdAt: "2026-12-16T16:00:00Z",
-    latestUserMessageAt: "2026-12-16T17:00:00Z",
+    settledOverride: "settled",
   });
-  threads[1] = { ...chat, settledOverride: "settled" };
   await using screen = await render(view({}, [handoff]));
-  await screen.getByRole("button", { name: "Last worked on" }).click();
-  await expect.element(screen.getByRole("article").first()).toHaveAccessibleName("HT ITA IT Ally");
   await screen.getByRole("searchbox").fill("Check missing pay");
-  const item = screen.getByRole("article");
-  await item.getByRole("button", { name: "Done", exact: true }).click();
-  await expect.element(item.getByRole("checkbox")).not.toBeChecked();
-  await item.getByRole("button", { name: "Waiting · Check missing pay" }).click();
-  await screen.getByRole("search").getByRole("button", { name: "Waiting" }).click();
-  await item.getByRole("button", { name: "Return to action · Check missing pay" }).click();
-  await expect.element(item).not.toBeInTheDocument();
   await screen.getByRole("search").getByRole("button", { name: "Done" }).click();
-  await item.getByRole("textbox").fill("Which week?");
-  threads.push({ ...threads[1]!, id: ThreadId.make("other") });
-  await screen.rerender(view({ triage: { ...row.triage!, threadId: "other" } }, [handoff]));
-  await expect.element(item.getByRole("button", { name: "Send question" })).toBeDisabled();
-  await expect.element(item.getByText(handoff.think)).not.toBeInTheDocument();
-  expect(send).not.toHaveBeenCalled();
+  await expect.element(screen.getByText("No matching items.")).toBeVisible();
+  await screen.getByRole("search").getByRole("button", { name: "Open" }).click();
+  await expect.element(screen.getByRole("article").getByRole("checkbox")).not.toBeChecked();
 });
 
 it("retains a verified launch over an older owner after completion and hides superseded answers", async () => {

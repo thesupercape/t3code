@@ -15,6 +15,7 @@ import {
 import {
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
+  type TriageChange,
   type TriageAnswer,
   type MessageId,
   type ModelSelection,
@@ -80,7 +81,6 @@ import {
   privateTriageChat,
   rankPoint,
   reviewBoundary,
-  todayChat,
   triageDay,
   triageProgress,
 } from "./liveTriage";
@@ -154,6 +154,7 @@ export function OrlaTriageCardGate({
 }
 
 interface Host {
+  changeTriage?: ((change: TriageChange) => Promise<string | null>) | undefined;
   answers?: readonly TriageAnswer[] | undefined;
   visits?: Readonly<Record<string, string>> | undefined;
   environmentId: EnvironmentId;
@@ -313,7 +314,6 @@ function prepareBoard(board: Board, host: Host, state: typeof State.Type, now: n
     if (!thread) {
       // Bridge the short gap between launch confirmation and the first shell update.
       return saved.started &&
-        triageDay(saved.started) === triageDay(now) &&
         now - saved.started < 60_000 &&
         !host.threads?.some(
           (t) => t.environmentId === saved.environmentId && t.id === saved.threadId,
@@ -323,13 +323,12 @@ function prepareBoard(board: Board, host: Host, state: typeof State.Type, now: n
     }
     return thread.projectId === project.id &&
       (thread.sectionId ?? "") === (section?.id ?? "") &&
-      eligible(thread, project, point?.done)
+      eligible(thread, project)
       ? ref
       : undefined;
   }
-  function eligible(thread: EnvironmentThreadShell, project: EnvironmentProject, finished = false) {
+  function eligible(thread: EnvironmentThreadShell, project: EnvironmentProject) {
     return (
-      (finished || todayChat(thread, now)) &&
       !isSectionHelperThread(thread) &&
       !isOtisWorkThread(thread, [project]) &&
       !effectiveSnoozed(thread, { now: new Date(now).toISOString() })
@@ -420,7 +419,7 @@ function prepareBoard(board: Board, host: Host, state: typeof State.Type, now: n
         const rank = rankPoint(
           point,
           tier.tone,
-          state.marks[point.id],
+          point.source || point.chatOnly ? undefined : state.marks[point.id],
           state.bumps[point.id] ?? 0,
           now,
         );
@@ -476,11 +475,7 @@ function prepareBoard(board: Board, host: Host, state: typeof State.Type, now: n
           worked,
           search,
           answer,
-          bucket: rank.waiting
-            ? "Waiting"
-            : rank.settled || triageProgress(point) === "Done"
-              ? "Done"
-              : "Open",
+          bucket: rank.waiting ? "Waiting" : rank.settled ? "Done" : "Open",
         });
       }
       if (!open.length && !waiting.length && !settled.length) continue;
@@ -512,7 +507,8 @@ function filterPoints(
       .map((point) => ({ box, point }));
   });
   if (filter.recent) results.sort((a, b) => b.point.worked - a.point.worked);
-  if (filter.recent && pinned) {
+  if (filter.due) results.sort((a, b) => a.point.rank.due - b.point.rank.due);
+  if ((filter.due || filter.recent) && pinned) {
     const index = results.findIndex((r) => r.point.id === pinned.id);
     if (index >= 0 && index !== pinned.index)
       results.splice(pinned.index, 0, ...results.splice(index, 1));
@@ -698,13 +694,18 @@ function PointReview({
       {point.review && <ReviewLink host={host} />}
       {(point.review || boundary === "Ready for your OK") && (
         <p className="text-xs">
-          Checking this item only updates your list. Give approval in the original request.
+          Checking closes the Connect follow-up. Give approval in the original request.
         </p>
       )}
     </div>
   );
 }
 
+const calendarLabel = new Intl.DateTimeFormat("en-US", {
+  timeZone: "America/Chicago",
+  month: "short",
+  day: "numeric",
+});
 const dueLabel = new Intl.DateTimeFormat("en-US", {
   timeZone: "America/Chicago",
   month: "short",
@@ -735,6 +736,11 @@ export function OrlaTriageCard({
     Schema.Boolean,
   );
   const [draft, setDraft] = useState<Draft | null>(null);
+  const [changing, setChanging] = useState(false);
+  const [hold, setHold] = useState<{ key: string; who: "Client" | "Vendor"; date: string } | null>(
+    null,
+  );
+  const [bulk, setBulk] = useState<{ box: string; keys: string[] } | null>(null);
   const [busy, setBusy] = useState(false);
   const viewKey = JSON.stringify([storageKey, viewId, compact, limit]);
   const scroll = useTriageScroll(live ? viewKey : undefined);
@@ -749,7 +755,11 @@ export function OrlaTriageCard({
   const searching =
     live &&
     !limit &&
-    (filter.status !== "All" || filter.query.trim() !== "" || !!filter.company || filter.recent);
+    (filter.status !== "All" ||
+      filter.query.trim() !== "" ||
+      !!filter.company ||
+      filter.recent ||
+      filter.due);
   const results = searching ? filterPoints(boxes, filter, pinned) : [];
   const clients = [...new Set(boxes.map((box) => box.clientLabel ?? box.title))].sort((a, b) =>
     a.localeCompare(b),
@@ -758,7 +768,7 @@ export function OrlaTriageCard({
     live && !limit ? (
       <TriageSearch
         filter={filter}
-        clients={clients}
+        clients={viewId ? [] : clients}
         update={(value) => {
           pin(null);
           updateFilter(value);
@@ -776,7 +786,7 @@ export function OrlaTriageCard({
     const show = details !== point.id;
     setDetails(show ? point.id : null);
     pin(
-      filter.recent && show
+      (filter.recent || filter.due) && show
         ? { id: point.id, index: results.findIndex((r) => r.point.id === point.id) }
         : null,
     );
@@ -787,14 +797,50 @@ export function OrlaTriageCard({
   function open(ref: ScopedThreadRef) {
     void navigate({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(ref) });
   }
+  async function changeConnect(change: TriageChange) {
+    if (!host.changeTriage) return;
+    setChanging(true);
+    let token: string | null;
+    try {
+      token = await host.changeTriage(change);
+    } catch {
+      token = null;
+    }
+    setChanging(false);
+    if (!token) {
+      toastManager.add({
+        type: "error",
+        title: "Couldn’t confirm the change. Refresh and check Connect.",
+      });
+      return;
+    }
+    if (change.action !== "undo") {
+      setHold(null);
+      setBulk(null);
+      recordCheck(
+        change.action === "settle" ? "Closed in Connect" : "Waiting updated in Connect",
+        () => {
+          void changeConnect({ action: "undo", token });
+          return true;
+        },
+      );
+    }
+  }
   function mark(
     points: readonly RankedPoint[],
     value: "waiting" | "settled" | "open",
+    at: number,
     card?: string,
   ) {
+    if (live) {
+      const keys = points.flatMap((p) => (p.actionKey ? [p.actionKey] : []));
+      if (keys.length && keys.length === points.length)
+        void changeConnect({ action: value === "settled" ? "settle" : "return", keys });
+      return;
+    }
     type Mark = (typeof state.marks)[string];
     const changes: { id: string; before: Mark | undefined; after: Mark }[] = [];
-    const at = Date.now();
+
     save((previous) => {
       const touches = { ...previous.touches };
       const marks = { ...previous.marks };
@@ -808,33 +854,36 @@ export function OrlaTriageCard({
         } else {
           if (value === "settled" && p.rank.settled) continue;
           const after = { state: value, at, revision: pointRevision(p) };
-          if (value === "settled") changes.push({ id: p.id, before: marks[p.id], after });
+          changes.push({ id: p.id, before: marks[p.id], after });
           marks[p.id] = after;
         }
       }
       return { ...previous, marks, bumps, touches };
     });
     if (!changes.length) return;
-    recordCheck(card ? "Card checked off" : "Item checked off", () => {
-      let restored = false;
-      save((previous) => {
-        const marks = { ...previous.marks };
-        for (const { id, before, after } of changes) {
-          const current = marks[id];
-          if (
-            current?.state !== "settled" ||
-            current.at !== after.at ||
-            current.revision !== after.revision
-          )
-            continue;
-          if (before) marks[id] = before;
-          else delete marks[id];
-          restored = true;
-        }
-        return { ...previous, marks };
-      });
-      return restored;
-    });
+    recordCheck(
+      value === "waiting" ? "Moved to Waiting" : card ? "Card checked off" : "Item checked off",
+      () => {
+        let restored = false;
+        save((previous) => {
+          const marks = { ...previous.marks };
+          for (const { id, before, after } of changes) {
+            const current = marks[id];
+            if (
+              current?.state !== after.state ||
+              current.at !== after.at ||
+              current.revision !== after.revision
+            )
+              continue;
+            if (before) marks[id] = before;
+            else delete marks[id];
+            restored = true;
+          }
+          return { ...previous, marks };
+        });
+        return restored;
+      },
+    );
   }
   function toggleTray(id: string) {
     save((prev) => ({
@@ -859,7 +908,44 @@ export function OrlaTriageCard({
   }
 
   function waitingControl(point: RankedPoint, name: string) {
-    if (point.done || point.rank.settled) return null;
+    if (point.done || point.rank.settled || (live && !point.actionKey)) return null;
+    if (live && point.actionKey && hold?.key === point.actionKey) {
+      const { who, date, key } = hold;
+      return (
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <label>
+            Waiting on{" "}
+            <select
+              value={who}
+              onChange={(e) =>
+                setHold({ ...hold, who: e.target.value === "Vendor" ? "Vendor" : "Client" })
+              }
+            >
+              <option>Client</option>
+              <option>Vendor</option>
+            </select>
+          </label>
+          <label>
+            Remind me{" "}
+            <input
+              type="date"
+              value={date}
+              min={triageDay(now)}
+              onChange={(e) => setHold({ ...hold, date: e.target.value })}
+            />
+          </label>
+          <Button
+            disabled={changing || !date || date < triageDay(now) || !host.changeTriage}
+            onClick={() => void changeConnect({ action: "wait", keys: [key], who, date })}
+          >
+            Save waiting
+          </Button>
+          <Button variant="ghost" onClick={() => setHold(null)}>
+            Cancel
+          </Button>
+        </div>
+      );
+    }
     return (
       <Button
         variant="ghost-muted"
@@ -867,7 +953,12 @@ export function OrlaTriageCard({
         title={point.rank.waiting ? "Return to action" : "Waiting on client or other"}
         aria-label={(point.rank.waiting ? "Return to action · " : "Waiting · ") + name}
         aria-pressed={point.rank.waiting}
-        onClick={() => mark([point], point.rank.waiting ? "open" : "waiting")}
+        disabled={live && (changing || !host.changeTriage)}
+        onClick={() =>
+          live && point.actionKey && !point.rank.waiting
+            ? setHold({ key: point.actionKey, who: "Client", date: "" })
+            : mark([point], point.rank.waiting ? "open" : "waiting", Date.now())
+        }
       >
         <Clock3Icon aria-hidden />
       </Button>
@@ -1171,7 +1262,7 @@ export function OrlaTriageCard({
 
   function row(box: RankedBox, point: RankedPoint) {
     const expanded = details === point.id;
-    const finished = point.bucket === "Done" || triageProgress(point) === "Done";
+    const finished = point.bucket === "Done";
     const fields = expanded ? reviewFields(point, finished) : [];
     const askOnly =
       expanded && !fields.length && point.link && !(draft?.key === point.id && !draft.reply);
@@ -1180,14 +1271,16 @@ export function OrlaTriageCard({
       <div key={point.id} className="min-w-0 border-t border-border/60 py-1.5">
         <div className="flex min-w-0 flex-wrap items-start justify-between gap-1">
           <div className="flex min-w-0 flex-1 basis-48 items-start gap-2 py-0.5">
-            <input
-              className="mt-0.5 size-4 shrink-0 cursor-pointer accent-success"
-              type="checkbox"
-              aria-label={name}
-              disabled={point.done}
-              checked={point.rank.settled}
-              onChange={(e) => mark([point], e.target.checked ? "settled" : "open")}
-            />
+            {(!live || point.actionKey || point.done) && (
+              <input
+                className="mt-0.5 size-4 shrink-0 cursor-pointer accent-success"
+                type="checkbox"
+                aria-label={name}
+                disabled={point.done || (live && (changing || !host.changeTriage))}
+                checked={point.rank.settled}
+                onChange={(e) => mark([point], e.target.checked ? "settled" : "open", Date.now())}
+              />
+            )}
             <button
               type="button"
               aria-expanded={expanded}
@@ -1232,13 +1325,23 @@ export function OrlaTriageCard({
             {point.thread && !point.chatOnly && (
               <span className="font-medium text-primary">{point.thread.title}</span>
             )}
+            {point.owner === "Client contact" && (
+              <strong>
+                {point.rank.followUp ? "Follow up · " : "Waiting on "}
+                {point.waitingOn || "Client"}
+                {point.remind ? " · " + point.remind : ""}
+              </strong>
+            )}
             {point.unread && <span className={cn(pill, tint.blue)}>Unread</span>}
             {point.status && point.status !== triageProgress(point) && (
               <span className="text-muted-foreground">{point.status}</span>
             )}
             {Number.isFinite(point.rank.due) && (
               <span className={cn(pill, tint[point.rank.tone])}>
-                Due {dueLabel.format(point.rank.due)} CT
+                Due{" "}
+                {point.due?.length === 10
+                  ? calendarLabel.format(point.rank.due)
+                  : dueLabel.format(point.rank.due) + " CT"}
               </span>
             )}
           </div>
@@ -1263,6 +1366,11 @@ export function OrlaTriageCard({
   function renderBox(box: RankedBox) {
     const { open: remaining, settled, waiting: held } = box;
     const all = [...remaining, ...held, ...settled];
+    const keys = [...remaining, ...held].flatMap((p) => (p.actionKey ? [p.actionKey] : [])).sort();
+    const codes = new Set(
+      [...remaining, ...held].filter((p) => p.actionKey).map((p) => p.clientCode),
+    );
+    const verified = !!box.sectionId && codes.size === 1 && !![...codes][0];
     const allDone = !remaining.length && !held.length;
     const showAll = more.includes(box.id) || !live;
     const visible = showAll
@@ -1302,16 +1410,23 @@ export function OrlaTriageCard({
         )}
       >
         <div className="mb-1 flex min-w-0 flex-wrap items-center gap-1.5">
-          <label className="mr-auto flex min-w-0 cursor-pointer items-center gap-2 font-semibold">
-            <input
-              type="checkbox"
-              className="size-4 shrink-0 accent-success"
-              checked={allDone}
-              disabled={all.every((p) => p.done)}
-              onChange={(e) => mark(all, e.target.checked ? "settled" : "open", box.title)}
-            />
+          <div className="mr-auto flex min-w-0 items-center gap-2 font-semibold">
+            {(!live || (verified && !!keys.length)) && (
+              <input
+                aria-label={live ? "Close Connect items for " + box.title : box.title}
+                type="checkbox"
+                className="size-4 shrink-0 accent-success"
+                checked={allDone}
+                disabled={live ? changing || !host.changeTriage : all.every((p) => p.done)}
+                onChange={(e) =>
+                  live
+                    ? setBulk({ box: box.id, keys })
+                    : mark(all, e.target.checked ? "settled" : "open", Date.now(), box.title)
+                }
+              />
+            )}
             {box.title}
-          </label>
+          </div>
           {box.badges.map((badge) => (
             <span key={badge.label} className={cn(pill, tint[badge.tone])}>
               {badge.label}
@@ -1324,6 +1439,25 @@ export function OrlaTriageCard({
           )}
           {controls(box)}
         </div>
+        {bulk?.box === box.id && (
+          <div role="group" className="flex flex-wrap items-center gap-2 rounded-lg border p-2">
+            Close {bulk.keys.length} Connect {bulk.keys.length === 1 ? "item" : "items"} for{" "}
+            {box.title}, including hidden and waiting items? This gives no approval.
+            {JSON.stringify(keys) === JSON.stringify(bulk.keys) ? (
+              <Button
+                disabled={changing || !host.changeTriage}
+                onClick={() => void changeConnect({ action: "settle", keys })}
+              >
+                Confirm close
+              </Button>
+            ) : (
+              <span>The list changed. Check again.</span>
+            )}
+            <Button variant="ghost" onClick={() => setBulk(null)}>
+              Cancel
+            </Button>
+          </div>
+        )}
         {editor(box)}
         {box.body && (
           <div className="my-2 whitespace-pre-wrap text-muted-foreground">{box.body}</div>
@@ -1388,7 +1522,9 @@ export function OrlaTriageCard({
         <>
           <div className="grid min-w-0 grid-cols-3 gap-1.5">
             {board.tiers.map((tier) => {
-              const left = boxes.filter((b) => b.open.length && b.tone === tier.tone).length;
+              const left = live
+                ? boxes.flatMap((b) => b.open).filter((p) => p.rank.tone === tier.tone).length
+                : boxes.filter((b) => b.open.length && b.tone === tier.tone).length;
               return (
                 <div
                   key={tier.tone}
@@ -1404,7 +1540,11 @@ export function OrlaTriageCard({
                       : tier.label}
                   </div>
                   <div className="mt-1 font-semibold tabular-nums">
-                    {left ? left + " left" : live ? "0 left" : "All done!"}
+                    {live
+                      ? left + (left === 1 ? " item" : " items")
+                      : left
+                        ? left + " left"
+                        : "All done!"}
                   </div>
                   {tier.summarySub && <div className="text-xs">{tier.summarySub}</div>}
                 </div>
@@ -1419,7 +1559,8 @@ export function OrlaTriageCard({
             )}
             {live && <strong>Settled today · {settledToday}</strong>}
             <span className={cn(pill, green)}>
-              {done.length} of {total} {total === 1 ? "step" : "steps"} settled
+              {done.length} of {total}{" "}
+              {live ? (total === 1 ? "item" : "items") : total === 1 ? "step" : "steps"} settled
             </span>
             {waiting > 0 && <span className={cn(pill, tint.neutral)}>{waiting} waiting</span>}
             {!live && (

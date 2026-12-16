@@ -8,7 +8,7 @@ import { emptyEntry, execute } from "./TodayT3.ts";
 // Review.page also includes private history and opens a writable database. Read just
 // the saved identities and sibling revisions, never start the review service.
 const projection = `
-import json, sys
+import json, sys, re
 from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
@@ -52,7 +52,8 @@ for r in rows:
     rec = r['record']
     outcome = ('proved_done' if r['status']=='proved_done' else
                'not_needed' if dismissed else 'answered' if rec['answered'] else '')
-    row = dict(id='loop:'+r['id'], client=r['client_name'] or r['client_code'], clientCode=r['client_code'],
+    wait = re.match(r'^Triage: Waiting on (Client|Vendor) until ([0-9-]{10})$',r['summary'],re.M) if r['owner']=='Client contact' else None
+    row = dict(readOnly=bool(rec.get('read_only')),owner=r['owner'], waitingOn=wait[1] if wait else '', remind=wait[2] if wait else '', id='loop:'+r['id'], client=r['client_name'] or r['client_code'], clientCode=r['client_code'],
         title=review.masked(r['title']), status=rec['label'] or r['status'].replace('_',' '),
         priority=r['priority'], at=r['updated_at'], due=r['due_at'], threadId=r['owner_thread_id'],
         cadence=cadences.get(r['client_id'], ''),
@@ -152,6 +153,10 @@ const rowSchema = Schema.Struct({
   status: Schema.String,
   detail: Schema.String,
   needs: Schema.Boolean,
+  readOnly: Schema.optionalKey(Schema.Boolean),
+  owner: optionalText,
+  waitingOn: optionalText,
+  remind: optionalText,
   assignedElsewhere: Schema.optionalKey(Schema.Boolean),
   outcome: Schema.optionalKey(Schema.Literals(["", "proved_done", "not_needed", "answered"])),
   private: Schema.optionalKey(Schema.Boolean),
@@ -237,12 +242,24 @@ function connectEntries(output: string) {
     const at = stamp(row.at);
     // A new reply is urgent, but only an actual decision belongs on Christine's list.
     const assignedElsewhere = row.assignedElsewhere && !prompts.has(row) && !row.outcome;
+    const loop = row.loopId || row.id;
+    const actionable =
+      at &&
+      !row.readOnly &&
+      !row.outcome &&
+      loop.startsWith("loop:") &&
+      decisions.filter((d) => d.loopId === loop).length <= 1;
     entries.push({
       ...emptyEntry,
       id: "connect:" + opaque(row.id),
       client: plain(row.client),
       title: plain(row.title) || "Check this item in Connect",
-      status: reply && !row.outcome ? "Client replied" : plain(row.status),
+      status:
+        reply &&
+        !row.outcome &&
+        (row.owner !== "Client contact" || Date.parse(reply) > Date.parse(at ?? ""))
+          ? "Client replied"
+          : plain(row.status),
       detail: plain(row.detail),
       area: row.outcome ? "done" : !assignedElsewhere && (row.needs || reply) ? "needs" : "working",
       nextAction: unchecked,
@@ -251,6 +268,19 @@ function connectEntries(output: string) {
       machine: "Mavis",
       destination: "Connect",
       triage: {
+        ...(actionable
+          ? {
+              actionKey:
+                opaque(loop + "@" + at) +
+                "." +
+                opaque(row.revision ?? "") +
+                "." +
+                opaque(reply ?? ""),
+            }
+          : {}),
+        owner: plain(row.owner),
+        waitingOn: plain(row.waitingOn),
+        remind: plain(row.remind),
         ...(row.outcome ? { outcome: row.outcome } : {}),
         ...(assignedElsewhere ? { assignedElsewhere: true } : {}),
         clientCode: plain(row.clientCode),

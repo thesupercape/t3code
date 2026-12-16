@@ -7,7 +7,7 @@ import type {
 import { sortProjectSections } from "../sidebar/projectSections.logic";
 import type { WaitingOnYouEntry } from "../sidebar/waitingOnYou.logic";
 
-const zone = "America/New_York";
+const zone = "America/Chicago";
 const dayMs = 86_400_000;
 const dayKey = new Intl.DateTimeFormat("en-CA", { timeZone: zone });
 export const todayDay = (now: number) => dayKey.format(now);
@@ -30,7 +30,7 @@ export const todayHeadingDate = new Intl.DateTimeFormat("en-US", {
   day: "numeric",
 });
 
-export function easternTime(value: string, now: number) {
+export function centralTime(value: string, now: number) {
   const at = Date.parse(value);
   if (!Number.isFinite(at)) return null;
   const day = dayKey.format(at);
@@ -197,7 +197,7 @@ export function workingTimeline(groups: readonly Group[], now: number) {
     timelineLabels.map((label) => [label, [] as { row: TodayEntry; clientName: string }[]]),
   );
   const today = dayKey.format(now);
-  // Compare Eastern calendar days, so the cutoff stays put through a clock change.
+  // Compare Central calendar days, so the cutoff stays put through a clock change.
   const weekEnd = new Date(Date.parse(today) + 7 * dayMs).toISOString().slice(0, 10);
   for (const group of groups) {
     for (const row of group.rows) {

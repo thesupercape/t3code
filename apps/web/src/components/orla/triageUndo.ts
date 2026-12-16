@@ -51,13 +51,18 @@ export function useTriageUndo() {
     histories.set(view, history);
     const { stack, undo, onKey } = history;
     view.addEventListener("keydown", onKey);
+    let dismissed = false;
     const check: Check = {
       restore,
       dismiss() {
+        if (dismissed) return;
+        dismissed = true;
         view.clearTimeout(timer);
         bottomToastManager.close(id);
       },
     };
+    // Keep the latest action visible and older actions available to keyboard undo.
+    stack.at(-1)?.dismiss();
     const id = bottomToastManager.add({
       type: "success",
       title,

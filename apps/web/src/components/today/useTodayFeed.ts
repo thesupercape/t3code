@@ -59,6 +59,10 @@ const openReview = createEnvironmentRpcCommand(connectionAtomRuntime, {
   tag: WS_METHODS.todayOpenReview,
 });
 
+const triage = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "today-change-triage",
+  tag: WS_METHODS.todayChangeTriage,
+});
 const setPreferences = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "today-set-preferences",
   tag: WS_METHODS.todaySetPreferences,
@@ -81,6 +85,8 @@ export function useTodayFeed(): TodayPageProps {
   const cacheEnvId = primary ?? readLastTodayEnvironmentId();
   const canOpenReview = useAtomValue(openReview.permissionAtom(primary));
   const open = useAtomCommand(openReview);
+  const canChange = useAtomValue(triage.permissionAtom(primary));
+  const change = useAtomCommand(triage);
   const canSetPreferences = useAtomValue(setPreferences.permissionAtom(primary));
   const save = useAtomCommand(setPreferences);
   const [saved, setSaved] = useState<ReadonlyMap<string, SavedToday>>(() => new Map());
@@ -186,6 +192,19 @@ export function useTodayFeed(): TodayPageProps {
     refreshing,
     updatedAt,
     liveReady: hasLiveSnapshot,
+    ...(primary &&
+    hasLiveSnapshot &&
+    !query.error &&
+    canChange &&
+    connected.has(primary) &&
+    !unavailable.has("Connect")
+      ? {
+          changeTriage: async (input: import("@t3tools/contracts").TriageChange) => {
+            const result = await change({ environmentId: primary, input });
+            return result._tag === "Success" ? result.value : null;
+          },
+        }
+      : {}),
     now,
     progress: mergedProgress,
     ...(canSetPreferences && primary && connected.has(primary)

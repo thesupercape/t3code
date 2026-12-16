@@ -2,8 +2,8 @@ import { describe, expect, it } from "@effect/vitest";
 import { reviewSnapshot } from "./TodayReview.ts";
 
 const now = Date.parse("2026-12-06T16:00:00.000Z");
-const before = "2026-12-06T04:59:59.000Z";
-const after = "2026-12-06T05:00:00.000Z";
+const before = "2026-12-06T05:59:59.000Z";
+const after = "2026-12-06T06:00:00.000Z";
 const later = "2026-12-06T15:00:00.000Z";
 
 const card = (id: string, client = "New Hope") => ({
@@ -22,7 +22,7 @@ const answer = (id: string, saved: string, choice: string, at = saved) => ({
 });
 
 describe("Today review progress", () => {
-  it("counts distinct answers to the Eastern baseline and preserves completion time across revisions", () => {
+  it("counts distinct answers to the Central baseline and preserves completion time across revisions", () => {
     const firstSaved = answer("revised", after, "accept", before);
     const newRevision = answer("revised", later, "mine");
     const priorDay = answer("yesterday", before, "accept");

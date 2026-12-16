@@ -1,5 +1,6 @@
 import {
   ConnectClientDirectory,
+  TriageChange,
   TodayPreferencesChange,
   TodayPreferencesResult,
   TodaySnapshot,
@@ -676,6 +677,7 @@ export const WS_METHODS = {
   todayView: "today.view",
   todayClientDirectory: "today.clientDirectory",
   todayOpenReview: "today.openReview",
+  todayChangeTriage: "today.changeTriage",
   todaySetPreferences: "today.setPreferences",
   sectionNeedsView: "sectionNeeds.view",
   spokenRoom: "spoken.room",
@@ -2879,6 +2881,10 @@ export const WsRpcGroup = RpcGroup.make(
     payload: Schema.Struct({}),
     success: TodaySnapshot,
     stream: true,
+  }),
+  Rpc.make(WS_METHODS.todayChangeTriage, {
+    payload: TriageChange,
+    success: Schema.NullOr(Schema.String),
   }),
   Rpc.make(WS_METHODS.todaySetPreferences, {
     payload: TodayPreferencesChange,

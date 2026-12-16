@@ -6,6 +6,7 @@ import {
   ConnectClientDirectory,
   isMavisLocalHostname,
   MAVIS_T3_ORIGIN,
+  type TriageChange,
   type TodayClient,
   type TodayCollection,
   type TodayPreferences,
@@ -34,9 +35,10 @@ import {
   type DragonWork,
 } from "./TodayDragonCollection.ts";
 import { readDragonDesk, type DragonReceipt } from "./TodayDragonWork.ts";
+import { writeTriage } from "./TodayTriageWrite.ts";
 import { readConnectTriage } from "./TodayConnect.ts";
 import { readReview } from "./TodayReview.ts";
-import { easternDay, execute, readT3, todayQuery } from "./TodayT3.ts";
+import { centralDay, execute, readT3, todayQuery } from "./TodayT3.ts";
 
 const MILLIE = "https://millies-macbook-pro.taila26515.ts.net";
 const MIN_SOURCE_REFRESH_AGE_MS = 15_000;
@@ -59,6 +61,7 @@ type EntrySourceKey = CachedSourceKey;
 type AllSourceKey = EntrySourceKey | "dragonDesk" | "preferences";
 
 interface SourceSlot<T> {
+  generation?: number;
   value: T | null;
   failed: boolean;
   at: number;
@@ -125,7 +128,7 @@ function createStore(day: string): TodayHomeStore {
 }
 
 function getStore(dbPath: string, now: number): TodayHomeStore {
-  const day = easternDay(now);
+  const day = centralDay(now);
   let store = storesByDbPath.get(dbPath);
   if (!store || store.day !== day) {
     const existingListeners = store?.listeners ?? new Set<(snapshot: TodaySnapshot) => void>();
@@ -390,6 +393,9 @@ function buildComposedSnapshot(
           ? store.snapshot.entries
           : entries,
       unavailable: [...new Set(unavailable)],
+      ...(store.sources.connect.at && !store.sources.connect.failed
+        ? { connectAt: store.sources.connect.at }
+        : {}),
       clients: mergedClients,
       ...(triageAnswers ? { triageAnswers } : {}),
       ...(preferences ? { preferences } : {}),
@@ -445,21 +451,28 @@ function launchSource<T>(
 ): boolean {
   if (store.inFlight.has(key)) return false;
   if (!force && slot.at > 0 && now - slot.at < MIN_SOURCE_REFRESH_AGE_MS) return false;
+  const generation = slot.generation;
   store.inFlight.add(key);
   void run()
     .then(
       (value) => {
+        if (generation !== slot.generation) return;
         slot.value = value;
         slot.failed = false;
         slot.at = wallClockNow();
       },
       () => {
+        if (generation !== slot.generation) return;
         slot.failed = true;
         slot.at = wallClockNow();
       },
     )
     .finally(() => {
       store.inFlight.delete(key);
+      if (generation !== slot.generation) {
+        launchSource(store, config, mac, key, slot, wallClockNow(), true, run);
+        return;
+      }
       scheduleCompose(store, config, mac);
     });
   return true;
@@ -565,6 +578,54 @@ export const startTodayWarmup = Effect.fn("Today.startWarmup")(function* (config
   }).pipe(Effect.ignore);
   yield* Effect.forkScoped(warmOnce.pipe(Effect.repeat(EffectSchedule.spaced("45 seconds"))));
 });
+
+export function changeTodayTriage(
+  config: TodayConfig,
+  session: AuthenticatedSession,
+  change: TriageChange,
+) {
+  return Effect.promise(async () => {
+    if (!todayUser(session) || todayMachine() !== "Mavis" || !isLiveHome(config)) return null;
+    const store = getStore(config.dbPath, wallClockNow());
+    const slot = store.sources.connect;
+    if (change.action !== "undo") {
+      const current = new Set(slot.value?.entries.map((row) => row.triage?.actionKey));
+      if (
+        slot.failed ||
+        !slot.at ||
+        !change.keys.length ||
+        change.keys.length > 250 ||
+        change.keys.some((k) => !current.has(k))
+      )
+        return null;
+    }
+    try {
+      if (change.action !== "undo") {
+        // A reply can change outside the loop database without advancing updated_at.
+        // Re-read the visible decision and reply before the writer locks the loop version.
+        const fresh = await readConnectTriage();
+        const allowed = new Set(fresh.entries.map((entry) => entry.triage?.actionKey));
+        if (change.keys.some((key) => !allowed.has(key))) return null;
+      }
+      return await writeTriage(change);
+    } catch {
+      return null;
+    } finally {
+      // Invalidate an older projection even if the edit arrived during its read.
+      slot.generation = (slot.generation ?? 0) + 1;
+      launchSource(
+        store,
+        config,
+        "Mavis",
+        "connect",
+        slot,
+        wallClockNow(),
+        true,
+        readConnectTriage,
+      );
+    }
+  });
+}
 
 export function setTodayPreferences(
   config: ServerConfig["Service"],

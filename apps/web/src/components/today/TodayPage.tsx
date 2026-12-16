@@ -6,6 +6,7 @@ import { Button } from "../ui/button";
 import { Link } from "@tanstack/react-router";
 import { ArrowUpRightIcon, ChevronRightIcon } from "lucide-react";
 import type {
+  TriageChange,
   TodayDragon,
   TodayEntry,
   TodayPreferencesChange,
@@ -22,7 +23,7 @@ import { SidebarInset, useSidebarVisibility } from "../ui/sidebar";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
 import {
   chatHref,
-  easternTime,
+  centralTime,
   elapsedTime,
   formatFreshnessNote,
   groupBySidebar,
@@ -64,6 +65,7 @@ const areas = [
 ] as const;
 
 export type TodayPageProps = {
+  changeTriage?: (change: TriageChange) => Promise<string | null>;
   rows: readonly TodayEntry[];
   projects: readonly EnvironmentProject[];
   threads: readonly EnvironmentThreadShell[];
@@ -165,8 +167,8 @@ function Row({
     row.area === "done"
       ? `${rowClient?.trim() || client}: ${row.detail}. See ${row.destination.toLowerCase()}.`
       : row.detail;
-  const last = row.lastAt ? easternTime(row.lastAt, now) : null;
-  const next = row.nextAt ? easternTime(row.nextAt, now) : null;
+  const last = row.lastAt ? centralTime(row.lastAt, now) : null;
+  const next = row.nextAt ? centralTime(row.nextAt, now) : null;
   const timeline = row.area === "working";
   const decision = row.area === "needs";
   const run =
@@ -441,7 +443,7 @@ export function TodayPage(props: TodayPageProps) {
               </div>
               <p className="today-heading-meta">
                 {(showToday ? todayHeadingDate : triageHeading).format(props.now)}{" "}
-                <span aria-hidden>·</span> {showToday ? "Eastern time" : "Central time"}
+                <span aria-hidden>·</span> Central time
                 {freshness ? (
                   <>
                     {" "}
@@ -456,7 +458,7 @@ export function TodayPage(props: TodayPageProps) {
                   </>
                 ) : null}
               </p>
-              {dayProgress ? (
+              {showToday && dayProgress ? (
                 <div className="today-day-progress">
                   <Progress
                     label={`Today: ${dayProgress.done} of ${dayProgress.total} jobs done`}

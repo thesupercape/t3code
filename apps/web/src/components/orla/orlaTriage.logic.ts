@@ -31,6 +31,11 @@ export interface Point extends Target {
   cadence?: string | undefined;
   revision?: string | undefined;
   settledAt?: string | undefined;
+  actionKey?: string | undefined;
+  owner?: string | undefined;
+  waitingOn?: string | undefined;
+  remind?: string | undefined;
+  source?: boolean | undefined;
   assignedElsewhere?: boolean | undefined;
   needs?: boolean | undefined;
   done?: boolean | undefined;
