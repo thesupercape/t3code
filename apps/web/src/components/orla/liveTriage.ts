@@ -49,6 +49,8 @@ export function triageProgress(point: Point) {
   if (point.outcome === "answered" || (point.done && point.id.startsWith("review:")))
     return "Answered";
   if (point.outcome === "not_needed") return "Closed";
+  if (point.outcome === "proved_done") return "Done";
+  if (point.assignedElsewhere) return "Assigned";
   if (point.thread) {
     const status = classifyOrlaRailThread(point.thread);
     if (status.kind === "running") return "Working…";
@@ -68,6 +70,7 @@ export function reviewBoundary(point: Point) {
       return "Answered · Pending verify";
     return "Settled / FYI";
   }
+  if (point.assignedElsewhere) return "For your information";
   const words = [point.text, point.status, point.detail, point.unchecked, point.fix].join(" ");
   if (
     /\b(?:outlook drafts?|drafts? (?:in|ready|waiting|for)|review (?:in )?(?:qbo|quickbooks)|(?:qbo|quickbooks) (?:review|draft)|(?:check|open|verify|waiting) in (?:qbo|quickbooks))\b/i.test(
@@ -392,6 +395,7 @@ export function liveTriageBoard(input: {
         fact(/^(?:not checked yet|what.s left)\s*[·:]\s*/i) ||
         row.nextAction,
       facts,
+      assignedElsewhere: row.triage?.assignedElsewhere,
       needs: row.area === "needs",
       done: row.area === "done",
       settledAt: row.lastAt ?? undefined,

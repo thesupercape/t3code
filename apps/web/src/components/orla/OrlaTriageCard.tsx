@@ -608,7 +608,9 @@ function reviewFields(point: RankedPoint, finished: boolean) {
       value: answer
         ? answer.unchecked
         : (answerText(point.unchecked) ??
-          (finished ? undefined : point.thread?.source.pendingRuntimeRequest?.text)),
+          (finished || point.assignedElsewhere
+            ? undefined
+            : point.thread?.source.pendingRuntimeRequest?.text)),
     },
   ];
   return fields.filter((field) => answerText(field.value));
@@ -646,6 +648,7 @@ function PointReview({
   const latest = point.thread?.source.latestVisibleMessage;
   const update =
     !point.answer &&
+    !(point.assignedElsewhere && point.thread?.source.pendingRuntimeRequest) &&
     !point.rank.settled &&
     triageProgress(point) !== "Done" &&
     latest?.role === "assistant"

@@ -58,6 +58,8 @@ for r in rows:
         cadence=cadences.get(r['client_id'], ''),
         detail=review.masked(rec['changed']), unchecked=review.masked(rec['left']),
         needs=rec['needs_me'] or r['status']=='ready_for_signoff',
+        assignedElsewhere=(r['status']=='watching' and r.get('owner') in review.loops.OWNERS
+                           and r['owner']!='Christine'),
         outcome=outcome, private=is_private(r) or is_private(rec),
         replyAt=max((s['at'] for s in rec['sources'] if s['label']=='Latest reply'), default=''))
     loops[r['id']] = row
@@ -150,6 +152,7 @@ const rowSchema = Schema.Struct({
   status: Schema.String,
   detail: Schema.String,
   needs: Schema.Boolean,
+  assignedElsewhere: Schema.optionalKey(Schema.Boolean),
   outcome: Schema.optionalKey(Schema.Literals(["", "proved_done", "not_needed", "answered"])),
   private: Schema.optionalKey(Schema.Boolean),
   loopId: optionalText,
@@ -213,6 +216,7 @@ function connectEntries(output: string) {
   const covered = new Set(resolved);
   for (const decision of decisions) if (decision.loopId) covered.add(decision.loopId);
   const entries: TodayEntry[] = [];
+  const prompts = new Set(decisions);
   for (const row of [...decisions, ...loops.filter((loop) => !covered.has(loop.id))]) {
     if (
       row.private ||
@@ -231,6 +235,8 @@ function connectEntries(output: string) {
     const unchecked = plain(row.unchecked);
     const reply = stamp(row.replyAt);
     const at = stamp(row.at);
+    // A new reply is urgent, but only an actual decision belongs on Christine's list.
+    const assignedElsewhere = row.assignedElsewhere && !prompts.has(row) && !row.outcome;
     entries.push({
       ...emptyEntry,
       id: "connect:" + opaque(row.id),
@@ -238,7 +244,7 @@ function connectEntries(output: string) {
       title: plain(row.title) || "Check this item in Connect",
       status: reply && !row.outcome ? "Client replied" : plain(row.status),
       detail: plain(row.detail),
-      area: row.outcome ? "done" : row.needs || reply ? "needs" : "working",
+      area: row.outcome ? "done" : !assignedElsewhere && (row.needs || reply) ? "needs" : "working",
       nextAction: unchecked,
       nextAt: stamp(row.due),
       lastAt: at,
@@ -246,6 +252,7 @@ function connectEntries(output: string) {
       destination: "Connect",
       triage: {
         ...(row.outcome ? { outcome: row.outcome } : {}),
+        ...(assignedElsewhere ? { assignedElsewhere: true } : {}),
         clientCode: plain(row.clientCode),
         priority: plain(row.priority) || "normal",
         cadence: plain(row.cadence),

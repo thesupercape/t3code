@@ -5,19 +5,21 @@ import {
   DEFAULT_SERVER_SETTINGS,
   ORLA_THREAD_ID,
   RunId,
+  RuntimeRequestId,
   ThreadId,
   type TodayEntry,
   type TriageAnswer,
 } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 import * as Cause from "effect/Cause";
+import * as DateTime from "effect/DateTime";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import "../../index.css";
 import { flushSync } from "react-dom";
 import { fakeTimers, render } from "../../../test/render";
 import { OrlaTriageCard } from "./OrlaTriageCard";
-import { liveTriageBoard } from "./liveTriage";
+import { liveTriageBoard, reviewBoundary, triageProgress } from "./liveTriage";
 import { parseOrlaTriageBoard } from "./orlaTriage.logic";
 import { makeThreadFixture } from "../../test-fixtures";
 import ChatMarkdown from "../ChatMarkdown";
@@ -381,6 +383,57 @@ it("keeps the exact live chat, queues the reply and promotes it above urgent ite
   await ally.getByRole("textbox").fill("AP update");
   await userEvent.keyboard("{Enter}");
   expect(send.mock.calls[1]![0].input).toMatchObject({ threadId: "ap", dispatchMode: "auto" });
+});
+
+it("keeps the Connect owner and proof independent of a linked chat approval", async () => {
+  using stack = new DisposableStack();
+  const { row, project, threads, view } = liveFixture(stack);
+  const pending = {
+    ...threads[1]!,
+    hasPendingApprovals: true,
+    source: {
+      ...threads[1]!.source,
+      pendingRuntimeRequest: {
+        id: RuntimeRequestId.make("other-request"),
+        kind: "command" as const,
+        text: "Approve an unrelated action",
+        createdAt: DateTime.makeUnsafe("2026-12-16T16:00:00Z"),
+      },
+    },
+  };
+  threads[1] = pending;
+  const board = liveTriageBoard({
+    primary: environmentId,
+    projects: [project],
+    threads: [pending],
+    rows: [
+      { ...row, status: "Client replied", triage: { ...row.triage!, assignedElsewhere: true } },
+      {
+        ...row,
+        id: "connect:proved",
+        area: "done",
+        triage: { ...row.triage!, outcome: "proved_done" },
+      },
+    ],
+    visits: {},
+    now: Date.parse("2026-12-16T16:00:00Z"),
+  });
+  const points = board.tiers.flatMap((tier) => tier.boxes.flatMap((box) => box.points));
+  const assigned = points.find((point) => point.id === row.id)!;
+  expect(assigned.thread?.hasPendingApprovals).toBe(true);
+  expect(triageProgress(assigned)).toBe("Assigned");
+  expect(reviewBoundary(assigned)).toBe("For your information");
+  expect(triageProgress(points.find((point) => point.id === "connect:proved")!)).toBe("Done");
+  expect(points.some((point) => point.chatOnly && point.needs)).toBe(true);
+  await using screen = await render(
+    view({
+      triage: { ...row.triage!, assignedElsewhere: true, unchecked: "" },
+    }),
+  );
+  const ally = screen.getByRole("article", { name: "HT ITA IT Ally" });
+  await ally.getByRole("button", { name: "Check missing pay" }).click();
+  await expect.element(ally.getByText("For your information")).toBeVisible();
+  await expect.element(ally.getByText("Not checked yet")).not.toBeInTheDocument();
 });
 
 it("separates Waiting, wakes on a revised Connect item, surfaces the next point and respects proof", async () => {
