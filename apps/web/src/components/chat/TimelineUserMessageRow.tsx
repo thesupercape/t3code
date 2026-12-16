@@ -92,13 +92,13 @@ import type { ChatMarkdownContextReference } from "../ChatMarkdown";
 import { cn } from "~/lib/utils";
 import { markdownProseDirection } from "~/textDirection";
 import { useMediaQuery } from "~/hooks/useMediaQuery";
-import { formatChatTimestampTooltip, formatDayAwareTimestamp } from "../../timestampFormat";
 import { WorkflowOpeningBlock } from "./WorkflowOpeningBlock";
 import { useTallEnoughToFold } from "./useTallEnoughToFold";
 import { TimelineRowCtx, TimelineRowActivityCtx, type TimelineRow } from "./timelineRowContext";
 import {
   MESSAGE_HEADING_LEVEL,
   MessageAuthorHeading,
+  MessageTime,
   TimelineRowTimestamp,
 } from "./TimelineRowParts";
 import { UserMessageContextReferenceChip } from "./UserMessageContextChips";
@@ -1010,8 +1010,8 @@ function UserTimelineRow({
   const messageActions = (
     <div
       className={cn(
-        "flex items-center justify-end gap-x-2 gap-y-0.5",
-        floatActions ? "flex-wrap" : "shrink-0",
+        "flex min-w-0 items-center justify-end gap-x-2 gap-y-0.5 [&>:not(time)]:opacity-0 pointer-coarse:[&>:not(time)]:opacity-100 focus-within:[&>:not(time)]:opacity-100 group-hover:[&>:not(time)]:opacity-100",
+        floatActions && "flex-wrap",
       )}
     >
       {folded && senderRef && canOpenSender ? (
@@ -1022,18 +1022,7 @@ function UserTimelineRow({
           <T>Open thread</T>
         </InlineButton>
       ) : null}
-      <SharedTooltipTrigger
-        render={<p className="text-muted-foreground text-xs tabular-nums" />}
-        label={formatChatTimestampTooltip(row.message.createdAt, ctx.timestampFormat, m)}
-      >
-        {formatDayAwareTimestamp(
-          row.message.createdAt,
-          ctx.timestampFormat,
-          undefined,
-          undefined,
-          m,
-        )}
-      </SharedTooltipTrigger>
+      <MessageTime createdAt={row.message.createdAt} muted />
       <div className={cn("flex items-center gap-0.5", floatActions && "flex-wrap justify-end")}>
         <MessageActions message={row.message} itemId={row.projectedItem?.sourceItemId} />
         {typeof revertTurnCount === "number" && (
@@ -1070,7 +1059,7 @@ function UserTimelineRow({
           "flex justify-end",
           note ? "max-w-full shrink-0" : "w-full max-w-[80%] pe-1",
           floatActions && "@min-[37rem]:hidden",
-          ACTIONS_REVEAL_CLASS_NAME,
+          "items-center text-xs tabular-nums",
         )}
       >
         {messageActions}
@@ -1314,7 +1303,7 @@ function UserTimelineRow({
           <div
             className={cn(
               "absolute end-full top-1/2 me-2 hidden w-max max-w-[calc(20cqw-0.5rem)] -translate-y-1/2 @min-[37rem]:flex",
-              ACTIONS_REVEAL_CLASS_NAME,
+              "items-center text-xs tabular-nums",
             )}
           >
             {messageActions}
@@ -1333,9 +1322,6 @@ function UserTimelineRow({
     </div>
   );
 }
-
-const ACTIONS_REVEAL_CLASS_NAME =
-  "items-center text-xs tabular-nums opacity-0 transition-opacity duration-200 pointer-coarse:opacity-100 focus-within:opacity-100 group-hover:opacity-100";
 
 function UserMessageIntentMarker({
   intent,

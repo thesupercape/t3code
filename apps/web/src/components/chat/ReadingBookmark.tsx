@@ -16,6 +16,7 @@ import {
 import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { observeResize } from "~/lib/observeResize";
 import { cn, randomUUID } from "~/lib/utils";
+import { MessageTime } from "./TimelineRowParts";
 import { ComposerEmojiPicker } from "./ComposerEmojiPicker";
 import { Button } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
@@ -291,12 +292,14 @@ function ComposerReadingBookmark() {
 
 function ReadingBookmarkMarker({
   id,
+  createdAt,
   top,
   fallback,
   block,
   onClear,
 }: {
   id: string;
+  createdAt: string | null;
   top?: number | undefined;
   fallback?: boolean;
   block?: boolean;
@@ -309,15 +312,18 @@ function ReadingBookmarkMarker({
       data-reading-bookmark-id={id}
       data-reading-bookmark-block-marker={block ? "" : undefined}
       className={cn(
-        "pointer-events-none z-10 flex h-8 justify-center border-t-3 border-orla select-none",
+        "@container/mark pointer-events-none z-10 flex h-8 justify-center border-t-3 border-orla select-none",
         top === undefined ? "relative" : "absolute inset-x-0",
         block && "chat-content-lane",
         fallback && "group-has-[[data-reading-bookmark-block-marker]]/reading-frame:hidden",
       )}
       style={top === undefined ? undefined : { top: `min(${top}px, 100%)` }}
     >
-      <span className="pointer-events-auto flex h-6 items-center gap-2 rounded-b-xl bg-orla-ink ps-4 pe-2 text-xs font-semibold whitespace-nowrap text-white">
-        {gt`Left off here`}
+      <span className="pointer-events-auto flex min-h-6 max-w-[calc(100%-3rem)] items-center gap-1 self-start rounded-b-xl bg-orla-ink ps-3 pe-1 text-xs leading-tight font-semibold whitespace-nowrap text-white">
+        <span className="flex min-w-0 flex-col items-center leading-none @min-[23rem]/mark:flex-row @min-[23rem]/mark:gap-2">
+          <span>{gt`Left off here`}</span>
+          <MessageTime createdAt={createdAt} />
+        </span>
         <Button
           aria-label={gt`Clear reading bookmark`}
           title={gt`Clear bookmark`}
@@ -362,9 +368,11 @@ function ReadingBookmarkToggle({
 
 export function ReadingBookmarkRow({
   rowId,
+  createdAt,
   canBookmark,
 }: {
   rowId: string;
+  createdAt: string | null;
   canBookmark: boolean;
 }) {
   const reading = use(ReadingBookmarkContext);
@@ -378,6 +386,7 @@ export function ReadingBookmarkRow({
         <ReadingBookmarkMarker
           key={bookmark.id}
           id={bookmark.id}
+          createdAt={createdAt}
           top={bookmark.block || bookmark.offset !== 0 ? bookmark.offset : undefined}
           fallback={!!bookmark.block}
           onClear={() => remove(bookmark.id)}
@@ -416,6 +425,8 @@ interface BlockPosition {
   gutter: number;
 }
 
+export const READING_BOOKMARK_GUTTER = 20;
+
 function blockPosition(element: HTMLElement | null, frame: HTMLElement): BlockPosition | null {
   if (!element?.isConnected || element.closest("[hidden]")) return null;
   const rect = element.getBoundingClientRect();
@@ -442,7 +453,9 @@ function blockPosition(element: HTMLElement | null, frame: HTMLElement): BlockPo
     element,
     top: rect.top - frameRect.top,
     left: rect.left - frameRect.left,
-    gutter: Math.max(0, viewportLeft, body.left - 20) - frameRect.left,
+    gutter:
+      Math.max(0, viewportLeft, frameRect.left, body.left - READING_BOOKMARK_GUTTER) -
+      frameRect.left,
   };
 }
 
@@ -470,7 +483,13 @@ function sameBlockMarkers(before: ReadonlyArray<BlockMarker>, after: ReadonlyArr
   );
 }
 
-export function ReadingBookmarkBlocks({ rowId }: { rowId: string }) {
+export function ReadingBookmarkBlocks({
+  rowId,
+  createdAt,
+}: {
+  rowId: string;
+  createdAt: string | null;
+}) {
   const reading = use(ReadingBookmarkContext);
   const overlayRef = useRef<HTMLDivElement>(null);
   const [hovered, setHovered] = useState<HTMLElement | null>(null);
@@ -578,6 +597,7 @@ export function ReadingBookmarkBlocks({ rowId }: { rowId: string }) {
             {saved ? (
               <ReadingBookmarkMarker
                 id={saved.id}
+                createdAt={createdAt}
                 top={position.top}
                 block
                 onClear={() => reading?.remove(saved.id)}

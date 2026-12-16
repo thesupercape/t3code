@@ -1,7 +1,9 @@
+import type { LegendListRef } from "@legendapp/list/react";
 import { useLocation, useRouter } from "@tanstack/react-router";
 import type { MessageId, ScopedThreadRef } from "@t3tools/contracts";
 import { threadMessageFromLocation } from "@t3tools/shared/threadLinks";
 import { useEffect, useEffectEvent, useLayoutEffect, type RefObject } from "react";
+import { measuredEndOffset, settleListScroll } from "./useTimelinePositionRestore";
 import type { TimelineViewport } from "./timelineViewport";
 import { useMessageLinkHistory } from "./citationProcedure";
 
@@ -39,24 +41,49 @@ export interface MessageLink {
 export function useMessageLinkHighlight(
   link: MessageLink | null,
   linkedRowId: string | undefined,
-  timelineViewportElement: HTMLElement | null,
-  viewportRef: RefObject<TimelineViewport | null>,
+  viewport: TimelineViewport | null,
+  listRef: RefObject<LegendListRef | null>,
   ready: boolean,
 ) {
   const finishMessageLink = useEffectEvent(() => link?.finish());
   const linkKey = link?.key;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- position the virtual list after it has measured the linked row
   useLayoutEffect(() => {
-    if (!linkKey || !linkedRowId || !timelineViewportElement || !ready) return;
+    const list = listRef.current;
+    if (!linkKey || !linkedRowId || !viewport || !list || !ready) return;
+    const selector = `[data-timeline-row-id="${CSS.escape(linkedRowId)}"]`;
+    const node = viewport.scrollNode;
     let cancelled = false;
     let highlight: Animation | undefined;
-    const selector = `[data-timeline-row-id="${CSS.escape(linkedRowId)}"]`;
-    const land = () => {
-      const element = timelineViewportElement.querySelector<HTMLElement>(selector);
-      if (!element || cancelled || highlight) return;
-      observer.disconnect();
-      viewportRef.current?.navigate({ releasesFollow: true });
-      element.scrollIntoView({ block: "center", behavior: "instant" });
+    viewport.navigate({ releasesFollow: true });
+    const unsubscribe = viewport.subscribe(() => {
+      if (cancelled || highlight) return;
+      cancelled = true;
+      list.cancelScroll();
+      finishMessageLink();
+    });
+    const land = async () => {
+      // A DOM scroll can be undone by the list's queued opening scroll. Claim it by key,
+      // then verify the measured row before starting the highlight.
+      await list.scrollToKey({ key: linkedRowId, viewPosition: 0.5, animated: false });
+      if (cancelled) return;
+      const element = node.querySelector<HTMLElement>(selector);
+      if (!element) return;
+      await settleListScroll(
+        list,
+        (view) => {
+          const box = element.getBoundingClientRect();
+          const bounds = view.getBoundingClientRect();
+          if (box.top >= bounds.top && box.bottom <= bounds.bottom) return view.scrollTop;
+          const delta = box.top - bounds.top + (box.height - view.clientHeight) / 2;
+          return Math.max(0, Math.min(measuredEndOffset(view), view.scrollTop + delta));
+        },
+        () => cancelled,
+      );
+      if (cancelled) return;
+      const box = element.getBoundingClientRect();
+      const bounds = node.getBoundingClientRect();
+      if (box.bottom <= bounds.top || box.top >= bounds.bottom) return;
       const color = "color-mix(in srgb, var(--primary) 22%, transparent)";
       highlight = element.animate(
         [
@@ -76,20 +103,13 @@ export function useMessageLinkHighlight(
         if (!cancelled) finishMessageLink();
       };
     };
-    const observer = new MutationObserver(land);
-    observer.observe(timelineViewportElement, {
-      childList: true,
-      subtree: true,
-      attributes: true,
-      attributeFilter: ["data-timeline-row-id"],
-    });
-    land();
+    void land();
     return () => {
       cancelled = true;
-      observer.disconnect();
+      unsubscribe();
       highlight?.cancel();
-      const element = timelineViewportElement.querySelector<HTMLElement>(selector);
+      const element = node.querySelector<HTMLElement>(selector);
       if (element) delete element.dataset.messageLinkHighlighted;
     };
-  }, [linkedRowId, linkKey, timelineViewportElement, ready, viewportRef]);
+  }, [linkedRowId, linkKey, viewport, ready, listRef]);
 }
