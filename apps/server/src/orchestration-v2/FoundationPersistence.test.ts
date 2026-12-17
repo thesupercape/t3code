@@ -88,6 +88,15 @@ vi.mock("node:worker_threads", async (importOriginal) => {
   return { ...actual, Worker: RecordedWorker };
 });
 
+// Each lane has its own pool; these cases size every lane like the single pool they were written for.
+const everyLaneConcurrency = (
+  concurrency: number,
+): EffectWorker.OrchestrationEffectDaemonOptions => ({
+  lanes: Object.fromEntries(
+    EffectOutbox.EFFECT_LANES.map((lane) => [lane, { concurrency }]),
+  ) as NonNullable<EffectWorker.OrchestrationEffectDaemonOptions["lanes"]>,
+});
+
 const isLiveStreamBufferError = Schema.is(LiveStreamBufferError);
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
@@ -752,7 +761,7 @@ it.effect.each([false])("groups shutdown commits with rollback=%s", (fail) => {
       Effect.provideService(
         EffectWorker.OrchestrationEffectWorkerV2,
         EffectWorker.OrchestrationEffectWorkerV2.of({
-          awaitWork: Effect.void,
+          awaitWork: () => Effect.void,
           runRecoveryOnce: Effect.succeed(false),
           runOnce: () => Effect.succeed(false),
           nextClaimableAt: () => Effect.succeedNone,
@@ -865,10 +874,6 @@ it.layer(layerTest)("orchestration V2 foundation persistence", (it) => {
       assert.lengthOf(yield* other, 1);
       assert.equal(replay[0]!.event.type, "turn-item.updated");
       assert.isBelow(Buffer.byteLength(yield* encodeJson(replay)), 4_000);
-      const stringify = yield* Effect.acquireRelease(
-        Effect.sync(() => vi.spyOn(JSON, "stringify")),
-        (spy) => Effect.sync(() => spy.mockRestore()),
-      );
       const [completed] = yield* sink.write({
         events: [
           {
@@ -886,12 +891,9 @@ it.layer(layerTest)("orchestration V2 foundation persistence", (it) => {
         live.map((stored) => stored.sequence),
         [completed!.sequence],
       );
-      // Both subscribers get one shared projection, so the live budget sizes it once.
+      // Both subscribers get one shared projection; the live budget caches its size per object
+      // (LiveStreamBudget.estimateSerializedBytes) instead of serializing it.
       assert.strictEqual(otherLive[0], live[0]);
-      assert.lengthOf(
-        stringify.mock.calls.filter(([value]) => value === live[0] || value === otherLive[0]),
-        1,
-      );
       assert.isBelow(Buffer.byteLength(yield* encodeJson(live)), 4_000);
       for (const stored of [...replay, ...live]) {
         assert.equal(stored.event.type, "turn-item.updated");
@@ -1792,7 +1794,7 @@ it.layer(layerTest)("orchestration V2 foundation persistence", (it) => {
         })).committed,
       );
       assert.isTrue(Option.isSome(yield* outbox.get(captureEffect.id)));
-      yield* outbox.awaitAvailable;
+      yield* outbox.awaitAvailable("housekeeping");
       const staleCaptureEffect = { ...captureEffect, id: "effect:foundation-stale-capture" };
 
       const reachedPrecommitGap = yield* Deferred.make<void>();
@@ -2443,7 +2445,7 @@ it.layer(layerTest)("orchestration V2 foundation persistence", (it) => {
       });
       yield* outbox.signalCancellations(cancelledEffectIds);
 
-      const wake = yield* outbox.awaitAvailable.pipe(Effect.forkChild);
+      const wake = yield* outbox.awaitAvailable("housekeeping").pipe(Effect.forkChild);
       yield* Effect.yieldNow;
       assert.isDefined(wake.pollUnsafe());
 
@@ -2640,7 +2642,7 @@ it.layer(layerTest)("orchestration V2 foundation persistence", (it) => {
       );
 
       yield* Effect.gen(function* () {
-        yield* EffectWorker.runDaemonWithOptions({ concurrency: 2 }).pipe(Effect.forkScoped);
+        yield* EffectWorker.runDaemonWithOptions(everyLaneConcurrency(2)).pipe(Effect.forkScoped);
         yield* Effect.yieldNow;
         yield* Effect.yieldNow;
         yield* outbox.enqueue([
@@ -2672,7 +2674,7 @@ it.layer(layerTest)("orchestration V2 foundation persistence", (it) => {
             },
           },
         ]);
-        yield* outbox.notifyAvailable(3);
+        yield* outbox.notifyAvailable(EffectOutbox.EFFECT_LANES, 3);
 
         yield* Effect.all([Deferred.await(startedA1), Deferred.await(startedB1)]);
         assert.isFalse(yield* Deferred.isDone(startedA2));
@@ -2740,9 +2742,11 @@ it.layer(layerTest)("orchestration V2 foundation persistence", (it) => {
             },
           })),
         ];
-        yield* EffectWorker.runDaemonWithOptions({ concurrency: 2 }).pipe(Effect.forkScoped);
+        yield* EffectWorker.runDaemonWithOptions({
+          lanes: { turns: { concurrency: 2 }, titles: { concurrency: 1 } },
+        }).pipe(Effect.forkScoped);
         yield* outbox.enqueue(effects);
-        yield* outbox.notifyAvailable(effects.length);
+        yield* outbox.notifyAvailable(EffectOutbox.EFFECT_LANES, effects.length);
         assert.deepEqual((yield* Queue.takeN(started, 3)).toSorted(), [
           "provider-turn.start",
           "provider-turn.start",
@@ -2796,7 +2800,7 @@ it.layer(layerTest)("orchestration V2 foundation persistence", (it) => {
         );
 
         yield* Effect.gen(function* () {
-          yield* EffectWorker.runDaemonWithOptions({ concurrency: 2 }).pipe(Effect.forkScoped);
+          yield* EffectWorker.runDaemonWithOptions(everyLaneConcurrency(2)).pipe(Effect.forkScoped);
           yield* Deferred.await(stopStarted);
           yield* outbox.enqueue([
             {
@@ -2889,9 +2893,9 @@ it.layer(layerTest)("orchestration V2 foundation persistence", (it) => {
         );
 
         yield* Effect.gen(function* () {
-          yield* EffectWorker.runDaemonWithOptions({ concurrency: wedgedThreadIds.length }).pipe(
-            Effect.forkScoped,
-          );
+          yield* EffectWorker.runDaemonWithOptions(
+            everyLaneConcurrency(wedgedThreadIds.length),
+          ).pipe(Effect.forkScoped);
           yield* Deferred.await(wedgedStarted);
           yield* outbox.enqueue([
             {
@@ -3166,7 +3170,7 @@ it.layer(layerTest)("orchestration V2 foundation persistence", (it) => {
         Effect.provideService(
           EffectWorker.OrchestrationEffectWorkerV2,
           EffectWorker.OrchestrationEffectWorkerV2.of({
-            awaitWork: Effect.void,
+            awaitWork: () => Effect.void,
             runRecoveryOnce: Effect.succeed(false),
             runOnce: () => Effect.succeed(false),
             nextClaimableAt: () => Effect.succeedNone,
@@ -3383,7 +3387,7 @@ it.layer(layerTest)("orchestration V2 foundation persistence", (it) => {
         Effect.provideService(
           EffectWorker.OrchestrationEffectWorkerV2,
           EffectWorker.OrchestrationEffectWorkerV2.of({
-            awaitWork: Effect.void,
+            awaitWork: () => Effect.void,
             runRecoveryOnce: Effect.succeed(false),
             runOnce: () => Effect.succeed(false),
             nextClaimableAt: () => Effect.succeedNone,
@@ -3571,10 +3575,10 @@ it.effect.each(["direct", "provider-batch", "cancel-provider-batch"] as const)(
           const delegate = yield* EffectOutbox.EffectOutboxV2;
           return EffectOutbox.EffectOutboxV2.of({
             ...delegate,
-            notifyAvailable: (count) =>
+            notifyAvailable: (lanes, count) =>
               Deferred.succeed(firstCommitted, undefined).pipe(
                 Effect.andThen(Deferred.await(releaseFirst)),
-                Effect.andThen(delegate.notifyAvailable(count)),
+                Effect.andThen(delegate.notifyAvailable(lanes, count)),
               ),
           });
         }),
@@ -3823,9 +3827,9 @@ it.effect.each(["cancel transaction", "fail transaction", "cancel publication"] 
                       : Effect.void,
                   ),
                 ),
-            notifyAvailable: (count) =>
+            notifyAvailable: (lanes, count) =>
               (committed ? pause : Effect.void).pipe(
-                Effect.andThen(delegate.notifyAvailable(count)),
+                Effect.andThen(delegate.notifyAvailable(lanes, count)),
               ),
           });
         }),

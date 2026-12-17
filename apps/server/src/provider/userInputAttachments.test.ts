@@ -344,9 +344,11 @@ describe("question answer paths", () => {
         attachmentsDir: config.attachmentsDir,
         attachmentsByQuestionId: { q: [file] },
       });
-      expect(answers.q).toContain(`text extracted to: ${JSON.stringify(path + ".txt")}`);
-      expect(NodeFS.readFileSync(`${path}.txt`, "utf8")).toContain("Vessel: Larkspur");
-      const extracted = NodeFS.readFileSync(`${path}.txt`, "utf8");
+      expect(answers.q).toContain(JSON.stringify(path));
+      const sidecar = extractedTextPath(path);
+      expect(answers.q).toContain(`text extracted to: ${JSON.stringify(sidecar)}`);
+      expect(NodeFS.readFileSync(sidecar, "utf8")).toContain("Vessel: Larkspur");
+      const extracted = NodeFS.readFileSync(sidecar, "utf8");
       expect(extracted).toContain(
         `## Cell 2 (code)\n${code.join("")}\nOutput:\n301\n${record}\nStatus: Done\nFinished\n`,
       );
@@ -370,23 +372,23 @@ describe("question answer paths", () => {
       );
       expect(extracted).not.toContain("\u001b");
       expect(NodeFS.readFileSync(path, "utf8")).toBe(notebookWithBom);
-      const before = NodeFS.statSync(path + ".txt").mtimeMs;
+      const before = NodeFS.statSync(sidecar).mtimeMs;
       // A changed binary would fail parsing if the cached extraction were not reused.
       NodeFS.writeFileSync(path, "invalid notebook");
       const documents = yield* DocumentText.DocumentText;
       const results = yield* Effect.all([documents.ensure(path), documents.ensure(path)], {
         concurrency: "unbounded",
       });
-      expect(results).toEqual([path + ".txt", path + ".txt"]);
-      expect(NodeFS.statSync(path + ".txt").mtimeMs).toBe(before);
+      expect(results).toEqual([sidecar, sidecar]);
+      expect(NodeFS.statSync(sidecar).mtimeMs).toBe(before);
       yield* Effect.gen(function* () {
         const cleanup = yield* Cleanup.ResourceCleanupService;
         yield* cleanup.cleanupAttachments([file.id]);
         expect(NodeFS.existsSync(path)).toBe(false);
-        expect(NodeFS.existsSync(path + ".txt")).toBe(false);
-        NodeFS.writeFileSync(path + ".txt", "orphaned extraction");
+        expect(NodeFS.existsSync(sidecar)).toBe(false);
+        NodeFS.writeFileSync(sidecar, "orphaned extraction");
         yield* cleanup.cleanupAttachments([file.id]);
-        expect(NodeFS.existsSync(path + ".txt")).toBe(false);
+        expect(NodeFS.existsSync(sidecar)).toBe(false);
       }).pipe(
         Effect.provide(
           Cleanup.layer.pipe(
@@ -424,7 +426,7 @@ describe("question answer paths", () => {
           });
           expect(answers.q).toContain(JSON.stringify(path));
           expect(answers.q).not.toContain("text extracted");
-          expect(NodeFS.existsSync(`${path}.txt`)).toBe(false);
+          expect(NodeFS.existsSync(extractedTextPath(path))).toBe(false);
           expect(NodeFS.readFileSync(path, "utf8")).toBe("invalid document");
         }
       }).pipe(Effect.provide(layer)),
@@ -2680,8 +2682,9 @@ describe("question answer paths", () => {
             1,
           );
           const documents = yield* DocumentText.DocumentText;
-          expect(yield* documents.ensure(path)).toBe(path + ".txt");
-          expect(NodeFS.readFileSync(path + ".txt", "utf8")).toBe(extracted);
+          // Sidecars carry the extractor version, so a parser fix never reads stale text.
+          expect(yield* documents.ensure(path)).toBe(extractedTextPath(path));
+          expect(NodeFS.readFileSync(extractedTextPath(path), "utf8")).toBe(extracted);
         }
         if (item.ext === "docx") {
           end.writeUInt16LE(2049, 8);
@@ -2746,9 +2749,9 @@ describe("question answer paths", () => {
       expect(notebookLimited).not.toContain("## Cell 10001");
       expect(notebookLimited.match(/\[Extracted text truncated/g)).toHaveLength(1);
       expect(yield* (yield* DocumentText.DocumentText).ensure(notebookPath)).toBe(
-        notebookPath + ".txt",
+        extractedTextPath(notebookPath),
       );
-      expect(NodeFS.readFileSync(notebookPath + ".txt", "utf8")).toBe(notebookLimited);
+      expect(NodeFS.readFileSync(extractedTextPath(notebookPath), "utf8")).toBe(notebookLimited);
       const progressPath = NodePath.join(config.attachmentsDir, "progress.ipynb");
       NodeFS.writeFileSync(
         progressPath,

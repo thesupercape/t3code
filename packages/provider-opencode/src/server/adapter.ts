@@ -21,7 +21,6 @@ import {
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2ExecutionNode,
   type OrchestrationV2PlanStep,
-  type OrchestrationV2ProviderCapabilities,
   type OrchestrationV2ProviderFailure,
   type OrchestrationV2ProviderRef,
   type OrchestrationV2ProviderSession,
@@ -119,102 +118,7 @@ const makeOpenCodeMessageId = Effect.fnUntraced(function* (
   return `msg_${encodedTime}${random}`;
 });
 
-// OpenCode has no turn object; correlate by initiating user message and settle on session idle.
-const OpenCodeProviderCapabilitiesV2 = {
-  sessions: {
-    // The directory-bound client/server is not safe for cross-thread pooling.
-    supportsMultipleProviderThreadsPerSession: false,
-    supportsModelSwitchInSession: true,
-    supportsProviderSwitchingViaHandoff: true,
-    supportsRuntimeModeSwitchInSession: false,
-    pendingRequestsSurviveRestart: false,
-  },
-  threads: {
-    canCreateEmptyThread: true,
-    canReadThreadSnapshot: true,
-    canRollbackThread: true,
-    canForkThread: true,
-    canForkFromTurn: true,
-    canForkFromSubagentThread: true,
-    exposesNativeThreadId: true,
-  },
-  turns: {
-    exposesNativeTurnId: false,
-    emitsTurnStarted: true,
-    emitsTurnCompleted: true,
-    supportsInterrupt: true,
-    supportsNativeResume: true,
-    supportsActiveSteering: true,
-    supportsSteeringByInterruptRestart: true,
-    supportsQueuedMessages: true,
-    terminalStatusQuality: "strong",
-  },
-  streaming: {
-    streamsAssistantText: true,
-    streamsReasoning: true,
-    streamsToolOutput: true,
-    streamsPlanText: false,
-    emitsMessageCompleted: true,
-  },
-  tools: {
-    exposesToolItemIds: true,
-    emitsToolStarted: true,
-    emitsToolCompleted: true,
-    emitsToolOutput: true,
-    supportsMcpTools: true,
-    supportsDynamicToolCallbacks: false,
-  },
-  approvals: {
-    supportsCommandApproval: true,
-    supportsFileReadApproval: true,
-    supportsFileChangeApproval: true,
-    supportsApplyPatchApproval: true,
-    approvalsHaveNativeRequestIds: true,
-    approvalCallbacksAreLiveOnly: true,
-    approvalsCanOriginateFromSubagents: true,
-  },
-  planning: {
-    emitsPlanUpdated: true,
-    emitsTodoList: true,
-    emitsProposedPlan: false,
-    supportsStructuredQuestions: true,
-    planDeltasHaveItemIds: false,
-  },
-  subagents: {
-    supportsSubagents: true,
-    exposesSubagentThreadIds: true,
-    emitsSubagentLifecycle: true,
-    canWaitForSubagents: true,
-    canCloseSubagents: false,
-    canForkSubagentThread: true,
-  },
-  context: {
-    acceptsSystemContext: false,
-    acceptsDeveloperContext: false,
-    acceptsSyntheticUserContext: true,
-    canGenerateSummaries: true,
-    canConsumeHandoffSummaries: true,
-    supportsDeltaHandoff: true,
-    supportsFullThreadHandoff: true,
-    maxRecommendedHandoffChars: null,
-  },
-  checkpointing: {
-    appCanCheckpointFilesystem: true,
-    supportsNestedCheckpointScopes: true,
-    providerCanRollbackConversation: true,
-    providerRollbackReturnsSnapshot: true,
-    providerCanReadConversationSnapshot: true,
-  },
-  identity: {
-    nativeThreadIds: "strong",
-    nativeTurnIds: "weak",
-    nativeItemIds: "strong",
-    nativeRequestIds: "strong",
-  },
-  runtimePolicy: {
-    enforcement: "native",
-  },
-} satisfies OrchestrationV2ProviderCapabilities;
+import { OpenCodeProviderCapabilities } from "./capabilities.ts";
 
 type TerminalTurnStatus = Extract<
   OrchestrationV2ProviderTurn["status"],
@@ -1285,7 +1189,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
     driver: OPENCODE_PROVIDER,
     checksVersionAtHandshake: true,
     getCapabilities: Effect.fn("OpencodeAdapter.getCapabilities")(function () {
-      return Effect.succeed(OpenCodeProviderCapabilitiesV2);
+      return Effect.succeed(OpenCodeProviderCapabilities);
     }),
     planSelectionTransition: Effect.fn("OpencodeAdapter.planSelectionTransition")(function () {
       return Effect.succeed(turnScopedSelectionTransition());
@@ -1316,7 +1220,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
             detail: broken,
           });
         }
-        const client = runtime.createOpenCodeSdkClient({
+        const client = yield* runtime.createOpenCodeSdkClient({
           baseUrl: connection.url,
           directory: cwd,
           ...(connection.serverPassword !== undefined
@@ -1348,42 +1252,45 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
         // added servers with every client in the directory, including threads
         // that switched them off, so it gets none, like T3's own. One that fails
         // to register must not stop the session.
-        for (const server of connection.external ? [] : (mcpSession?.tools?.servers ?? [])) {
-          yield* OpenCodeRuntime.runOpenCodeSdk("mcp.add", () =>
-            client.mcp.add({
-              name: server.name,
-              config:
-                server.transport.type === "stdio"
-                  ? {
-                      type: "local",
-                      command: [server.transport.command, ...server.transport.args],
-                      environment: mcpServerVariableRecord(server.transport.env),
-                    }
-                  : {
-                      type: "remote",
-                      url: server.transport.url,
-                      headers: mcpServerVariableRecord(server.transport.headers),
-                    },
-            }),
-          ).pipe(
-            Effect.flatMap((response) => {
-              const status = response.data?.[server.name]?.status;
-              return status === undefined || status === "connected"
-                ? Effect.void
-                : Effect.logWarning("OpenCode did not connect an MCP server.", {
-                    server: server.name,
-                    status,
-                  });
-            }),
-            Effect.catchCause((cause) =>
-              Effect.logWarning("Could not add an MCP server to OpenCode.", {
-                server: server.name,
-                errorTag: causeErrorTag(cause),
-                reasonCount: cause.reasons.length,
+        yield* Effect.forEach(
+          connection.external ? [] : (mcpSession?.tools?.servers ?? []),
+          (server) =>
+            OpenCodeRuntime.runOpenCodeSdk("mcp.add", () =>
+              client.mcp.add({
+                name: server.name,
+                config:
+                  server.transport.type === "stdio"
+                    ? {
+                        type: "local",
+                        command: [server.transport.command, ...server.transport.args],
+                        environment: mcpServerVariableRecord(server.transport.env),
+                      }
+                    : {
+                        type: "remote",
+                        url: server.transport.url,
+                        headers: mcpServerVariableRecord(server.transport.headers),
+                      },
               }),
+            ).pipe(
+              Effect.flatMap((response) => {
+                const status = response.data?.[server.name]?.status;
+                return status === undefined || status === "connected"
+                  ? Effect.void
+                  : Effect.logWarning("OpenCode did not connect an MCP server.", {
+                      server: server.name,
+                      status,
+                    });
+              }),
+              Effect.catchCause((cause) =>
+                Effect.logWarning("Could not add an MCP server to OpenCode.", {
+                  server: server.name,
+                  errorTag: causeErrorTag(cause),
+                  reasonCount: cause.reasons.length,
+                }),
+              ),
             ),
-          );
-        }
+          { concurrency: 8, discard: true },
+        );
 
         const now = yield* DateTime.now;
         let sessionEntity: OrchestrationV2ProviderSession = {
@@ -1393,7 +1300,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
           status: "ready",
           cwd,
           model: input.modelSelection.model,
-          capabilities: OpenCodeProviderCapabilitiesV2,
+          capabilities: OpenCodeProviderCapabilities,
           createdAt: now,
           updatedAt: now,
           lastError: null,

@@ -459,4 +459,18 @@ describe("issue toolkit handlers", () => {
       expect(unlinked.wasLinked).toBe(true);
     }),
   );
+
+  describe.each([
+    ["links an issue by canonical key", "ENG-7"],
+    ["links an issue by lowercase key as the canonical key", "eng-7"],
+  ] as const)("%s", (title, key) => {
+    it.effect(title, () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness();
+        const linked = yield* harness.call("link_issue", { key });
+        expect(linked).toMatchObject({ key: "ENG-7", alreadyLinked: false });
+        expect((yield* Ref.get(harness.links)).map((link) => link.ref.key)).toEqual(["ENG-7"]);
+      }),
+    );
+  });
 });

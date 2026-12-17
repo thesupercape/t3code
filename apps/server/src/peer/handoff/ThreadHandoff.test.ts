@@ -52,6 +52,7 @@ import {
   type CapturedTurn,
   makeCapturingCodexAdapter,
 } from "../../orchestration-v2/testkit/CapturingCodexAdapter.ts";
+import * as EffectWorker from "../../orchestration-v2/EffectWorker.ts";
 import * as ProviderReplayHarness from "../../orchestration-v2/testkit/ProviderReplayHarness.ts";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import * as ManagedProjectFolders from "../../project/ManagedProjectFolders.ts";
@@ -428,6 +429,7 @@ const makeLaptop = (
     const here = yield* Layer.build(layerHere);
     return {
       links: Context.get(linking, PeerLinks.PeerLinks),
+      worker: Context.get(core, EffectWorker.OrchestrationEffectWorkerV2),
       sink: Context.get(core, EventSink.EventSinkV2),
       orchestrator: Context.get(core, Orchestrator.OrchestratorV2),
       threads: Context.get(core, ThreadManagement.ThreadManagementService),
@@ -667,10 +669,19 @@ it.live("a thread whose subagents were stopped moves with their task and their w
       const { root, laptopRepo, boxRepo } = yield* makeRepos;
       const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
       const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
-      const releases = yield* Queue.unbounded<void>();
-      const a = yield* makeLaptop(laptopRepo, turns, Queue.take(releases));
+      const seedStarted = yield* Deferred.make<void>();
+      const finishSeed = yield* Deferred.make<void>();
+      const finishRemaining = yield* Deferred.make<void>();
+      const a = yield* makeLaptop(
+        laptopRepo,
+        turns,
+        Deferred.succeed(seedStarted, undefined).pipe(
+          Effect.flatMap((first) => Deferred.await(first ? finishSeed : finishRemaining)),
+        ),
+      );
       yield* linkTo(a.links, b, "full-access");
       const seeding = yield* seedThread(a, laptopRepo).pipe(Effect.forkScoped);
+      yield* Deferred.await(seedStarted);
       const asked = (yield* until(a.orchestrator, threadId, (projection) =>
         projection.runs.some((run) => run.status === "running"),
       )).runs.at(-1)!;
@@ -689,7 +700,7 @@ it.live("a thread whose subagents were stopped moves with their task and their w
         creationSource: "mcp",
       });
       // The thread's own turn ends; its subagent is still at work.
-      yield* Queue.offer(releases, undefined);
+      yield* Deferred.succeed(finishSeed, undefined);
       yield* Fiber.join(seeding);
       const refused = yield* a.handoff
         .start({ threadId, environmentId: box.environmentId })
@@ -721,16 +732,21 @@ it.live("a thread whose subagents were stopped moves with their task and their w
         branch: "sub/bisect",
         worktreePath: own,
       });
-      const [stopped] = (yield* until(a.orchestrator, threadId, (projection) =>
+      const [interrupted] = (yield* until(a.orchestrator, threadId, (projection) =>
         ["cancelled", "interrupted"].includes(projection.subagents[0]?.status ?? ""),
       )).subagents;
-      // Nothing here delivers the stop note to the thread, which is what clears the task.
+      // The stop note can wake the parent. Let both the stopped provider and the wake finish.
+      yield* Deferred.succeed(finishRemaining, undefined);
+      yield* a.worker.drain();
+      yield* idle(a.orchestrator, threadId);
       yield* a.orchestrator.dispatch({
         type: "delegated_task.completion-delivery.dispose",
         commandId: CommandId.make("command:delegate:laptop-login:dispose"),
         parentThreadId: threadId,
-        taskId: stopped!.id,
+        taskId: interrupted!.id,
       });
+      // Seed reports from the disposed task so replaying them cannot requeue its stop note.
+      const [stopped] = (yield* a.orchestrator.getThreadProjection(threadId)).subagents;
       // The newest result alone exceeds one report chunk. Older reports exhaust both budgets.
       const newest = "結果".repeat(3900) + " NEWEST_RESULT";
       yield* a.sink.write({

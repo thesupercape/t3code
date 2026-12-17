@@ -356,8 +356,9 @@ export default defineConfig({
       : {}),
   },
   staged: {
-    // In order, so lint reads the formatted file. CI lint failures cost a full round trip.
-    "*": ["vp fmt --no-error-on-unmatched-pattern", "node scripts/lint-staged.ts"],
+    // Format only. Lint runs in check:changed and CI, where existing findings are compared
+    // against the base instead of failing every commit that touches an older file.
+    "*": ["vp fmt --no-error-on-unmatched-pattern"],
   },
   fmt: {
     ignorePatterns: [
@@ -579,9 +580,10 @@ export default defineConfig({
         rules: { "effecttsgo/node-builtin-import": "off" },
       },
       {
-        // Ban vi.mock / vi.doMock / Layer.mock in all new tests and story helpers; ratchet down the legacy allowlist as suites migrate to Story / scenarios.
+        // Ban vi.mock / vi.doMock / Layer.mock / Proxy doubles / hand-rolled stub bags in tests and testkits; ratchet down the legacy allowlist as suites migrate to Story / scenarios.
         files: [
-          "**/*.{test,spec,story}.{ts,tsx,js,jsx,mts,cts,mjs,cjs}",
+          "**/*.{test,spec,story,testkit}.{ts,tsx,js,jsx,mts,cts,mjs,cjs}",
+          "**/testkit/**/*.{ts,tsx}",
           "apps/server/src/orchestration-v2/story/**/*.{ts,tsx}",
         ],
         excludeFiles: legacyMockSoupAllowlist,

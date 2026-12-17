@@ -1,6 +1,5 @@
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveSelfInvocation, type SelfInvocation } from "@t3tools/shared/nodeRuntime";
-import { type OrchestrationV2ProviderCapabilities } from "@t3tools/contracts";
 import type { FxSettings } from "../settings.ts";
 import type * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
@@ -39,7 +38,6 @@ import {
   type ProviderAdapterDriverCreateInput,
 } from "@t3tools/provider-core/server/adapterDriver";
 import {
-  AcpProviderCapabilitiesV2,
   makeAcpAdapterV2,
   type AcpAdapterV2Flavor,
   type AcpAdapterV2RuntimeInput,
@@ -47,37 +45,8 @@ import {
 } from "@t3tools/provider-acp/server/adapter";
 import type { AcpToolCallState } from "@t3tools/provider-acp/server/runtimeModel";
 
-export { FX_DRIVER_KIND } from "./acpSupport.ts";
-
-const FxProviderCapabilitiesV2 = {
-  ...AcpProviderCapabilitiesV2,
-  sessions: {
-    ...AcpProviderCapabilitiesV2.sessions,
-    supportsModelSwitchInSession: true,
-  },
-  threads: {
-    ...AcpProviderCapabilitiesV2.threads,
-    canReadThreadSnapshot: true,
-  },
-  tools: {
-    ...AcpProviderCapabilitiesV2.tools,
-    supportsMcpTools: true,
-  },
-  turns: {
-    ...AcpProviderCapabilitiesV2.turns,
-    // fx steers with text only; a steer with attachments restarts the turn.
-    activeSteeringAcceptsAttachments: false,
-  },
-  checkpointing: {
-    ...AcpProviderCapabilitiesV2.checkpointing,
-    providerCanReadConversationSnapshot: true,
-  },
-  subagents: {
-    ...AcpProviderCapabilitiesV2.subagents,
-    supportsSubagents: true,
-    emitsSubagentLifecycle: true,
-  },
-} satisfies OrchestrationV2ProviderCapabilities;
+import { FxProviderCapabilities } from "./constants.ts";
+export { FX_DRIVER_KIND } from "./constants.ts";
 
 const decodeFxSteeringCapability = Schema.decodeUnknownOption(
   Schema.Struct({ fx: Schema.Struct({ steering: Schema.Literal(true) }) }),
@@ -219,7 +188,7 @@ function makeFxAcpAdapterFlavor(options: FxAdapterV2Options): AcpAdapterV2Flavor
   return {
     driver: FX_DRIVER_KIND,
     runtimeHarness: "fx",
-    capabilities: FxProviderCapabilitiesV2,
+    capabilities: FxProviderCapabilities,
     deferMcpTools: "proxy",
     makeRuntime: (input) =>
       makeRuntime({ ...input, sessionMeta: () => FX_SESSION_META }).pipe(

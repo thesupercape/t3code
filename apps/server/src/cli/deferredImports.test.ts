@@ -5,10 +5,9 @@ import * as NetService from "@t3tools/shared/Net";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
-import { Command } from "effect/cli";
 import { vi } from "vite-plus/test";
 
-import { cli } from "../binCli.ts";
+import { runCliWith } from "../binCli.ts";
 
 const hooks = vi.hoisted(() => ({
   importsAttempted: [] as string[],
@@ -32,9 +31,14 @@ vi.mock("../claudeHistoryWorker.ts", async () => {
   return { runClaudeHistoryWorker: hooks.runClaudeHistoryWorker };
 });
 
-const layerCliRuntime = Layer.mergeAll(NodeServices.layer, NetService.layer, FetchHttpClient.layer);
+const layerCliRuntime = Layer.mergeAll(
+  NodeServices.layer,
+  NodeCrypto.layer,
+  NetService.layer,
+  FetchHttpClient.layer,
+);
 const runCli = (args: ReadonlyArray<string>) =>
-  Command.runWith(cli, { version: "0.0.0" })(args).pipe(Effect.provide(layerCliRuntime));
+  runCliWith(args, { version: "0.0.0" }).pipe(Effect.provide(layerCliRuntime));
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("CLI deferred imports", (it) => {
   it.effect("runs commands that do not need them without loading them", () =>

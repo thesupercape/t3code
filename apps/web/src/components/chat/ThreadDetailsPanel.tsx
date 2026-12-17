@@ -45,8 +45,11 @@ import {
   type ThreadDetailsBlockId,
 } from "./threadDetailsItems";
 import { ThreadDetailsBlocks } from "./ThreadDetailsBlocks";
+import { useAtomValue } from "@effect/atom-react";
+import { Atom } from "effect/reactivity";
 import { useClientSettings } from "../../hooks/useSettings";
-import { useProject, useServerConfigs, useThreadShell } from "../../state/entities";
+import { useProject, useThreadShell } from "../../state/entities";
+import { serverEnvironment } from "../../state/server";
 import { SectionTriageRail } from "../orla/TriageFeed";
 import { SectionNeedsPanel } from "../clientPanel/SectionNeedsPanel";
 import { useDeveloperDetails } from "../clientPanel/developerDetails";
@@ -109,6 +112,13 @@ interface ThreadDetailsPanelProps extends Pick<
   taskList: TaskListPlan | null;
 }
 
+const scratchWorkspaceRootAtomFamily = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make((get): string | null | undefined => {
+    const config = get(serverEnvironment.configValueAtom(environmentId));
+    return config == null ? undefined : (config.scratchWorkspaceRoot ?? null);
+  }).pipe(Atom.withLabel(`web-scratch-workspace-root:${environmentId}`)),
+);
+
 export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
   const visible = useClientSettings(resolveThreadDetailsVisibility);
   const order = useClientSettings(resolveThreadDetailsOrder);
@@ -119,7 +129,7 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
   );
   const activeThreadRef = { environmentId: props.environmentId, threadId: props.threadId };
   const project = useProject(scopeProjectRef(props.environmentId, props.projectId));
-  const serverConfig = useServerConfigs().get(props.environmentId);
+  const scratchWorkspaceRoot = useAtomValue(scratchWorkspaceRootAtomFamily(props.environmentId));
   const [developer] = useDeveloperDetails();
   // The client list follows the chat's section, so every chat in a section shows the same one.
   const draftId = props.draftId;
@@ -148,9 +158,9 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
   // Until the config and project load, a No project thread looks like any other folder.
   const offersGit =
     props.gitCwd !== null &&
-    serverConfig !== undefined &&
+    scratchWorkspaceRoot !== undefined &&
     project !== null &&
-    !isScratchProject(project, serverConfig.scratchWorkspaceRoot);
+    !isScratchProject(project, scratchWorkspaceRoot);
   const branchToolbarProps = {
     showGitControls: folderIsRepo,
     environmentId: props.environmentId,
@@ -172,6 +182,7 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
     envLocked: props.envLocked,
     forceNewWorktree: props.forceNewWorktree ?? false,
     onComposerFocusRequest: props.onComposerFocusRequest,
+    composerTarget: props.composerDraftTarget,
     ...(props.onCheckoutPullRequestRequest
       ? { onCheckoutPullRequestRequest: props.onCheckoutPullRequestRequest }
       : {}),

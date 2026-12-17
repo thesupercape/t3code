@@ -113,7 +113,6 @@ import {
   mergeShellSnapshotProjects,
 } from "../../../packages/client-runtime/src/state/shellReducer.ts";
 import * as Statement from "effect/sql/Statement";
-import { vi } from "vite-plus/test";
 
 import * as AssetSigner from "./assets/AssetSigner.ts";
 import * as WorkspacePreviewRevisions from "./assets/WorkspacePreviewRevisions.ts";
@@ -128,6 +127,8 @@ import * as AntigravityInstallation from "./provider/AntigravityInstallation.ts"
 import * as ProviderInstallation from "./provider/providerInstallation.ts";
 import * as BackgroundPolicy from "./background/BackgroundPolicy.ts";
 import * as CheckpointDiffQuery from "./checkpointing/CheckpointDiffQuery.ts";
+import * as CheckpointStore from "./checkpointing/CheckpointStore.ts";
+import * as HomeWidgets from "./homeWidgets.ts";
 import * as NativeChildWorkQuery from "./orchestration-v2/NativeChildWorkQuery.ts";
 import * as CommandOutputHub from "./orchestration-v2/CommandOutputHub.ts";
 import * as ThreadViewers from "./orchestration-v2/ThreadViewers.ts";
@@ -1358,7 +1359,9 @@ it.effect("shares each live event item across subscribers and dedupes bodies per
       }
       return value;
     };
-    const live: ReadonlyArray<OrchestrationV2StoredEvent> = freeze([
+    // The live buffer sizes items by serializing them, which calls each event's toJSON.
+    let serializedEvents = 0;
+    const rawLive: ReadonlyArray<OrchestrationV2StoredEvent> = [
       {
         sequence: 1,
         commandId: null,
@@ -1406,11 +1409,16 @@ it.effect("shares each live event item across subscribers and dedupes bodies per
           },
         },
       },
-    ] as ReadonlyArray<OrchestrationV2StoredEvent>);
-    const stringify = yield* Effect.acquireRelease(
-      Effect.sync(() => vi.spyOn(JSON, "stringify")),
-      (spy) => Effect.sync(() => spy.mockRestore()),
-    );
+    ] as ReadonlyArray<OrchestrationV2StoredEvent>;
+    for (const entry of rawLive) {
+      Object.defineProperty(entry.event, "toJSON", {
+        value() {
+          serializedEvents += 1;
+          return { ...entry.event };
+        },
+      });
+    }
+    const live = freeze(rawLive);
     // The EventSink hands every subscriber the same projected objects.
     const subscribe = (acceptDedupedBodies: boolean) =>
       subscribeOrchestrationV2Thread({ threadId, afterSequence: 0, acceptDedupedBodies }).pipe(
@@ -1435,10 +1443,7 @@ it.effect("shares each live event item across subscribers and dedupes bodies per
       textOmitted: true,
     });
     // The live buffer sizes each shared item once, not once per subscriber.
-    assert.lengthOf(
-      stringify.mock.calls.filter(([value]) => value?.kind === "event"),
-      live.length,
-    );
+    assert.equal(serializedEvents, live.length);
   }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),
 );
 
@@ -1689,6 +1694,8 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   }),
   Layer.mock(BackgroundPolicy.BackgroundPolicy)({}),
   Layer.mock(CheckpointDiffQuery.CheckpointDiffQuery)({}),
+  Layer.mock(CheckpointStore.CheckpointStore)({}),
+  Layer.mock(HomeWidgets.HomeWidgetService)({}),
   Layer.mock(NativeChildWorkQuery.NativeChildWorkQuery)({}),
   Layer.mock(CommandOutputHub.CommandOutputHub)({}),
   ThreadViewers.layer,

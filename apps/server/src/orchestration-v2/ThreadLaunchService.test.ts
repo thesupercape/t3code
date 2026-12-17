@@ -2533,7 +2533,10 @@ it.effect("shared intake preserves durable attachment bytes after a lost launch 
     assert.equal(rejectedEdit._tag, "OrchestratorCommandRejectedError");
     assert.equal((yield* claimedFiles).length, beforeRejectedEdit);
     assert.deepEqual(yield* fs.readFile(filePath), new Uint8Array([5, 6, 7, 8]));
-    const send = ThreadMessageIntake.sendToThread({
+    // The send path calls the intake's thread send directly when the send is not retryable.
+    const sendAttachments = yield* ThreadMessageIntake.makeAttachmentSender;
+    const send = sendAttachments({
+      retryable: false,
       commandId: CommandId.make("intake-send"),
       projectId,
       threadId: input.threadId,

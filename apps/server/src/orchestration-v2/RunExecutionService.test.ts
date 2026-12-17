@@ -64,6 +64,8 @@ import * as ProviderUsageAnalytics from "../telemetry/ProviderUsageAnalytics.ts"
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import * as PreviewAgentActivity from "../preview/PreviewAgentActivity.ts";
 import * as RunExecutionService from "./RunExecutionService.ts";
+import * as DelegateLaunches from "./DelegateLaunches.ts";
+import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as RunFinalizationService from "./RunFinalizationService.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
@@ -86,11 +88,15 @@ const rootAppThread = (id: ThreadId) =>
     lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: id },
   }) as OrchestrationV2AppThread;
 
+// Run execution reports launch outcomes to the delegate launch queue; no provider instances here.
+const layerRunExecutionWithLaunches = RunExecutionService.layer.pipe(
+  Layer.provide(DelegateLaunches.layer.pipe(Layer.provide(ProviderInstanceRegistry.layerEmpty))),
+);
 const layerTurnItemPositionsTest = Layer.mock(TurnItemPositionStore.TurnItemPositionStoreV2)({
   allocate: () => Effect.succeed(1),
 });
 
-const layerRunExecutionTest = RunExecutionService.layer.pipe(
+const layerRunExecutionTest = layerRunExecutionWithLaunches.pipe(
   Layer.provide(Layer.merge(NodeServices.layer, ThreadViewers.layer)),
   Layer.provide(
     Layer.mergeAll(
@@ -859,7 +865,7 @@ it.effect("passes the thread's MCP app context to the provider under a safe key"
     assert.equal(input.message.text, "What is on my list?");
   }).pipe(
     Effect.provide(
-      RunExecutionService.layer.pipe(
+      layerRunExecutionWithLaunches.pipe(
         Layer.provide(Layer.merge(NodeServices.layer, ThreadViewers.layer)),
         Layer.provide(
           Layer.mergeAll(
@@ -1004,7 +1010,7 @@ it.effect("starts the provider when checkpoint baseline capture fails", () =>
         effects: ReadonlyArray<PendingOrchestrationEffectV2>;
       }>
     >([]);
-    const layerTest = RunExecutionService.layer.pipe(
+    const layerTest = layerRunExecutionWithLaunches.pipe(
       Layer.provide(Layer.merge(NodeServices.layer, ThreadViewers.layer)),
       Layer.provide(
         Layer.mergeAll(
@@ -1136,7 +1142,7 @@ it.effect("prompts the provider only after a forked baseline capture finishes", 
     } as OrchestrationV2CheckpointScope;
     const run = { id: runId, threadId, ordinal: 1, providerInstanceId } as OrchestrationV2Run;
     const order = yield* Ref.make<ReadonlyArray<string>>([]);
-    const layerTest = RunExecutionService.layer.pipe(
+    const layerTest = layerRunExecutionWithLaunches.pipe(
       Layer.provide(Layer.merge(NodeServices.layer, ThreadViewers.layer)),
       Layer.provide(
         Layer.mergeAll(
@@ -1238,7 +1244,7 @@ it.effect.each(["failure", "interruption", "stale-attempt", "start-guard"] as co
       const refreshes = yield* Ref.make(0);
       const guardedWrites = yield* Ref.make(0);
       const writes = yield* Ref.make<ReadonlyArray<ReadonlyArray<OrchestrationV2DomainEvent>>>([]);
-      const layerTest = RunExecutionService.layer.pipe(
+      const layerTest = layerRunExecutionWithLaunches.pipe(
         Layer.provide(Layer.merge(NodeServices.layer, ThreadViewers.layer)),
         Layer.provide(
           Layer.mergeAll(
@@ -1414,7 +1420,7 @@ it.effect("ingests new member threads of an owned child after the root turn term
     const order = yield* Ref.make<ReadonlyArray<string>>([]);
     const origins = yield* Ref.make<ReadonlyArray<readonly [string, unknown, unknown]>>([]);
     const requests = yield* Ref.make<ReadonlyArray<string>>([]);
-    const layerTest = RunExecutionService.layer.pipe(
+    const layerTest = layerRunExecutionWithLaunches.pipe(
       Layer.provide(Layer.merge(NodeServices.layer, ThreadViewers.layer)),
       Layer.provide(
         Layer.mergeAll(
@@ -1982,7 +1988,7 @@ it.effect(
       const written = yield* Ref.make<ReadonlyArray<OrchestrationV2DomainEvent>>([]);
       const ingested = yield* Ref.make<ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>>([]);
       const ingestionDone = yield* Deferred.make<void>();
-      const layerTest = RunExecutionService.layer.pipe(
+      const layerTest = layerRunExecutionWithLaunches.pipe(
         Layer.provide(Layer.merge(NodeServices.layer, ThreadViewers.layer)),
         Layer.provide(
           Layer.mergeAll(
@@ -2424,7 +2430,7 @@ it.effect("settles native subagents when a workspace handoff completes the root 
     const providerInstanceId = ProviderInstanceId.make("codex");
     const written = yield* Ref.make<ReadonlyArray<OrchestrationV2DomainEvent>>([]);
     const ingestionDone = yield* Deferred.make<void>();
-    const layerTest = RunExecutionService.layer.pipe(
+    const layerTest = layerRunExecutionWithLaunches.pipe(
       Layer.provide(Layer.merge(NodeServices.layer, ThreadViewers.layer)),
       Layer.provide(
         Layer.mergeAll(
@@ -3351,7 +3357,7 @@ function captureRootRunTermination(input: {
           }
         }
       });
-    const layerTest = RunExecutionService.layer.pipe(
+    const layerTest = layerRunExecutionWithLaunches.pipe(
       Layer.provide(Layer.merge(NodeServices.layer, ThreadViewers.layer)),
       Layer.provide(
         Layer.mergeAll(
@@ -3940,7 +3946,7 @@ function runBackgroundItemScenario(
             true,
           )
         : undefined;
-    const layerTest = RunExecutionService.layer.pipe(
+    const layerTest = layerRunExecutionWithLaunches.pipe(
       Layer.provide(Layer.merge(NodeServices.layer, ThreadViewers.layer)),
       Layer.provide(
         Layer.mergeAll(

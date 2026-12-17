@@ -20,6 +20,12 @@ Both options start off in **Settings → Threads → Questions and approvals**.
 - **Ask less** checks one factual question at a time in a named client section. Codex and Claude can use a matching earlier answer, a bookmark note on that question, or an explicit question and answer in the section’s decisions. If records disagree or the lookup takes too long, the question comes to you. **Undo reuse** stops future use of that match. It cannot withdraw evidence already delivered.
 - **Plain approvals** shows the action and location with **Allow** and **Deny**. Review the details before allowing a command. Simultaneous requests to read the same file can share a prompt. **Always allow this in this client** applies to that file in this section. Choose **Revoke** in the same settings to ask again.
 
+## Remembering T3 Code tool approvals
+
+When Codex asks to run a built-in T3 Code tool, such as starting a delegate, choose **Always allow in this project** to remember your approval for that tool and Codex instance. New threads in the same project use the saved approval.
+
+Open **Settings → Tools → T3 Code tools** to revoke an approval. On mobile, open **Settings → Threads → T3 Code tools**. **Reset all** clears the approvals shown by your current filters.
+
 ## Git push hooks below Full access
 
 When an agent below **Full access** opens a PR using T3 Code's built-in pull request tool and the push would execute local Git hooks (`pre-push`, `reference-transaction`, or `hook.<name>.command`), T3 Code prompts you every time—naming the branch and hook files/commands—before pushing.

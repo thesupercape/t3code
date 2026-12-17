@@ -127,6 +127,52 @@ const realQueryRunner = layerQueryRunner.pipe(
   Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
 );
 
+it.effect("finds a subagent's launch call under the instance's own CLAUDE_CONFIG_DIR", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const configDir = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "t3-claude-subagent-config-",
+      });
+      const subagentsDir = path.join(
+        yield* writeClaudeSession(configDir),
+        FORK_SESSION_ID,
+        "subagents",
+      );
+      yield* fileSystem.makeDirectory(subagentsDir, { recursive: true });
+      yield* fileSystem.writeFileString(
+        path.join(subagentsDir, "agent-a1.jsonl"),
+        JSON.stringify({
+          ...sessionEntry("bbbbbbbb-0000-4000-8000-000000000001", null, {
+            role: "user",
+            content: "launch brief",
+          }),
+          isSidechain: true,
+          agentId: "a1",
+        }),
+      );
+      // Current CLIs record the launch call only in this sidecar, not in the transcript.
+      yield* fileSystem.writeFileString(
+        path.join(subagentsDir, "agent-a1.meta.json"),
+        JSON.stringify({ agentType: "general-purpose", toolUseId: "toolu_launch" }),
+      );
+
+      const runner = yield* ClaudeAgentSdkQueryRunner.pipe(Effect.provide(realQueryRunner));
+      const toolUseId = yield* runner.subagentLaunchToolUseId({
+        sessionId: FORK_SESSION_ID,
+        agentId: "a1",
+        dir: "/repo",
+        environment: { ...process.env, CLAUDE_CONFIG_DIR: configDir },
+        threadId: ThreadId.make("thread-subagent-config-dir"),
+        providerSessionId: ProviderSessionId.make("session-subagent-config-dir"),
+      });
+
+      assert.equal(toolUseId, "toolu_launch");
+    }),
+  ).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
 const resumedMcpQueryInput = {
   threadId: ThreadId.make("thread-restart-registration"),
   providerSessionId: ProviderSessionId.make("session-restart-registration"),
@@ -543,6 +589,9 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
         processRow(5100, 1, 10),
         processRow(6001, 6000, 10),
         processRow(7000, 1, 10),
+        processRow(7100, 1, 10),
+        processRow(7200, 1, 10),
+        processRow(7300, 7000, 10),
       ];
       const psEnvOutput = [
         ` 4728 /Applications/My App.app/Contents/MacOS/My App PATH=/usr/bin ${marker}`,
@@ -552,16 +601,26 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
         " 7000 /usr/local/bin/node unrelated.js PATH=/usr/bin",
       ].join("\n");
       const select = (comm: string) =>
-        selectMarkedMacOsDescendants(rows, psEnvOutput, marker, () => Effect.succeed(comm));
+        selectMarkedMacOsDescendants(
+          rows,
+          psEnvOutput,
+          marker,
+          () => Effect.succeed(comm),
+          new Set([7100, 7200, 7300]),
+        );
 
       const selected = yield* select(
-        [" 4728 /Applications/My App.app/Contents/MacOS/My App", " 5100 /usr/local/bin/node"].join(
-          "\n",
-        ),
+        [
+          " 4728 /Applications/My App.app/Contents/MacOS/My App",
+          " 5100 /usr/local/bin/node",
+          " 7000 /usr/local/bin/node",
+          " 7100 /bin/sleep",
+          " 7200 /Applications/Other.app/Contents/MacOS/Other",
+        ].join("\n"),
       );
       assert.deepStrictEqual(
         selected.map((row) => row.pid),
-        [5100, 6001],
+        [5100, 6001, 7100],
       );
       // An unknown executable spares the launchd root, never a job under a live parent.
       const unknown = yield* select("");

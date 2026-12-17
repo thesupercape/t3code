@@ -43,6 +43,40 @@ workflow("greet", { version: 1, payload: Schema.Struct({}), returns: Schema.Stri
 );
 `;
 
+const makeInMemoryAgents = () => {
+  const turns = new Map<string, Deferred.Deferred<AgentResult>>();
+  const turn = (key: string) => {
+    const existing = turns.get(key);
+    if (existing !== undefined) return existing;
+    const created = Deferred.makeUnsafe<AgentResult>();
+    turns.set(key, created);
+    return created;
+  };
+  return WorkflowAgents.of({
+    start: (input) =>
+      Effect.sync(() => {
+        turn(input.key);
+        return {
+          threadId: input.thread ?? `thread-${input.key}`,
+          turnId: input.key,
+          ...(input.environment === undefined ? {} : { environment: input.environment }),
+        };
+      }),
+    result: (started) => Deferred.await(turn(started.turnId)),
+    interrupt: (thread) =>
+      Effect.suspend(() => {
+        const key = thread.turnId;
+        const pending = key === undefined ? undefined : turns.get(key);
+        if (pending === undefined) return Effect.succeed("ended" as const);
+        return Deferred.succeed(pending, {
+          ending: "stopped",
+          detail: "interrupted",
+          reply: "",
+        }).pipe(Effect.map((stopped) => (stopped ? ("stopped" as const) : ("ended" as const))));
+      }),
+  });
+};
+
 /**
  * A folder holding `hold.ts`, and the workflow runtime over it on a fresh database. `engine`
  * stands in for the real one, which needs the clock to run for as long as it is up.
@@ -82,11 +116,7 @@ const setup = Effect.fn("setup")(function* (
       (definitions: ReadonlyArray<WorkflowDefinition>) =>
         engine?.(definitions) ??
         WorkflowEngine.layer(definitions, store).pipe(
-          Layer.provide(
-            agents === undefined
-              ? Layer.mock(WorkflowAgents)({})
-              : Layer.succeed(WorkflowAgents, agents),
-          ),
+          Layer.provide(Layer.succeed(WorkflowAgents, agents ?? makeInMemoryAgents())),
           Layer.provide(database),
           Layer.provide(NodeCrypto.layer),
         ),
@@ -475,7 +505,8 @@ it.live("a load that cannot find a helper counts it among the files it imports",
       import * as NodeServices from "@effect/platform-node/NodeServices";
       import * as Effect from "effect/Effect";
       import { loadDefinitions } from ${JSON.stringify(new URL("./WorkflowRuntime.ts", import.meta.url).href)};
-      const file = process.argv.at(-1);
+      // macOS temp paths are symlinks (/var -> /private/var); compare against the real path.
+      const file = NodeFS.realpathSync(process.argv.at(-1));
       const helpers = NodePath.join(NodePath.dirname(file), "helpers");
       const program = Effect.gen(function* () {
         const missing = new Set();

@@ -106,6 +106,8 @@ import * as SessionStore from "../src/auth/SessionStore.ts";
 import * as BackgroundPolicy from "../src/background/BackgroundPolicy.ts";
 import * as HostPowerMonitor from "../src/background/HostPowerMonitor.ts";
 import * as CheckpointDiffQuery from "../src/checkpointing/CheckpointDiffQuery.ts";
+import * as CheckpointStore from "../src/checkpointing/CheckpointStore.ts";
+import * as HomeWidgets from "../src/homeWidgets.ts";
 import * as NpmRelease from "../src/cloud/npmRelease.ts";
 import * as ServerSelfUpdate from "../src/cloud/selfUpdate.ts";
 import * as ServerConfigModule from "../src/config.ts";
@@ -1342,6 +1344,8 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
           supported: true,
         }),
         Layer.mock(CheckpointDiffQuery.CheckpointDiffQuery)({}),
+        Layer.mock(CheckpointStore.CheckpointStore)({}),
+        Layer.mock(HomeWidgets.HomeWidgetService)({}),
         Layer.mock(NativeChildWorkQuery.NativeChildWorkQuery)({}),
         Layer.mock(CodexInstallation.CodexInstallation)({ managedDirectory: "/unused" }),
         Layer.mock(DeviceService.DeviceService)({}),
@@ -1464,6 +1468,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
         Layer.mock(ProviderRegistry.ProviderRegistry)({
           getProviders: Effect.succeed(initialProviders),
           streamChanges: Stream.fromQueue(providerChanges),
+          preloadAdapter: () => Effect.void,
         }),
         Layer.mock(UsageLimitSources.UsageLimitSources)({
           current: Effect.succeed([]),
@@ -1823,17 +1828,18 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
         }),
       );
 
-      // Single-field settings edit + subscribed client settingsPatched broadcast.
+      // Single-field settings edit + subscribed client settingsPatched broadcast. Auto-settle on
+      // merge is off by default here, so turning it on is a real change that gets broadcast.
       const updatedSettings = yield* wsConfig.client[WS_METHODS.serverUpdateSettings]({
-        patch: { sidebarAutoSettleOnMerge: false },
+        patch: { sidebarAutoSettleOnMerge: true },
         sparseResult: true,
         settingsDefaultsDigest: SERVER_SETTINGS_DEFAULTS_DIGEST,
       }).pipe(Effect.orDie);
-      assert.isFalse(updatedSettings.sidebarAutoSettleOnMerge);
+      assert.isTrue(updatedSettings.sidebarAutoSettleOnMerge);
       const settingsEvent = yield* collectUntil(
         configQueue,
         (event) =>
-          event.type === "settingsPatched" && event.payload.set.sidebarAutoSettleOnMerge === false,
+          event.type === "settingsPatched" && event.payload.set.sidebarAutoSettleOnMerge === true,
       );
       assert.isAbove(settingsEvent.length, 0);
       yield* wsConfig.recorder.awaitFlushed;

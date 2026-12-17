@@ -5,7 +5,7 @@ import { isAutomaticModelFallbackAllowed } from "@t3tools/shared/model";
 import {
   DEFAULT_MODEL_BY_PROVIDER,
   defaultInstanceIdForDriver,
-  resolveProjectProviderInstanceEnabled,
+  resolveReportedProviderEnabled,
   type ModelSelection,
   type ProjectId,
   type ProviderDriverKind,
@@ -18,10 +18,11 @@ import {
 import {
   normalizeProviderAccentColor,
   resolveProviderInstanceDisplayName,
+  resolveProviderInstanceInitials,
   shouldShowInstanceBadge,
 } from "@t3tools/client-runtime/state/provider-instance-display";
 
-export { normalizeProviderAccentColor, shouldShowInstanceBadge };
+export { normalizeProviderAccentColor, resolveProviderInstanceInitials, shouldShowInstanceBadge };
 
 /** Placeholder for untargetable drafts. Never persist or dispatch it; disable send until replaced. */
 export const NO_PROVIDER_MODEL_SELECTION: ModelSelection = {
@@ -200,7 +201,7 @@ export function applyProviderInstanceSettings(
             settings.projectSettingsOverrides[projectId]?.providerInstances?.[id]?.enabled === true
           )));
     const entry = hiddenFromPicker ? { ...original, hiddenFromPicker } : original;
-    const enabled = resolveProjectProviderInstanceEnabled(settings, projectId, entry.instanceId);
+    const enabled = resolveReportedProviderEnabled(settings, projectId, entry.snapshot);
     if (entry.driverKind === "codex") {
       const config = Object.hasOwn(settings.providerInstances, entry.instanceId)
         ? settings.providerInstances[entry.instanceId]?.config
