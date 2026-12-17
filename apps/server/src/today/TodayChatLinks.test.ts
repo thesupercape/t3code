@@ -60,7 +60,7 @@ it("links a new work chat to its client as active work", () => {
   });
 });
 
-it("finds the client a chat names and leaves an unclear chat unassigned", () => {
+it("finds the client a chat names and files unnamed firm-section work under the firm", () => {
   const named = chat({
     id: "t-2",
     sectionId: "s-rh",
@@ -78,7 +78,49 @@ it("finds the client a chat names and leaves an unclear chat unassigned", () => 
     op: "create",
     clientCode: "GCM",
   });
-  expect(ops.find((op) => op.threadId === "t-3")).toMatchObject({ op: "create", clientCode: "" });
+  expect(ops.find((op) => op.threadId === "t-3")).toMatchObject({
+    op: "create",
+    clientCode: "RSQ",
+  });
+});
+
+it("files chats by Connect's client names, the firm, or as system work", () => {
+  const book = {
+    clients: [
+      { id: 161, codes: ["CSTD"], names: ["CST Development LLC"] },
+      { id: 137, codes: ["HT NT MG"], names: ["Macklyn Group"] },
+      { id: 82, codes: ["HT"], names: ["Hartlaub"] },
+      { id: 162, codes: ["RSQ INTERNAL"], names: [null] },
+    ],
+    aliases: [
+      { code: "MG", id: 137 },
+      { code: "HTA", id: 82 },
+      { code: "RSQ", id: 162 },
+    ],
+    loopClients: [{ code: "TADAH", name: "Ta-Dah! Cleaning Services, LLC" }],
+  };
+  const named = (title: string, sectionId = "s-rh") =>
+    chat({ id: title, sectionId, title: "12/16 " + title, firstUserText: "Where are we?" });
+  const chats = [
+    named("Ta Dah Cleaning sales tax status"),
+    named("MG QBO Migration Review"),
+    named("December HTA T&M invoices"),
+    named("Timesheet catch-up"),
+    named("T3 bookmark overlaps text"),
+    named("Quote for a new prospect", "s-prospects"),
+  ];
+  const ops = planChatTriageLinks({
+    ...input(chats),
+    frontdeskClients: book,
+    projects: [
+      { id: "p-1", sections: [...sections, { id: "s-prospects", name: "HTA Prospects" }] },
+    ] as unknown as ChatLinkInput["projects"],
+  });
+  const codeOf = (title: string) => {
+    const op = ops.find((o) => o.threadId === title);
+    return op?.op === "create" ? op.clientCode : undefined;
+  };
+  expect(chats.map((c) => codeOf(c.id))).toEqual(["TADAH", "MG", "HTA", "RSQ", "SYS", ""]);
 });
 
 it("links a chat started from a triage item to that item instead of adding one", () => {
