@@ -210,12 +210,16 @@ interface Known {
   readonly names: string[];
 }
 
-// Firm-internal work files under RSQ. T3 and app work is system work, which triage keeps out of
-// client boxes like the other SYS items.
-const FIRM_CLIENT: Client = { code: "RSQ", name: "RSQ Internal" };
-const SYSTEM_CLIENT: Client = { code: "SYS", name: "System" };
+// The firm itself is not a client. Its own work files under the topic section it belongs to.
 const FIRM_CLIENT_CODES = new Set(["RSQ", "INTERNAL"]);
+// T3 and app-building chats are not client work and get no triage item.
 const SYSTEM_CHAT = /\b(?:T3|sidebar|bookmarks?|apps?|Connect|Orla|Otis|Codex)\b/i;
+const ASSISTANT_SECTION = /^right hand$/i;
+// Assistant chats about these topics file under the matching topic section.
+const TOPICS: readonly (readonly [RegExp, RegExp])[] = [
+  [/\b(?:prospects?|referrals?)\b/i, /prospect/i],
+  [/\bpayroll\b/i, /payroll/i],
+];
 
 /** Lowercase word pieces, so "Ta-Dah!", "Ta Dah" and "TADAH" compare equal when joined. */
 function pieces(text: string) {
@@ -285,10 +289,8 @@ function clientBook(directory: ConnectClientDirectory, frontdesk?: FrontdeskClie
   return book;
 }
 
-function asClient(entry: Known): Client {
-  return entry.codes.some((code) => FIRM_CLIENT_CODES.has(plainCode(code)))
-    ? FIRM_CLIENT
-    : { code: entry.code, name: entry.name };
+function isFirm(entry: Known) {
+  return entry.codes.some((code) => FIRM_CLIENT_CODES.has(plainCode(code)));
 }
 
 /**
@@ -344,27 +346,45 @@ function mentionedClient(
     const named = directoryMatch(directory, undefined, [prompt[1]!.trim()]);
     if (named) return { code: named.code, name: named.name };
   }
-  const inTitle = namedClients(title, book, true);
+  const clients = (found: [number, number][]) => found.filter(([index]) => !isFirm(book[index]!));
+  const client = (index: number) => ({ code: book[index]!.code, name: book[index]!.name });
+  const inTitle = clients(namedClients(title, book, true));
   if (inTitle.length) {
     const first = inTitle.filter(([, at]) => at === inTitle[0]![1]);
-    return first.length === 1 ? asClient(book[first[0]![0]]!) : null;
+    return first.length === 1 ? client(first[0]![0]) : null;
   }
-  const inBody = namedClients(body, book, false);
-  return inBody.length === 1 ? asClient(book[inBody[0]![0]]!) : null;
+  const inBody = clients(namedClients(body, book, false));
+  return inBody.length === 1 ? client(inBody[0]![0]) : null;
 }
 
-/** No client named: app work is system work; a chat in a firm section is the firm's own work. */
-function fallbackClient(chat: ChatLinkThread, project: ChatLinkProject | undefined): Client | null {
-  if (SYSTEM_CHAT.test(chatTitle(chat.title))) return SYSTEM_CLIENT;
+/**
+ * No client named: the chat's own section is its link. Assistant chats about a topic that has its
+ * own section, like prospects or payroll, file there. Triage boxes items by section name.
+ */
+function topicFor(chat: ChatLinkThread, project: ChatLinkProject | undefined): Client | null {
   const section = project?.sections.find((s) => s.id === chat.sectionId);
-  if (!project || !section || /prospect/i.test(section.name)) return null;
-  if (connectClientForSection(project.sections, section.id)?.multipleClients) return null;
-  return FIRM_CLIENT;
+  let target = section;
+  if (project && (!section || ASSISTANT_SECTION.test(section.name))) {
+    const title = chatTitle(chat.title);
+    for (const [about, named] of TOPICS) {
+      const matches = project.sections.filter((s) => named.test(s.name));
+      if (about.test(title) && matches.length === 1) {
+        target = matches[0];
+        break;
+      }
+    }
+  }
+  return target ? { code: "", name: target.name } : null;
+}
+
+/** Item identity: the client code, or the topic section an uncoded chat files under. */
+function linkKey(client: Client | null) {
+  return client?.code || (client ? "@" + client.name : "");
 }
 
 export function chatWorkId(threadId: string, clientCode: string) {
   const digest = NodeCrypto.createHash("sha256")
-    .update(threadId + "\u0000" + plainCode(clientCode))
+    .update(threadId + "\u0000" + (clientCode.startsWith("@") ? clientCode : plainCode(clientCode)))
     .digest("hex");
   return "chatwork-" + digest.slice(0, 24);
 }
@@ -405,9 +425,11 @@ function isWorkChat(
 }
 
 function summaryFor(thread: ChatLinkThread, sectionName: string | null, client: Client | null) {
+  const filed =
+    client && !client.code && client.name !== sectionName ? " · filed under " + client.name : "";
   return [
     "Active chat: " + chatTitle(thread.title) + ".",
-    "Chat: " + (sectionName ?? "Unsorted") + (client ? "" : " · client not clear yet"),
+    "Chat: " + (sectionName ?? "Unsorted") + (client ? filed : " · client not clear yet"),
     "What's next: the chat is working on this. Open it to follow along.",
     "This item follows the chat and closes on its own when the chat is settled.",
   ].join("\n");
@@ -441,7 +463,7 @@ export function planChatTriageLinks(input: ChatLinkInput): ChatLinkOp[] {
       chat.id,
       sectionClient(project, chat.sectionId, input.directory) ??
         mentionedClient(chatTitle(chat.title), chat.firstUserText ?? "", input.directory, book) ??
-        fallbackClient(chat, project),
+        topicFor(chat, project),
     );
   }
   const sameClient = (loop: ChatLinkLoop, client: Client | null | undefined) =>
@@ -527,18 +549,22 @@ export function planChatTriageLinks(input: ChatLinkInput): ChatLinkOp[] {
     const client = clientOf.get(chat.id) ?? null;
     const project = projects.get(chat.projectId);
     const sectionName = project?.sections.find((s) => s.id === chat.sectionId)?.name ?? null;
-    const id = chatWorkId(chat.id, client?.code ?? "");
+    const id = chatWorkId(chat.id, linkKey(client));
+    // T3 and app-building chats stay out of client triage.
+    const appWork = !client?.code && SYSTEM_CHAT.test(chatTitle(chat.title));
     const mine = chatWork.filter((loop) => loop.ownerThreadId === chat.id);
     for (const loop of mine) {
       handled.add(loop.id);
       if (!OPEN.has(loop.status)) continue;
-      if (linked.has(chat.id)) {
+      if (linked.has(chat.id) || appWork) {
         ops.push({
           op: "park",
           loopId: loop.id,
           threadId: chat.id,
           expectedUpdatedAt: loop.updatedAt,
-          reason: "Linked to its own Connect item.",
+          reason: appWork
+            ? "T3 and app work stays out of triage."
+            : "Linked to its own Connect item.",
         });
       } else if (loop.id !== id) {
         ops.push({
@@ -546,11 +572,11 @@ export function planChatTriageLinks(input: ChatLinkInput): ChatLinkOp[] {
           loopId: loop.id,
           threadId: chat.id,
           expectedUpdatedAt: loop.updatedAt,
-          reason: "The chat now works for a different client.",
+          reason: "The chat now files under a different client or section.",
         });
       }
     }
-    if (linked.has(chat.id)) continue;
+    if (linked.has(chat.id) || appWork) continue;
     const current = mine.find((loop) => loop.id === id);
     const title = chatTitle(chat.title);
     if (!current) {
