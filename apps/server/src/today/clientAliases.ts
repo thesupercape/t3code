@@ -21,7 +21,7 @@ const clientAliases: Readonly<Record<string, readonly string[]>> = {
   MERC: ["Minkari", "Earth Rabbit"],
   TFS: ["Trilogy Fitness"],
   KMA: ["Ken Manges"],
-  CSTD: ["CST Dev"],
+  CSTD: ["CST Dev", "UPS Store"],
   STEM: ["STEM Electrical"],
 };
 

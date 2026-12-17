@@ -29,8 +29,7 @@ const HELPER_OWNERS = new Set([
   "Christine",
 ]);
 const FIRM_PREFIX = /^(?:HTA?|HTC|HST|BEC?|RSQ)\s+/i;
-const GENERIC_CODES = new Set(["HT", "HTA", "HTC", "HST", "BE", "BEC", "RSQ"]);
-// The firms themselves. A chat that names the firm is not about one client.
+// The firms themselves. In a chat's first message these name the firm, not a client.
 const FIRM_CODES = new Set(["HT", "HTA", "RSQ", "BE"]);
 const TRIAGE_PROMPT = /^Please help me work through this triage item\.\s*\n\s*Client:\s*(.+)$/m;
 const LEGAL_SUFFIX = /,?\s+(?:LLC|L\.L\.C\.|Inc\.?|Co\.?|Corp\.?|Ltd\.?|PLLC|LLP|PC)\.?$/i;
@@ -81,6 +80,8 @@ export interface ChatLinkInput {
   /** Open Connect items plus every chat-work item. */
   readonly loops: readonly ChatLinkLoop[];
   readonly directory: ConnectClientDirectory;
+  /** Connect's own client records, read from its database. */
+  readonly frontdeskClients?: FrontdeskClients | undefined;
   /** Snapshot time. Writes carry this time so a settle after the snapshot is never woken. */
   readonly at: string;
 }
@@ -155,10 +156,6 @@ function chatTitle(title: string) {
   );
 }
 
-function escape(text: string) {
-  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
 function clientNames(entry: ConnectClientDirectory[number]) {
   const names = [entry.name, entry.name.replace(LEGAL_SUFFIX, ""), ...(entry.aliases ?? [])];
   return [...new Set(names.map((name) => name.trim()).filter(Boolean))];
@@ -194,30 +191,175 @@ function sectionClient(
   return code || name ? { code, name: name ?? code } : null;
 }
 
-/** Only one clearly named client counts. Anything else stays unassigned. */
-function mentionedClient(text: string, directory: ConnectClientDirectory): Client | null {
-  const prompt = TRIAGE_PROMPT.exec(text);
+/** Connect's own client records: names, reviewed alias codes, and prospects only Connect items name. */
+export interface FrontdeskClients {
+  readonly clients: readonly {
+    readonly id: number;
+    readonly codes: readonly (string | null)[];
+    readonly names: readonly (string | null)[];
+  }[];
+  readonly aliases: readonly { readonly code: string; readonly id: number }[];
+  readonly loopClients: readonly { readonly code: string; readonly name: string }[];
+}
+
+/** One client and every code and name it goes by. */
+interface Known {
+  readonly code: string;
+  readonly name: string;
+  readonly codes: string[];
+  readonly names: string[];
+}
+
+// Firm-internal work files under RSQ. T3 and app work is system work, which triage keeps out of
+// client boxes like the other SYS items.
+const FIRM_CLIENT: Client = { code: "RSQ", name: "RSQ Internal" };
+const SYSTEM_CLIENT: Client = { code: "SYS", name: "System" };
+const FIRM_CLIENT_CODES = new Set(["RSQ", "INTERNAL"]);
+const SYSTEM_CHAT = /\b(?:T3|sidebar|bookmarks?|apps?|Connect|Orla|Otis|Codex)\b/i;
+
+/** Lowercase word pieces, so "Ta-Dah!", "Ta Dah" and "TADAH" compare equal when joined. */
+function pieces(text: string) {
+  return [...text.normalize("NFKC").matchAll(/[\p{L}\p{N}]+/gu)].map((m) => ({
+    raw: m[0],
+    low: m[0].toLowerCase(),
+  }));
+}
+
+function squash(text: string) {
+  return pieces(text)
+    .map((piece) => piece.low)
+    .join("");
+}
+
+function codeLike(text: string) {
+  return /^[A-Z0-9][A-Z0-9 &]{0,11}$/.test(text.trim());
+}
+
+/** Connect's directory plus Connect's client records, one entry per client. */
+function clientBook(directory: ConnectClientDirectory, frontdesk?: FrontdeskClients): Known[] {
+  const book: Known[] = directory.map((entry) => ({
+    code: entry.code,
+    name: entry.name,
+    codes: [entry.code, ...(entry.aliases ?? []).filter(codeLike)].filter(Boolean),
+    names: clientNames(entry).filter((name) => !codeLike(name)),
+  }));
+  const connect = book.length;
+  if (!frontdesk) return book;
+  // Reviewed alias codes win over imported codes, which can collide.
+  const aliasOwner = new Map(frontdesk.aliases.map((a) => [a.code.toUpperCase(), a.id]));
+  const records = [
+    ...frontdesk.clients.map((client) => ({
+      codes: [
+        ...frontdesk.aliases.filter((a) => a.id === client.id).map((a) => a.code),
+        ...client.codes.filter(
+          (code): code is string =>
+            !!code && (aliasOwner.get(code.toUpperCase()) ?? client.id) === client.id,
+        ),
+      ],
+      names: client.names.filter((name): name is string => !!name?.trim()),
+    })),
+    ...frontdesk.loopClients.map((client) => ({ codes: [client.code], names: [client.name] })),
+  ];
+  for (const record of records) {
+    const codes = [...new Set(record.codes.map((code) => code.trim()).filter(Boolean))];
+    const names = [...new Set(record.names.flatMap((name) => [name, ...name.split(/\s+dba\s+/i)]))]
+      .map((name) => name.replace(LEGAL_SUFFIX, "").trim())
+      .filter(Boolean);
+    if (!codes.length && !names.length) continue;
+    const plain = new Set(codes.map(plainCode));
+    const keys = new Set(names.map(squash).filter((key) => key.length >= 5));
+    const same = book
+      .slice(0, connect)
+      .filter(
+        (entry) =>
+          entry.codes.some((code) => plain.has(plainCode(code))) ||
+          entry.names.some((name) => keys.has(squash(name))),
+      );
+    if (same.length === 1) {
+      same[0]!.codes.push(...codes);
+      same[0]!.names.push(...names);
+    } else {
+      book.push({ code: codes[0] ?? "", name: names[0] ?? codes[0]!, codes, names });
+    }
+  }
+  return book;
+}
+
+function asClient(entry: Known): Client {
+  return entry.codes.some((code) => FIRM_CLIENT_CODES.has(plainCode(code)))
+    ? FIRM_CLIENT
+    : { code: entry.code, name: entry.name };
+}
+
+/**
+ * Where each client is named in the text: names and longer codes ignoring case, spaces and
+ * punctuation, short codes only as the exact capitalized word. Firm codes count only in a title.
+ */
+function namedClients(text: string, book: readonly Known[], title: boolean) {
+  const words = pieces(text);
+  const loose = new Map<string, Set<number>>();
+  const exact = new Map<string, Set<number>>();
+  const add = (map: Map<string, Set<number>>, key: string, index: number) =>
+    map.set(key, (map.get(key) ?? new Set()).add(index));
+  book.forEach((entry, index) => {
+    for (const name of entry.names) {
+      const key = squash(name);
+      if (key.length >= 5) add(loose, key, index);
+    }
+    for (const code of new Set([...entry.codes, ...entry.codes.map(plainCode)])) {
+      const key = squash(code);
+      if (!title && (FIRM_CODES.has(plainCode(code)) || key.length < 3)) continue;
+      if (key.length >= 2) add(exact, code.replace(/[^A-Za-z0-9]+/g, ""), index);
+      if (title && key.length >= 4) add(loose, key, index);
+    }
+  });
+  const found = new Map<number, number>();
+  for (let start = 0; start < words.length; start += 1) {
+    let joined = "";
+    let raw = "";
+    for (let end = start; end < Math.min(words.length, start + 6); end += 1) {
+      joined += words[end]!.low;
+      raw += words[end]!.raw;
+      const hits = [
+        ...(end > start ? (loose.get(joined) ?? []) : []),
+        ...(exact.get(raw) ?? []),
+        ...(end === start && joined.length >= 5 ? (loose.get(joined) ?? []) : []),
+      ];
+      // A name that fits two clients names neither.
+      if (new Set(hits).size === 1 && !found.has(hits[0]!)) found.set(hits[0]!, start);
+    }
+  }
+  return [...found.entries()].sort((a, b) => a[1] - b[1]);
+}
+
+/** The client a chat names: the first one in its title, else the only one in its first message. */
+function mentionedClient(
+  title: string,
+  body: string,
+  directory: ConnectClientDirectory,
+  book: readonly Known[],
+): Client | null {
+  const prompt = TRIAGE_PROMPT.exec(body);
   if (prompt) {
     const named = directoryMatch(directory, undefined, [prompt[1]!.trim()]);
     if (named) return { code: named.code, name: named.name };
   }
-  const found = new Map<string, Client>();
-  for (const entry of directory) {
-    if ((!entry.code && !entry.name) || FIRM_CODES.has(plainCode(entry.code))) continue;
-    const named = clientNames(entry).some(
-      (name) =>
-        name.length >= 5 &&
-        new RegExp("(?<![\\p{L}\\p{N}])" + escape(name) + "(?![\\p{L}\\p{N}])", "iu").test(text),
-    );
-    const codes = [entry.code, plainCode(entry.code)].filter(
-      (code) => code.length >= 3 && !GENERIC_CODES.has(code.toUpperCase()),
-    );
-    const coded = codes.some((code) =>
-      new RegExp("(?<![A-Za-z0-9])" + escape(code) + "(?![A-Za-z0-9])").test(text),
-    );
-    if (named || coded) found.set(entry.code || entry.name, { code: entry.code, name: entry.name });
+  const inTitle = namedClients(title, book, true);
+  if (inTitle.length) {
+    const first = inTitle.filter(([, at]) => at === inTitle[0]![1]);
+    return first.length === 1 ? asClient(book[first[0]![0]]!) : null;
   }
-  return found.size === 1 ? [...found.values()][0]! : null;
+  const inBody = namedClients(body, book, false);
+  return inBody.length === 1 ? asClient(book[inBody[0]![0]]!) : null;
+}
+
+/** No client named: app work is system work; a chat in a firm section is the firm's own work. */
+function fallbackClient(chat: ChatLinkThread, project: ChatLinkProject | undefined): Client | null {
+  if (SYSTEM_CHAT.test(chatTitle(chat.title))) return SYSTEM_CLIENT;
+  const section = project?.sections.find((s) => s.id === chat.sectionId);
+  if (!project || !section || /prospect/i.test(section.name)) return null;
+  if (connectClientForSection(project.sections, section.id)?.multipleClients) return null;
+  return FIRM_CLIENT;
 }
 
 export function chatWorkId(threadId: string, clientCode: string) {
@@ -291,13 +433,15 @@ export function planChatTriageLinks(input: ChatLinkInput): ChatLinkOp[] {
   const chatWork = input.loops.filter((loop) => loop.workKind === CHAT_WORK_KIND);
   const ops: ChatLinkOp[] = [];
 
+  const book = clientBook(input.directory, input.frontdeskClients);
   const clientOf = new Map<string, Client | null>();
   for (const chat of chats) {
     const project = projects.get(chat.projectId);
     clientOf.set(
       chat.id,
       sectionClient(project, chat.sectionId, input.directory) ??
-        mentionedClient(chat.title + "\n" + (chat.firstUserText ?? ""), input.directory),
+        mentionedClient(chatTitle(chat.title), chat.firstUserText ?? "", input.directory, book) ??
+        fallbackClient(chat, project),
     );
   }
   const sameClient = (loop: ChatLinkLoop, client: Client | null | undefined) =>
@@ -492,6 +636,26 @@ SELECT json_object(
       AND json_extract(t.payload_json, '$.settledOverride') IS NOT 'settled'))
 );`;
 
+const clientQuery = String.raw`
+SELECT json_object(
+  'clients', json((SELECT coalesce(json_group_array(json_object('id', p.project_id,
+      'codes', json_array(json_extract(p.body, '$.code'),
+        json_extract(p.body, '$.client_info.identity.code')),
+      'names', json_array(json_extract(p.body, '$.client_info.identity.name'),
+        json_extract(p.body, '$.client_info.identity.legal_business_name'),
+        json_extract(p.body, '$.client_info.identity.dba'),
+        json_extract(p.body, '$.client_info.identity.qbo_company_name')))), '[]')
+    FROM client_properties p)),
+  'aliases', json((SELECT coalesce(json_group_array(json_object('code', code, 'id', client_id)), '[]')
+    FROM orla_aliases WHERE coalesce(code, '') <> '')),
+  'loopClients', json((SELECT coalesce(json_group_array(json_object('code', client_code,
+      'name', client_name)), '[]')
+    FROM (SELECT DISTINCT client_code, client_name FROM orla_loops
+      WHERE coalesce(client_id, '') = '' AND coalesce(work_kind, '') <> 'chat_work'
+        AND coalesce(client_code, '') NOT IN ('', 'SYS')
+        AND coalesce(client_name, '') NOT IN ('', 'Unassigned'))))
+);`;
+
 const loopQuery = String.raw`
 SELECT coalesce(json_group_array(json_object('id', id, 'status', status,
   'clientCode', coalesce(client_code, ''), 'clientName', coalesce(client_name, ''),
@@ -606,6 +770,15 @@ async function readChatLinkInput(
   const loops = JSON.parse(
     await run("/usr/bin/sqlite3", ["-readonly", paths.frontdeskDb], loopQuery, 20_000),
   ) as ChatLinkLoop[];
+  // Older or partial FrontDesk databases may lack the client tables. Matching then uses Connect only.
+  const frontdeskClients = await run(
+    "/usr/bin/sqlite3",
+    ["-readonly", paths.frontdeskDb],
+    clientQuery,
+    20_000,
+  )
+    .then((output) => JSON.parse(output) as FrontdeskClients)
+    .catch(() => undefined);
   if (!directoryCache || now - directoryCache.at > 10 * 60_000) {
     const clients = await directory().catch(() => [] as ConnectClientDirectory);
     if (clients.length || !directoryCache) directoryCache = { at: now, clients };
@@ -617,6 +790,7 @@ async function readChatLinkInput(
     threads: t3.threads ?? [],
     loops,
     directory: directoryCache.clients,
+    frontdeskClients,
   };
 }
 
