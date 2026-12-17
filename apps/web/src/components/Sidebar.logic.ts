@@ -4,8 +4,12 @@ import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environ
 import {
   resolveThreadConnectionStatus,
   resolveThreadWorkingStartedAt,
+  type EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/models";
-import { isShownUnderParent } from "@t3tools/client-runtime/state/threads";
+import {
+  isShownUnderParent,
+  resolveListedAncestorThreadRef,
+} from "@t3tools/client-runtime/state/threads";
 import { type ThreadListSection } from "@t3tools/client-runtime/state/thread-list";
 import {
   hasUnseenCompletion,
@@ -939,7 +943,29 @@ export function buildSidebarThreadTree<
       childrenByParentKey.set(parentKey, siblings);
     }
   }
-  return { roots, childrenByParentKey };
+  return { roots, childrenByParentKey, parentByKey };
+}
+
+// Going to a chat shows it in the sidebar: the listed row (a side chat or subagent uses its
+// parent's row), the top-level row whose section holds it, and the collapsed parents to open.
+export function resolveSidebarRevealPath<T extends EnvironmentThreadShell>(
+  ref: ScopedThreadRef,
+  threads: readonly T[],
+): { readonly row: T; readonly root: T; readonly expandKeys: readonly string[] } | null {
+  const keyOf = (thread: T) => scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
+  const byKey = new Map(threads.map((thread) => [keyOf(thread), thread]));
+  const row = byKey.get(scopedThreadKey(resolveListedAncestorThreadRef(ref, threads)));
+  if (row === undefined) return null;
+  const { parentByKey } = buildSidebarThreadTree(threads);
+  const expandKeys: string[] = [];
+  let key = keyOf(row);
+  for (let parentKey = parentByKey.get(key); parentKey !== undefined;) {
+    if (parentKey === keyOf(row) || expandKeys.includes(parentKey)) break;
+    if (byKey.get(parentKey)?.childrenExpanded !== true) expandKeys.push(parentKey);
+    key = parentKey;
+    parentKey = parentByKey.get(key);
+  }
+  return { row, root: byKey.get(key) ?? row, expandKeys };
 }
 
 export function filterSidebarV2VisibleThreads<

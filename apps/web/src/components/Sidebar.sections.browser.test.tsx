@@ -46,6 +46,7 @@ import Sidebar from "./Sidebar";
 import { SidebarProvider } from "./ui/sidebar";
 import { SidebarProjectSections } from "./sidebar/SidebarProjectSections";
 import { useChatTrailStore } from "./sidebar/chatTrailStore";
+import type { SidebarRouteReveal } from "./sidebar/routeReveal";
 import "../index.css";
 
 vi.mock("../state/entities", { spy: true });
@@ -161,9 +162,11 @@ describe("sidebar project sections", () => {
       },
     );
     vi.mocked(useOrchestrationCommand).mockReturnValue(update);
+    // AppSidebarLayout keeps one reveal record across Sidebar renders.
+    const routeReveal: SidebarRouteReveal = { observedKey: null, pendingKey: null };
     const sidebar = () => (
       <aside className="flex h-screen w-72 flex-col">
-        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+        <Sidebar routeReveal={routeReveal} />
       </aside>
     );
     const ui = () => <SidebarProvider>{sidebar()}</SidebarProvider>;
@@ -195,7 +198,7 @@ describe("sidebar project sections", () => {
         history: createMemoryHistory({ initialEntries: [initialPath] }),
       });
     };
-    return { ui, update, data, environmentId, projectId, threads, sectionRouter };
+    return { ui, update, data, environmentId, projectId, threads, sectionRouter, routeReveal };
   }
 
   it("opens Recent in the same sidebar and keeps old follow-ups easy to reach", async () => {
@@ -541,8 +544,8 @@ describe("sidebar project sections", () => {
     await expect
       .element(screen.getByRole("button", { name: "Collapse Zulu section" }))
       .toBeVisible();
-    // Opening from search never scrolls/snaps the sidebar list under the user's pointer.
-    expect(scroll.mock.contexts).not.toContain(
+    // The user asked for this section, so the sidebar scrolls to it once.
+    expect(scroll.mock.contexts).toContain(
       screen.container.querySelector('[data-project-section="zulu"]'),
     );
     expect(data.project.sections?.find((section) => section.id === "zulu")?.collapsed).toBe(true);
@@ -707,11 +710,11 @@ describe("sidebar project sections", () => {
     await expect
       .element(screen.getByRole("button", { name: "Collapse Empty child section" }))
       .toBeVisible();
-    // Opening a nested section from search never scrolls/snaps the sidebar list under the pointer.
-    expect(scroll.mock.contexts).not.toContain(
+    // The user asked for this section, so the sidebar scrolls to it once and keeps All environments.
+    expect(scroll.mock.contexts).toContain(
       screen.container.querySelector('[data-project-section="empty"]'),
     );
-    expect(useUiStateStore.getState().sidebarEnvironmentScopeId).toBe(environmentId);
+    expect(useUiStateStore.getState().sidebarEnvironmentScopeId).toBe("all");
     expect(data.project.sections?.find((section) => section.id === "empty")?.collapsed).toBe(true);
   });
 
@@ -1401,26 +1404,29 @@ describe("sidebar project sections", () => {
     });
     vi.mocked(useOrchestrationCommand).mockReturnValue(command);
 
+    using scrollSpy = vi.spyOn(Element.prototype, "scrollIntoView");
     const router = sectionRouter(`/${environmentId}/${quoteId}`);
     await using screen = await render(<RouterProvider router={router} />, { router: false });
 
-    // Collapsed section containing the open chat does NOT auto-expand or snap;
-    // instead it marks the section header and offers an explicit "Show in sidebar" control.
+    // Opening the app on a chat in a collapsed section opens that section for it, without saving,
+    // and centers the chat once.
     await vi.waitFor(() =>
       expect(
-        screen.container.querySelector('[data-section-contains-active="true"]'),
+        screen.container.querySelector(`[data-thread-item="${environmentId}:${quoteId}"]`),
       ).not.toBeNull(),
     );
-    await vi.waitFor(() =>
-      expect(screen.container.querySelector("[data-show-in-sidebar-bar]")).not.toBeNull(),
+    await vi.waitFor(() => expect(scrollSpy).toHaveBeenCalledWith({ block: "center" }));
+    scrollSpy.mockClear();
+    expect(data.project.sections?.find((section) => section.id === "prospects")?.collapsed).toBe(
+      true,
     );
-    expect(
-      screen.container.querySelector(`[data-thread-item="${environmentId}:${quoteId}"]`),
-    ).toBeNull();
+    const viewport = screen.container.querySelector<HTMLElement>(
+      "[data-slot='scroll-area-viewport']",
+    )!;
+    const scrollTop = viewport.scrollTop;
 
     // Alt-tab away (blur), an external settle happens while away, then return (focus).
-    // Sidebar must NEVER call scrollIntoView automatically on blur/focus.
-    using scrollSpy = vi.spyOn(Element.prototype, "scrollIntoView");
+    // The sidebar must NEVER scroll for blur/focus or a background change.
     await act(() => {
       window.dispatchEvent(new Event("blur"));
       useTestShells.setState({
@@ -1432,6 +1438,7 @@ describe("sidebar project sections", () => {
       document.dispatchEvent(new Event("visibilitychange"));
     });
     expect(scrollSpy).not.toHaveBeenCalled();
+    expect(viewport.scrollTop).toBe(scrollTop);
 
     // Way Back note appears cleanly after the external settle while away.
     await vi.waitFor(() =>
@@ -1441,8 +1448,7 @@ describe("sidebar project sections", () => {
     expect(notice?.textContent).toContain("12/16 Northwind quarterly");
     expect(notice?.textContent).toContain("moved to Settled");
 
-    // Clicking "Show in sidebar" explicitly expands the section + Settled list on demand.
-    await screen.getByRole("button", { name: "Show in sidebar" }).click();
+    // The open chat stays listed in its section's Settled list.
     await expect
       .element(screen.getByRole("button", { name: /12\/16 Northwind quarterly/ }))
       .toBeVisible();
@@ -1465,6 +1471,174 @@ describe("sidebar project sections", () => {
     await vi.waitFor(() =>
       expect(screen.container.querySelector("[data-chat-moved-notice]")).toBeNull(),
     );
+  });
+
+  async function setupNavigationReveal(stack: DisposableStack) {
+    const setup = await setupSectionSearch(stack);
+    const { data, environmentId, projectId } = setup;
+    data.project = {
+      ...data.project,
+      sections: [
+        { id: "above", name: "Above", collapsed: false },
+        { id: "zulu", name: "Zulu", collapsed: true },
+        { id: "below", name: "Below", collapsed: false },
+      ],
+    };
+    const filler = (sectionId: string, count: number) =>
+      Array.from({ length: count }, (_, index) =>
+        makeThreadFixture({
+          environmentId,
+          projectId,
+          id: ThreadId.make(`${sectionId}-${index}`),
+          title: `${sectionId} chat ${index}`,
+          sectionId,
+        }),
+      );
+    const parent = makeThreadFixture({
+      environmentId,
+      projectId,
+      id: ThreadId.make("parent"),
+      title: "Payroll parent",
+      sectionId: "zulu",
+    });
+    const child = makeThreadFixture({
+      environmentId,
+      projectId,
+      id: ThreadId.make("child"),
+      title: "Payroll child",
+      sectionId: "zulu",
+      lineage: {
+        rootThreadId: parent.id,
+        parentThreadId: parent.id,
+        relationshipToParent: "child",
+      },
+    });
+    const useTestShells = create(() => ({
+      shells: [...filler("above", 25), parent, child, ...filler("below", 25)],
+    }));
+    vi.mocked(useQuietThreadShells).mockImplementation(() => useTestShells((s) => s.shells));
+    vi.mocked(useVisibleThreadShells).mockImplementation(() => useTestShells((s) => s.shells));
+    const router = setup.sectionRouter("/");
+    const screen = await render(<RouterProvider router={router} />, { router: false });
+    const viewport = () =>
+      screen.container.querySelector<HTMLElement>("[data-slot='scroll-area-viewport']")!;
+    const row = (id: ThreadId) =>
+      screen.container.querySelector<HTMLElement>(`[data-thread-item="${environmentId}:${id}"]`);
+    const rowKeys = () =>
+      [...screen.container.querySelectorAll("[data-thread-item]")].map((entry) =>
+        entry.getAttribute("data-thread-item"),
+      );
+    const offCenter = (id: ThreadId) => {
+      const box = row(id)!.getBoundingClientRect();
+      const frame = viewport().getBoundingClientRect();
+      return Math.abs(box.top + box.height / 2 - (frame.top + frame.height / 2));
+    };
+    const goTo = (id: ThreadId) =>
+      act(() =>
+        router.navigate({
+          to: "/$environmentId/$threadId",
+          params: { environmentId, threadId: id },
+        }),
+      );
+    await expect.element(screen.getByText("below chat 24", { exact: true })).toBeInTheDocument();
+    return {
+      ...setup,
+      screen,
+      router,
+      useTestShells,
+      parent,
+      child,
+      viewport,
+      row,
+      rowKeys,
+      offCenter,
+      goTo,
+    };
+  }
+
+  it("centers the chat the user goes to, opening only its section and parent, and moves nothing else", async () => {
+    using stack = new DisposableStack();
+    const { screen, update, data, child, parent, row, rowKeys, offCenter, goTo, environmentId } =
+      await setupNavigationReveal(stack);
+    await using _screen = screen;
+    expect(row(child.id)).toBeNull();
+    const before = rowKeys();
+    await goTo(child.id);
+    await vi.waitFor(() => {
+      expect(row(child.id)).not.toBeNull();
+      expect(offCenter(child.id)).toBeLessThan(2);
+    });
+    expect(
+      screen.container
+        .querySelector(`[data-sidebar-row="${environmentId}:${child.id}"]`)
+        ?.getAttribute("aria-current"),
+    ).toBe("page");
+    // Nothing reorders: the rows listed before keep their order around the opened ones.
+    const opened = new Set([`${environmentId}:${parent.id}`, `${environmentId}:${child.id}`]);
+    expect(rowKeys().filter((key) => !opened.has(key!))).toEqual(
+      before.filter((key) => !opened.has(key!)),
+    );
+    // Other sections stay open, and nothing is saved: no collapse, section or child change.
+    await expect
+      .element(screen.getByRole("button", { name: "Collapse Above section" }))
+      .toBeVisible();
+    await expect
+      .element(screen.getByRole("button", { name: "Collapse Below section" }))
+      .toBeVisible();
+    expect(update).not.toHaveBeenCalled();
+    expect(data.project.sections?.map((section) => section.collapsed)).toEqual([
+      false,
+      true,
+      false,
+    ]);
+  });
+
+  it("never scrolls the sidebar for a background update, only when the user goes to a chat", async () => {
+    using stack = new DisposableStack();
+    const {
+      screen,
+      useTestShells,
+      viewport,
+      offCenter,
+      goTo,
+      environmentId,
+      projectId,
+      routeReveal,
+    } = await setupNavigationReveal(stack);
+    await using _screen = screen;
+    const target = ThreadId.make("above-18");
+    await goTo(target);
+    await vi.waitFor(() => expect(offCenter(target)).toBeLessThan(2));
+    // The user scrolls away; new messages, agent work and a new chat arrive.
+    using scroll = vi.spyOn(Element.prototype, "scrollIntoView");
+    await act(() => {
+      viewport().scrollTop = 0;
+    });
+    await act(() =>
+      useTestShells.setState(({ shells }) => ({
+        shells: [
+          ...shells.map((thread) =>
+            thread.id === target ? { ...thread, updatedAt: "2026-12-17T21:00:00.000Z" } : thread,
+          ),
+          makeThreadFixture({
+            environmentId,
+            projectId,
+            id: ThreadId.make("agent-new"),
+            title: "Agent started this",
+            sectionId: "below",
+          }),
+        ],
+      })),
+    );
+    await expect.element(screen.getByText("Agent started this", { exact: true })).toBeVisible();
+    // Only the user's navigation owes a centering, and nothing is owed, so nothing can scroll.
+    expect(routeReveal.pendingKey).toBeNull();
+    expect(scroll).not.toHaveBeenCalled();
+    expect(viewport().scrollTop).toBe(0);
+    // Going to a chat again centers it.
+    const other = ThreadId.make("above-23");
+    await goTo(other);
+    await vi.waitFor(() => expect(offCenter(other)).toBeLessThan(2));
   });
 
   it("shows a plain return reason on a settled chat row when new work brings it back", async () => {

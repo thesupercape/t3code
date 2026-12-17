@@ -78,9 +78,13 @@ export interface SidebarProjectSectionsProps {
         readonly sectionId: string | null;
         readonly threadId?: ThreadId;
         readonly parentSectionId?: string | undefined;
+        readonly rowThreadKey?: string | undefined;
+        readonly rootThreadId?: ThreadId | undefined;
       })
     | null
     | undefined;
+  // The user folded the linked section; whatever opened it stops holding it open.
+  readonly onLinkedSectionFolded?: (() => void) | undefined;
   readonly projects: readonly EnvironmentProject[];
   readonly threads: readonly EnvironmentThreadShell[];
   readonly drafts?: ReadonlyMap<string, readonly SectionDraft[]>;
@@ -150,7 +154,13 @@ function SectionGroup(props: {
   readonly canMakeSchedule: boolean;
   readonly first: boolean;
   readonly last: boolean;
-  readonly reveal?: (ScopedProjectRef & { readonly threadId?: ThreadId }) | null | undefined;
+  readonly reveal?:
+    | (ScopedProjectRef & {
+        readonly threadId?: ThreadId;
+        readonly rowThreadKey?: string | undefined;
+      })
+    | null
+    | undefined;
   readonly revealScroll?: boolean;
   readonly waitingReveal: object | null;
 }) {
@@ -169,9 +179,10 @@ function SectionGroup(props: {
     lastWaitingRevealRef.current = props.waitingReveal;
     headerRef.current?.scrollIntoView({ block: "start" });
   }, [props.waitingReveal]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- One-shot scroll ONLY when the user explicitly clicked "Show in sidebar" or "Go to section" (never on search/redirect).
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- One-shot scroll ONLY when the user explicitly clicked "Show in sidebar", "Go to section" or a section search result.
   useLayoutEffect(() => {
-    if (!props.reveal || props.revealScroll !== true) return;
+    // Going to a chat names its row; the sidebar centers that row itself.
+    if (!props.reveal || props.revealScroll !== true || props.reveal.rowThreadKey) return;
     if (lastSectionRevealRef.current === props.reveal) return;
     lastSectionRevealRef.current = props.reveal;
     const container = sectionRef.current;
@@ -183,7 +194,8 @@ function SectionGroup(props: {
           )}"]`,
         )
       : null;
-    (targetRow ?? container).scrollIntoView({ block: "center" });
+    if (targetRow) targetRow.scrollIntoView({ block: "center" });
+    else container.scrollIntoView({ block: "start" });
   }, [props.reveal, props.revealScroll]);
   const {
     setNodeRef: setDragNodeRef,
@@ -698,7 +710,12 @@ export function SidebarProjectSections(props: SidebarProjectSectionsProps) {
           // user actions ("Show in sidebar", "Go to section", clicking Waiting, or New chat in place) expand them.
           const showSettled =
             expandedSettled.has(parent) ||
-            (linked && settled.some((thread) => thread.id === props.linkedSection?.threadId));
+            (linked &&
+              settled.some(
+                (thread) =>
+                  thread.id === props.linkedSection?.threadId ||
+                  thread.id === props.linkedSection?.rootThreadId,
+              ));
           const expandedInPlace =
             inPlaceExpanded.has(parent) ||
             children.some((child) =>
@@ -829,8 +846,10 @@ export function SidebarProjectSections(props: SidebarProjectSectionsProps) {
                         return next;
                       });
                     }
-                    if (saved && linked)
+                    if (saved && linked) {
                       useSectionLinkStore.setState({ target: null, shouldScroll: false });
+                      props.onLinkedSectionFolded?.();
+                    }
                   });
               }}
               onRename={() => startEdit(project, section)}
