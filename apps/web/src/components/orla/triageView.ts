@@ -1,9 +1,10 @@
 import { useRouter } from "@tanstack/react-router";
 import { observeResize } from "../../lib/observeResize";
 import { useState, useLayoutEffect } from "react";
-import { useOwnerWindow } from "../../lib/ownerWindow";
+import { isElementOfAnyWindow, useOwnerWindow } from "../../lib/ownerWindow";
 
 // Keep navigation state in this window only. Never persist client filters to disk.
+const anchors = new WeakMap<object, Map<string, { id: string; offset: number }>>();
 const positions = new WeakMap<object, Map<string, number>>();
 const values = new WeakMap<object, Map<string, unknown>>();
 
@@ -38,19 +39,52 @@ export function useTriageScroll(key: string | undefined) {
     const viewport = parent;
     const map = positions.get(router) ?? new Map();
     positions.set(router, map);
+    const items = anchors.get(router) ?? new Map();
+    anchors.set(router, items);
+    const anchor = items.get(key);
     const top = map.get(key) ?? 0;
     // The first render can be a partial chat list while Connect catches up.
-    let pending = top > 0;
+    let pending = top > 0 || !!anchor;
     let disconnect: (() => void) | undefined;
     function restore() {
+      if (anchor) {
+        const row = content?.querySelector<HTMLElement>(
+          '[data-triage-item="' + CSS.escape(anchor.id) + '"]',
+        );
+        if (row) {
+          viewport.scrollTop +=
+            row.getBoundingClientRect().top - viewport.getBoundingClientRect().top - anchor.offset;
+          stop();
+          return;
+        }
+        viewport.scrollTop = top;
+        return;
+      }
       viewport.scrollTop = top;
       if (Math.abs(viewport.scrollTop - top) < 1) stop();
+    }
+    function select(e: MouseEvent) {
+      const row = e
+        .composedPath()
+        .find(
+          (target): target is HTMLElement =>
+            isElementOfAnyWindow(target) && target.hasAttribute("data-triage-item"),
+        );
+      if (!row?.dataset.triageItem) return;
+      items.set(key, {
+        id: row.dataset.triageItem,
+        offset: row.getBoundingClientRect().top - viewport.getBoundingClientRect().top,
+      });
+    }
+    function release() {
+      items.delete(key);
+      stop();
     }
     function stop() {
       pending = false;
       disconnect?.();
     }
-    if (top) {
+    if (top || anchor) {
       disconnect = observeResize(content, restore);
       viewport.addEventListener("wheel", stop);
       viewport.addEventListener("pointerdown", stop);
@@ -63,9 +97,17 @@ export function useTriageScroll(key: string | undefined) {
     // Siblings can disappear before ref cleanup and change scrollTop via scroll anchoring.
     viewport.addEventListener("scroll", remember);
     viewport.addEventListener("click", remember, true);
+    viewport.addEventListener("click", select, true);
+    viewport.addEventListener("wheel", release);
+    viewport.addEventListener("pointerdown", release);
+    viewport.addEventListener("keydown", release);
     return () => {
       viewport.removeEventListener("scroll", remember);
       viewport.removeEventListener("click", remember, true);
+      viewport.removeEventListener("click", select, true);
+      viewport.removeEventListener("wheel", release);
+      viewport.removeEventListener("pointerdown", release);
+      viewport.removeEventListener("keydown", release);
       stop();
       viewport.removeEventListener("wheel", stop);
       viewport.removeEventListener("pointerdown", stop);

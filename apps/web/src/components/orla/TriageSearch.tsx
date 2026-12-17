@@ -1,4 +1,5 @@
 /* oxlint-disable t3code/no-untranslated-copy -- Christine's private triage filters */
+import { useState } from "react";
 import { ArrowDownWideNarrowIcon, SearchIcon } from "lucide-react";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
@@ -30,6 +31,7 @@ export function TriageSearch({
   clients: readonly string[];
   update: (value: Filter) => void;
 }) {
+  const [showFilters, setShowFilters] = useState(false);
   function change(value: Partial<Filter>) {
     update({ ...filter, ...value, count: initialFilter.count });
   }
@@ -38,21 +40,33 @@ export function TriageSearch({
   return (
     <div className="grid min-w-0 gap-2 pb-2" role="search" aria-label="Triage">
       <div className="flex min-w-0 flex-wrap items-center gap-2">
-        <label className="flex min-w-0 flex-1 basis-64 items-center gap-2">
+        <label className="flex min-w-0 flex-1 basis-64 items-center gap-2 max-sm:basis-0">
           <SearchIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
           <Input
             type="search"
             size="lg"
             aria-label="Search triage"
-            placeholder="Find an item, client, section or chat"
+            placeholder="Search triage"
             value={filter.query}
             onChange={(e) => change({ query: e.target.value })}
           />
         </label>
+        <Button
+          className="hidden max-sm:inline-flex"
+          variant={active ? "secondary" : "outline"}
+          size="sm"
+          aria-expanded={showFilters}
+          onClick={() => setShowFilters(!showFilters)}
+        >
+          Filters{active ? " · On" : ""}
+        </Button>
         {clients.length > 0 && (
           <select
             aria-label="Filter by client"
-            className="min-w-0 max-w-full flex-1 basis-44 rounded-md border border-input bg-card px-2 py-1.5 text-sm"
+            className={
+              "min-w-0 max-w-full flex-1 basis-44 rounded-md border border-input bg-card px-2 py-1.5 text-sm" +
+              (showFilters ? " max-sm:basis-full" : " max-sm:hidden")
+            }
             value={filter.company}
             onChange={(e) => change({ company: e.target.value })}
           >
@@ -66,7 +80,7 @@ export function TriageSearch({
           </select>
         )}
       </div>
-      <div className="flex flex-wrap items-center gap-1">
+      <div className={"flex flex-wrap items-center gap-1" + (showFilters ? "" : " max-sm:hidden")}>
         {choices.map((status) => (
           <Button
             key={status}
