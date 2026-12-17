@@ -596,6 +596,12 @@ export const sameThreadGroup = (
   b: ThreadGroup | null | undefined,
 ) => a?.id === b?.id && a?.name === b?.name && iconKey(a?.icon) === iconKey(b?.icon);
 
+export const SidebarChangeActor = Schema.Struct({
+  kind: Schema.Literals(["user", "agent", "app"]),
+  label: TrimmedNonEmptyString,
+});
+export type SidebarChangeActor = typeof SidebarChangeActor.Type;
+
 export const OrchestrationV2AppThread = Schema.Struct({
   sectionMove: Schema.optional(
     Schema.Struct({
@@ -659,6 +665,8 @@ export const OrchestrationV2AppThread = Schema.Struct({
     Schema.withDecodingDefault(Effect.succeed(null)),
   ),
   unsettledAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
+  unsettledReason: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
+  lastSidebarChangeActor: Schema.optional(Schema.NullOr(SidebarChangeActor)),
   snoozedUntil: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   snoozedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   followUpAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
@@ -2841,6 +2849,8 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   settledOverride: Schema.NullOr(Schema.Literals(["settled", "active"])),
   settledAt: Schema.NullOr(Schema.DateTimeUtc),
   unsettledAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
+  unsettledReason: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
+  lastSidebarChangeActor: Schema.optional(Schema.NullOr(SidebarChangeActor)),
   snoozedUntil: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   snoozedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   followUpAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
@@ -2943,6 +2953,8 @@ export const OrchestrationV2ThreadShellPatch = Schema.Struct({
   settledOverride: Schema.optionalKey(OrchestrationV2ThreadShell.fields.settledOverride),
   settledAt: Schema.optionalKey(OrchestrationV2ThreadShell.fields.settledAt),
   unsettledAt: OrchestrationV2ThreadShell.fields.unsettledAt,
+  unsettledReason: OrchestrationV2ThreadShell.fields.unsettledReason,
+  lastSidebarChangeActor: OrchestrationV2ThreadShell.fields.lastSidebarChangeActor,
   snoozedUntil: OrchestrationV2ThreadShell.fields.snoozedUntil,
   snoozedAt: OrchestrationV2ThreadShell.fields.snoozedAt,
   followUpAt: Schema.optionalKey(Schema.NullOr(Schema.DateTimeUtc)),
@@ -3141,6 +3153,8 @@ export const OrchestrationV2ShellStreamItemBase = Schema.Union([
     sequence: NonNegativeInt,
     location: Schema.Literals(["active", "archive"]),
     threadId: ThreadId,
+    reason: Schema.optionalKey(Schema.Literals(["archived", "deleted"])),
+    actor: Schema.optionalKey(Schema.NullOr(SidebarChangeActor)),
   }),
 ]);
 
@@ -3739,9 +3753,13 @@ export const OrchestrationV2Command = Schema.Union([
     type: Schema.Literal("thread.unsettle"),
     commandId: CommandId,
     threadId: ThreadId,
-    reason: Schema.Literal("user"),
+    reason: Schema.Literals(["user", "new_work"]),
     // Undo of a settle restores the Active anchor it cleared instead of moving the thread to the top.
     restoreUnsettledAt: Schema.optional(Schema.NullOr(IsoDateTime)),
+    /** Short plain note shown on the sidebar row when new work brings a settled chat back. */
+    returnNote: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
+    /** For automatic new_work wakes, only unsettle if the thread was not manually re-settled later. */
+    expectedSettledAt: Schema.optional(Schema.DateTimeUtc),
   }),
   Schema.Struct({
     type: Schema.Literal("thread.snooze"),

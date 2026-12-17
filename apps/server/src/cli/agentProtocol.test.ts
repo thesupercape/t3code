@@ -256,20 +256,164 @@ const item = Schema.decodeSync(Schema.toCodecJson(OrchestrationV2TurnItem))({
 });
 
 describe("agent action boundary", () => {
-  it("archives only after every observed run has finished", () => {
+  it("archives agent-owned threads only after every observed run has finished and blocks archiving or settling user chats", () => {
+    const agentDetail = {
+      ...detail,
+      projection: {
+        ...detail.projection,
+        thread: { ...detail.projection.thread, createdBy: "agent" as const },
+      },
+    };
     const action = decodeAgentAction(
       envelope({ type: "thread.archive", commandId: "archive-a", threadId: "thread-a" }),
     );
-    expect(() => validateAgentAction(action, identity, shell, detail)).toThrow("unfinished runs");
+    expect(() => validateAgentAction(action, identity, shell, agentDetail)).toThrow(
+      "unfinished runs",
+    );
     expect(() =>
       validateAgentAction(action, identity, shell, {
-        ...detail,
+        ...agentDetail,
         projection: {
-          ...detail.projection,
-          runs: detail.projection.runs.map((run) => ({ ...run, status: "completed" })),
+          ...agentDetail.projection,
+          runs: agentDetail.projection.runs.map((run) => ({ ...run, status: "completed" })),
         },
       }),
     ).not.toThrow();
+
+    // User chats (both Unsorted and sectioned) cannot be archived or settled via t3 agent.
+    const completedUserDetail = {
+      ...detail,
+      projection: {
+        ...detail.projection,
+        runs: detail.projection.runs.map((run) => ({ ...run, status: "completed" as const })),
+      },
+    };
+    expect(() => validateAgentAction(action, identity, shell, completedUserDetail)).toThrow(
+      "Ask the user first",
+    );
+    const settleAction = decodeAgentAction(
+      envelope({ type: "thread.settle", commandId: "settle-a", threadId: "thread-a" }),
+    );
+    expect(() =>
+      validateAgentAction(settleAction, identity, shell, completedUserDetail, {
+        repositoryIdentity: true,
+        threadSettlement: true,
+      }),
+    ).toThrow("Ask the user first");
+  });
+
+  it("blocks section edits and client-section agent jobs while allowing otis-infrastructure tagging", () => {
+    expect(() =>
+      decodeAgentAction(
+        envelope({
+          type: "project.update",
+          commandId: "proj-sec",
+          projectId: "project-a",
+          sections: [{ id: "sec-1", name: "Prospects", collapsed: false }],
+        }),
+      ),
+    ).toThrow("limited to titles");
+    expect(() =>
+      decodeAgentAction(
+        envelope({
+          type: "thread.metadata.update",
+          commandId: "meta-sec",
+          threadId: "thread-a",
+          sectionId: "sec-1",
+        }),
+      ),
+    ).toThrow("limited to titles");
+    expect(() =>
+      decodeAgentAction(
+        envelope({
+          type: "thread.create",
+          commandId: "create-client-name",
+          threadId: "thread-ordinary",
+          projectId: "project-a",
+          title: "Ordinary title",
+          clientName: "New Section",
+          createdBy: "agent",
+          creationSource: "mcp",
+          modelSelection: thread.modelSelection,
+          runtimeMode: "approval-required",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+        }),
+      ),
+    ).toThrow("cannot create or auto-file into client sections");
+    expect(() =>
+      decodeAgentAction(
+        envelope({
+          type: "thread.create",
+          commandId: "create-job-client-sec",
+          threadId: "connect-job:584",
+          projectId: "project-a",
+          title: "Background job",
+          sectionId: "sec-client",
+          createdBy: "agent",
+          creationSource: "mcp",
+          modelSelection: thread.modelSelection,
+          runtimeMode: "approval-required",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+        }),
+      ),
+    ).toThrow("stay out of user client sections");
+    expect(() =>
+      decodeAgentAction(
+        envelope({
+          type: "thread.create",
+          commandId: "create-job-otis-sec",
+          threadId: "connect-job:584",
+          projectId: "project-a",
+          title: "Background job",
+          sectionId: "tsy:otis-work",
+          createdBy: "agent",
+          creationSource: "mcp",
+          modelSelection: thread.modelSelection,
+          runtimeMode: "approval-required",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+        }),
+      ),
+    ).not.toThrow();
+    const tagAction = decodeAgentAction(
+      envelope({
+        type: "thread.tag.set",
+        commandId: "tag-otis",
+        threadId: "thread-a",
+        tag: "otis-infrastructure",
+        tagged: true,
+      }),
+    );
+    // Reject tagging an existing user chat as internal agent work.
+    expect(() => validateAgentAction(tagAction, identity, shell, detail)).toThrow(
+      "cannot be tagged as internal agent work",
+    );
+    // Allow tagging an agent-owned thread as internal agent work.
+    expect(() =>
+      validateAgentAction(tagAction, identity, shell, {
+        ...detail,
+        projection: {
+          ...detail.projection,
+          thread: { ...detail.projection.thread, createdBy: "agent" as const },
+        },
+      }),
+    ).not.toThrow();
+    expect(() =>
+      decodeAgentAction(
+        envelope({
+          type: "thread.tag.set",
+          commandId: "tag-bad",
+          threadId: "connect-job:584",
+          tag: "custom-tag",
+          tagged: true,
+        }),
+      ),
+    ).toThrow("limited to marking internal agent jobs");
   });
   it("requires the current environment, runtime and active run before interrupting", () => {
     const action = decodeAgentAction(envelope(interrupt));

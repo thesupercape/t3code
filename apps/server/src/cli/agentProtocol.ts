@@ -14,6 +14,7 @@ import {
   type OrchestrationV2ThreadHistoryPage,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
+import { OTIS_WORK_SECTION_ID, isProtectedUserSectionThread } from "../mcp/threadSectionGuards.ts";
 
 export const AGENT_ACTION_MAX_BYTES = 256 * 1024;
 export const AGENT_REQUEST_MAX_BYTES = 256 * 1024;
@@ -45,6 +46,7 @@ export const AGENT_COMMAND_TYPES = [
   "thread.unsettle",
   "thread.archive",
   "thread.unarchive",
+  "thread.tag.set",
   "message.dispatch",
   "run.interrupt",
   "runtime-request.respond",
@@ -124,7 +126,10 @@ export function decodeAgentAction(json: string): AgentAction {
       command.defaultThreadEnvMode !== undefined ||
       command.faviconPath !== undefined ||
       command.projectIcon !== undefined ||
-      command.autoPull !== undefined)
+      command.autoPull !== undefined ||
+      command.sections !== undefined ||
+      command.sectionSortOrder !== undefined ||
+      command.unsortedSectionCollapsed !== undefined)
   )
     reject("Agent project metadata updates are limited to titles.");
   if (command.type === "project.create" && command.createWorkspaceRootIfMissing === true)
@@ -138,6 +143,19 @@ export function decodeAgentAction(json: string): AgentAction {
     reject(
       "New agent CLI threads require approval-required mode and the project's existing checkout.",
     );
+  if (command.type === "thread.create" && command.clientName !== undefined)
+    reject("Agent CLI thread creation cannot create or auto-file into client sections.");
+  if (
+    command.type === "thread.create" &&
+    command.sectionId != null &&
+    command.sectionId !== OTIS_WORK_SECTION_ID
+  )
+    reject("Agent CLI threads must stay out of user client sections.");
+  if (
+    command.type === "thread.tag.set" &&
+    (command.tag !== "otis-infrastructure" || command.tagged !== true)
+  )
+    reject("Agent CLI thread tagging is limited to marking internal agent jobs.");
   if (
     command.type === "runtime-request.respond" &&
     (command.decision === "acceptForSession" || command.decision === "acceptAlways")
@@ -145,7 +163,10 @@ export function decodeAgentAction(json: string): AgentAction {
     reject("Standing approvals are not exposed by t3 agent. Respond to one request.");
   if (
     command.type === "thread.metadata.update" &&
-    (command.branch !== undefined || command.worktreePath !== undefined)
+    (command.branch !== undefined ||
+      command.worktreePath !== undefined ||
+      command.sectionId !== undefined ||
+      command.sectionAssignment !== undefined)
   )
     reject("Agent thread metadata updates are limited to titles.");
   return action;
@@ -334,6 +355,19 @@ export function validateAgentAction(
   )
     reject("Thread must be read from this environment before acting.");
   const projection = detail.projection;
+  if (
+    (command.type === "thread.settle" || command.type === "thread.archive") &&
+    isProtectedUserSectionThread(projection.thread)
+  )
+    reject(
+      "User chats cannot be settled or archived automatically through t3 agent. Ask the user first.",
+    );
+  if (
+    command.type === "thread.tag.set" &&
+    command.tag === "otis-infrastructure" &&
+    isProtectedUserSectionThread(projection.thread)
+  )
+    reject("User chats cannot be tagged as internal agent work through t3 agent.");
   const active = projection.runs.find((run) =>
     ["running", "waiting", "starting"].includes(run.status),
   );

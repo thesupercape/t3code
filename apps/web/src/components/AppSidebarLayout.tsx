@@ -1,6 +1,7 @@
-import { OTIS_THREAD_ID } from "@t3tools/contracts";
+import { EnvironmentId, OTIS_THREAD_ID, ThreadId } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
-import { useGT } from "gt-react";
+import { ArrowLeftIcon, XIcon } from "lucide-react";
+import { type M, msg, T, useGT, useMessages, Var } from "gt-react";
 import * as Schema from "effect/Schema";
 import {
   useEffect,
@@ -10,6 +11,24 @@ import {
   type ReactNode,
 } from "react";
 import { useLocation, useMatches, useRouter, type AnyRouter } from "@tanstack/react-router";
+
+import {
+  captureGoToOrigin,
+  captureMainScrollSpot,
+  consumeGoToReturnOnBack,
+  consumeReturnNavigationGuard,
+  dismissActiveGoToReturn,
+  isBackShortcutBlocked,
+  isThreadRoutePathname,
+  matchActiveGoToReturn,
+  recordClickedTriageItemAnchor,
+  returnFromGoTo,
+  schedulePendingGoToScrollRestore,
+  shouldHandleBackShortcut,
+  useGoToReturnStore,
+} from "../lib/goToReturnStore";
+import { readThreadShell } from "../state/entities";
+import { Button } from "./ui/button";
 
 import { moveWorkspaceFocus, workspaceAreaProps } from "../lib/workspaceFocus";
 import { isCommandPaletteOpen } from "../commandPaletteBus";
@@ -153,13 +172,68 @@ function readRoutePanelsOpen(router: AnyRouter) {
   };
 }
 
-function registerNavigationHistoryCommands(router: AnyRouter): () => void {
-  return registerCommands(
+const ROUTE_ORIGIN_LABELS = {
+  today: msg("Today"),
+  triage: msg("Triage"),
+  spoken: msg("Spoken"),
+  workflows: msg("Workflows"),
+  pullRequests: msg("Pull requests"),
+  settings: msg("Settings"),
+  usage: msg("Usage"),
+  newChat: msg("new chat"),
+  sectionList: msg("section list"),
+  previousChat: msg("previous chat"),
+  previousPage: msg("previous page"),
+} as const;
+
+function resolveThreadRefFromPathname(router: AnyRouter, pathname: string) {
+  const fromMatches = resolveThreadRouteRef(router.state.matches.at(-1)?.params ?? {});
+  if (fromMatches) return fromMatches;
+  if (!isThreadRoutePathname(pathname)) return null;
+  const segments = pathname.split("/").filter(Boolean);
+  if (segments.length !== 2) return null;
+  try {
+    return {
+      environmentId: EnvironmentId.make(decodeURIComponent(segments[0]!)),
+      threadId: ThreadId.make(decodeURIComponent(segments[1]!)),
+    };
+  } catch {
+    return null;
+  }
+}
+
+function describeGoToOriginLabel(router: AnyRouter, pathname: string, m: M): string {
+  if (pathname === "/" || pathname === "") {
+    return document.querySelector(".today-tabs")
+      ? m(ROUTE_ORIGIN_LABELS.today)
+      : m(ROUTE_ORIGIN_LABELS.triage);
+  }
+  if (pathname === "/spoken") return m(ROUTE_ORIGIN_LABELS.spoken);
+  if (pathname.startsWith("/workflows")) return m(ROUTE_ORIGIN_LABELS.workflows);
+  if (pathname.startsWith("/pull-requests")) return m(ROUTE_ORIGIN_LABELS.pullRequests);
+  if (pathname.startsWith("/settings")) return m(ROUTE_ORIGIN_LABELS.settings);
+  if (pathname.startsWith("/usage")) return m(ROUTE_ORIGIN_LABELS.usage);
+  if (pathname.startsWith("/draft/")) return m(ROUTE_ORIGIN_LABELS.newChat);
+  if (pathname.startsWith("/section/")) return m(ROUTE_ORIGIN_LABELS.sectionList);
+  const threadRef = resolveThreadRefFromPathname(router, pathname);
+  if (threadRef) {
+    const title = readThreadShell(threadRef)?.title?.trim();
+    if (title) return title;
+    return m(ROUTE_ORIGIN_LABELS.previousChat);
+  }
+  return m(ROUTE_ORIGIN_LABELS.previousPage);
+}
+
+function registerNavigationHistoryCommands(router: AnyRouter, m: M): () => void {
+  const unregisterShortcut = registerCommands(
     {
       "navigation.back": (event) => {
+        if (isBackShortcutBlocked(event.target)) return;
         event.preventDefault();
         event.stopPropagation();
-        window.history.back();
+        if (!returnFromGoTo(router)) {
+          window.history.back();
+        }
       },
       "navigation.forward": (event) => {
         event.preventDefault();
@@ -176,6 +250,55 @@ function registerNavigationHistoryCommands(router: AnyRouter): () => void {
       }),
     },
   );
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (!shouldHandleBackShortcut(event)) return;
+    if (returnFromGoTo(router)) {
+      event.preventDefault();
+      event.stopPropagation();
+    }
+  };
+  const onPointerDown = (event: Event) => {
+    recordClickedTriageItemAnchor(event.target);
+  };
+  const unsubscribeBeforeNavigate = router.subscribe(
+    "onBeforeNavigate",
+    ({ fromLocation, toLocation, hrefChanged }) => {
+      if (!hrefChanged || !fromLocation) return;
+      if (consumeReturnNavigationGuard(toLocation.pathname, toLocation.href)) return;
+      const fromIndex = fromLocation.state.__TSR_index ?? 0;
+      const toIndex = toLocation.state.__TSR_index ?? 0;
+      if (toIndex < fromIndex) {
+        consumeGoToReturnOnBack(toLocation.pathname, toLocation.href);
+        return;
+      }
+      if (fromLocation.pathname === toLocation.pathname) return;
+      const spot = captureMainScrollSpot();
+      captureGoToOrigin({
+        fromHref: fromLocation.href,
+        fromPathname: fromLocation.pathname,
+        fromLabel: describeGoToOriginLabel(router, fromLocation.pathname, m),
+        fromScrollTop: spot.scrollTop,
+        fromTriageItemId: spot.triageItemId,
+        fromTriageItemOffset: spot.triageItemOffset,
+        toHref: toLocation.href,
+        toPathname: toLocation.pathname,
+        toHistoryIndex: toIndex,
+        isReplace: fromIndex === toIndex,
+      });
+    },
+  );
+  const unsubscribeResolved = router.subscribe("onResolved", ({ toLocation }) => {
+    schedulePendingGoToScrollRestore(toLocation.pathname, toLocation.href);
+  });
+  window.addEventListener("keydown", onKeyDown, true);
+  document.addEventListener("pointerdown", onPointerDown, true);
+  return () => {
+    unregisterShortcut();
+    window.removeEventListener("keydown", onKeyDown, true);
+    document.removeEventListener("pointerdown", onPointerDown, true);
+    unsubscribeBeforeNavigate();
+    unsubscribeResolved();
+  };
 }
 
 // Capture phase, so F6 also leaves widgets that swallow keys, such as the terminal.
@@ -299,7 +422,7 @@ function registerThreadUndoCommands(
 }
 
 /** Keyboard and menu commands that live as long as the app shell. */
-function registerAppShellCommands(router: AnyRouter, shellElement: Element): () => void {
+function registerAppShellCommands(router: AnyRouter, shellElement: Element, m: M): () => void {
   // The provider mirrors the visibility it renders onto its wrapper, so the
   // committed state is readable when a key arrives.
   const readSidebarVisible = () =>
@@ -307,7 +430,7 @@ function registerAppShellCommands(router: AnyRouter, shellElement: Element): () 
     "expanded";
   const disposers = [
     registerThreadUndoCommands(router, readSidebarVisible),
-    registerNavigationHistoryCommands(router),
+    registerNavigationHistoryCommands(router, m),
     registerWorkspaceFocusCommands(router),
     registerPullRequestsEscapeCommand(router),
     registerMenuAction("open-settings", () => {
@@ -323,6 +446,7 @@ function registerAppShellCommands(router: AnyRouter, shellElement: Element): () 
 function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
   const threadRef = useThreadRouteRef();
   const gt = useGT();
+  const m = useMessages();
   const router = useRouter();
   const usagePageOpen = useLocation({ select: (location) => location.pathname === "/usage" });
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
@@ -387,7 +511,7 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
   // once so re-renders never re-register them.
   const [appShellCommandsRef] = useState(
     () => (node: HTMLDivElement | null) =>
-      node === null ? undefined : registerAppShellCommands(router, node),
+      node === null ? undefined : registerAppShellCommands(router, node, m),
   );
 
   if (threadRef?.threadId === OTIS_THREAD_ID) return null;
@@ -420,6 +544,51 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
           side="bottom"
         />
       ) : null}
+    </div>
+  );
+}
+
+function GoToReturnFloatingBar() {
+  const gt = useGT();
+  const router = useRouter();
+  const pathname = useLocation({ select: (location) => location.pathname });
+  const href = useLocation({ select: (location) => location.href });
+  const entries = useGoToReturnStore((state) => state.entries);
+  const active = matchActiveGoToReturn(entries, pathname, href);
+  // Chat routes render the Back button directly inside ChatHeader; utility modal pages render their own Back button.
+  if (!active || isThreadRoutePathname(pathname) || isAppModalPage(pathname)) return null;
+  return (
+    <div
+      data-go-to-return-bar=""
+      className="pointer-events-auto fixed bottom-4 right-4 z-40 flex max-w-[min(22rem,calc(100vw-2rem))] items-center gap-1 rounded-full border border-border bg-background/95 px-2 py-1 shadow-md backdrop-blur-sm"
+    >
+      <Button
+        type="button"
+        variant="ghost"
+        size="xs-pill"
+        data-go-to-back-button=""
+        aria-label={gt`Back to ${{ label: active.fromLabel }}`}
+        onClick={() => {
+          returnFromGoTo(router);
+        }}
+        className="max-w-64"
+      >
+        <ArrowLeftIcon aria-hidden className="size-3.5 shrink-0" />
+        <span className="truncate">
+          <T>
+            Back to <Var>{active.fromLabel}</Var>
+          </T>
+        </span>
+      </Button>
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon-xs-pill"
+        aria-label={gt`Dismiss back button`}
+        onClick={() => dismissActiveGoToReturn()}
+      >
+        <XIcon aria-hidden className="size-3" />
+      </Button>
     </div>
   );
 }
@@ -516,6 +685,7 @@ export function AppSidebarLayout({
           </>
         ) : null}
         {children}
+        <GoToReturnFloatingBar />
         <BackgroundThreadAnnouncer />
         <RecentThreadSwitcher />
         <SidebarControl showSidebar={showSidebar} />

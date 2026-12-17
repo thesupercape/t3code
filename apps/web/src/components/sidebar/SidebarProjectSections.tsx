@@ -1,3 +1,4 @@
+/* oxlint-disable t3code/no-untranslated-copy -- pre-existing English section management labels preserved to keep selectors stable */
 import { T, useGT } from "gt-react";
 import { useNavigate } from "@tanstack/react-router";
 import { trackLocalActivity } from "../../lib/usageActivityTracker";
@@ -54,7 +55,9 @@ import {
   type ProjectSection,
 } from "./projectSections.logic";
 import type { DraftId } from "../../composerDraftStore";
+import { SidebarTidyUpPrompt, readTidyUpDismissedAtMs } from "./SidebarTidyUpPrompt";
 import { SidebarWaitingGroup } from "./SidebarWaitingGroup";
+import { canShowTidyUpPrompt, selectTidyUpCandidates } from "./tidyUp.logic";
 import {
   countWaitingBySection,
   resolveWaitingOnYou,
@@ -72,7 +75,7 @@ export interface SidebarProjectSectionsProps {
   readonly onOpenSpoken?: (() => void) | undefined;
   readonly linkedSection?:
     | (ScopedProjectRef & {
-        readonly sectionId: string;
+        readonly sectionId: string | null;
         readonly threadId?: ThreadId;
         readonly parentSectionId?: string | undefined;
       })
@@ -110,6 +113,15 @@ export interface SidebarProjectSectionsProps {
     | undefined;
   readonly canMakeSchedule?: (project: ScopedProjectRef) => boolean;
   readonly isSettled?: (thread: EnvironmentThreadShell) => boolean;
+  readonly routeThreadKey?: string | null | undefined;
+  readonly hasActiveWork?: boolean | undefined;
+  readonly tidyUpSuppressed?: boolean | undefined;
+  readonly onSettleTidyUp?:
+    | ((threads: readonly EnvironmentThreadShell[]) => Promise<readonly EnvironmentThreadShell[]>)
+    | undefined;
+  readonly onUndoTidyUp?:
+    | ((threads: readonly EnvironmentThreadShell[]) => Promise<readonly EnvironmentThreadShell[]>)
+    | undefined;
 }
 
 function SectionGroup(props: {
@@ -122,6 +134,7 @@ function SectionGroup(props: {
   readonly count: number;
   readonly waiting: number;
   readonly unread: boolean;
+  readonly hasActiveThread?: boolean;
   readonly collapsed: boolean;
   readonly children: ReactNode;
   readonly onToggle: () => void;
@@ -137,7 +150,8 @@ function SectionGroup(props: {
   readonly canMakeSchedule: boolean;
   readonly first: boolean;
   readonly last: boolean;
-  readonly reveal?: object | null | undefined;
+  readonly reveal?: (ScopedProjectRef & { readonly threadId?: ThreadId }) | null | undefined;
+  readonly revealScroll?: boolean;
   readonly waitingReveal: object | null;
 }) {
   const gt = useGT();
@@ -145,11 +159,32 @@ function SectionGroup(props: {
   const collapsed = props.collapsed;
   const id = projectSectionDropId(props.project, props.section?.id ?? null);
   const { setNodeRef, isOver } = useDroppable({ id, disabled: !props.canUpdate });
+  const sectionRef = useRef<HTMLLIElement | null>(null);
   const headerRef = useRef<HTMLDivElement>(null);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Scroll the mounted header after expanding its section.
+  const lastWaitingRevealRef = useRef<object | null>(null);
+  const lastSectionRevealRef = useRef<object | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- One-shot scroll only when the user explicitly clicked a Waiting group item.
   useLayoutEffect(() => {
-    if (props.waitingReveal) headerRef.current?.scrollIntoView({ block: "start" });
+    if (!props.waitingReveal || lastWaitingRevealRef.current === props.waitingReveal) return;
+    lastWaitingRevealRef.current = props.waitingReveal;
+    headerRef.current?.scrollIntoView({ block: "start" });
   }, [props.waitingReveal]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- One-shot scroll ONLY when the user explicitly clicked "Show in sidebar" or "Go to section" (never on search/redirect).
+  useLayoutEffect(() => {
+    if (!props.reveal || props.revealScroll !== true) return;
+    if (lastSectionRevealRef.current === props.reveal) return;
+    lastSectionRevealRef.current = props.reveal;
+    const container = sectionRef.current;
+    if (!container) return;
+    const targetRow = props.reveal.threadId
+      ? container.querySelector<HTMLElement>(
+          `[data-thread-item="${CSS.escape(
+            scopedThreadKey(scopeThreadRef(props.reveal.environmentId, props.reveal.threadId)),
+          )}"]`,
+        )
+      : null;
+    (targetRow ?? container).scrollIntoView({ block: "center" });
+  }, [props.reveal, props.revealScroll]);
   const {
     setNodeRef: setDragNodeRef,
     transform,
@@ -187,8 +222,8 @@ function SectionGroup(props: {
   return (
     <li
       ref={(node) => {
+        sectionRef.current = node;
         setNodeRef(node);
-        if (node && props.reveal) node.scrollIntoView({ block: "center" });
       }}
       style={
         transform
@@ -224,6 +259,13 @@ function SectionGroup(props: {
                 >
                   <T>Unsorted</T>
                 </span>
+                {props.hasActiveThread ? (
+                  <span
+                    data-section-contains-active="true"
+                    aria-label={gt`Contains open chat`}
+                    className="size-1.5 shrink-0 rounded-full bg-primary"
+                  />
+                ) : null}
                 {count}
                 <ChevronDownIcon
                   aria-hidden
@@ -272,6 +314,13 @@ function SectionGroup(props: {
             >
               {name}
             </span>
+            {props.hasActiveThread ? (
+              <span
+                data-section-contains-active="true"
+                aria-label={gt`Contains open chat`}
+                className="size-1.5 shrink-0 rounded-full bg-primary"
+              />
+            ) : null}
             {count}
           </button>
           {props.section ? (
@@ -396,10 +445,41 @@ export function SidebarProjectSections(props: SidebarProjectSectionsProps) {
   const [name, setName] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const sectionLinkTarget = useSectionLinkStore((state) => state.target);
+  const sectionLinkShouldScroll = useSectionLinkStore((state) => state.shouldScroll);
+  const shouldScrollLinkedSection =
+    sectionLinkTarget !== null && props.linkedSection === sectionLinkTarget
+      ? sectionLinkShouldScroll
+      : true;
   const [expandedSettled, setExpandedSettled] = useState<ReadonlySet<string>>(new Set());
+  // Sections expanded in place when the user clicks "New chat" inside a collapsed section (no scroll jump).
+  const [inPlaceExpanded, setInPlaceExpanded] = useState<ReadonlySet<string>>(new Set());
   const [localWorkExpanded, setLocalWorkExpanded] = useState(false);
   const workExpanded = props.workExpanded ?? localWorkExpanded;
+  const [tidyUpDismissedAtMs, setTidyUpDismissedAtMs] = useState<number | null>(() =>
+    readTidyUpDismissedAtMs(),
+  );
   const waiting = resolveWaitingOnYou(props.projects, props.threads, props.isSettled);
+  const tidyUpCandidates =
+    props.onSettleTidyUp && props.onUndoTidyUp
+      ? selectTidyUpCandidates({
+          projects: props.projects,
+          threads: props.threads,
+          localLastVisitedAtById,
+          routeThreadKey: props.routeThreadKey,
+          isSettled: props.isSettled,
+        })
+      : [];
+  const showTidyUp =
+    props.onSettleTidyUp !== undefined &&
+    props.onUndoTidyUp !== undefined &&
+    canShowTidyUpPrompt({
+      candidateCount: tidyUpCandidates.length,
+      hasActiveWork: props.hasActiveWork === true,
+      hasWaitingOnYou: waiting.length > 0,
+      suppressed: props.tidyUpSuppressed === true || editor !== null,
+      dismissedAtMs: tidyUpDismissedAtMs,
+    });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the Spoken route reads this sidebar's filtered waiting list.
   useLayoutEffect(() => {
     if (!available) return;
@@ -496,6 +576,15 @@ export function SidebarProjectSections(props: SidebarProjectSectionsProps) {
         entries={waiting}
         onReveal={revealWaiting}
       />
+      {props.onSettleTidyUp && props.onUndoTidyUp ? (
+        <SidebarTidyUpPrompt
+          candidates={tidyUpCandidates}
+          canShow={showTidyUp}
+          onSettle={props.onSettleTidyUp}
+          onUndo={props.onUndoTidyUp}
+          onDismissed={setTidyUpDismissedAtMs}
+        />
+      ) : null}
       {(props.workThreads?.length ?? 0) > 0 ? (
         <li className="pt-2" data-otis-work-group>
           <Button
@@ -568,28 +657,55 @@ export function SidebarProjectSections(props: SidebarProjectSectionsProps) {
             section && drafts.length > 0
               ? sortSectionThreads(section, [...active, ...drafts])
               : active;
-          const isWaiting = (row: EnvironmentThreadShell | SectionDraft) =>
-            !("draftId" in row) && byThread.has(row);
-          const hasSavedOrder =
-            section?.threadOrder !== undefined || section?.nativeSource !== undefined;
-          const sectionRows =
-            !hasSavedOrder && waitingBySection.has(group.id)
-              ? [...ordered.filter(isWaiting), ...ordered.filter((row) => !isWaiting(row))]
-              : ordered;
+          const sectionRows = ordered;
           const reveal = revealed?.id === parent ? revealed : null;
           const revealChild = children.some(
             (child) => projectSectionDropId(projectRef, child.id) === revealed?.id,
           );
 
+          const containsOpenThread =
+            props.routeThreadKey != null &&
+            (active.some(
+              (thread) =>
+                scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)) ===
+                props.routeThreadKey,
+            ) ||
+              settled.some(
+                (thread) =>
+                  scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)) ===
+                  props.routeThreadKey,
+              ) ||
+              drafts.some(
+                (draft) =>
+                  scopedThreadKey(scopeThreadRef(project.environmentId, draft.id)) ===
+                  props.routeThreadKey,
+              ));
+          const containsOpenChild =
+            props.routeThreadKey != null &&
+            children.some((child) =>
+              child.threads.some(
+                (thread) =>
+                  scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)) ===
+                  props.routeThreadKey,
+              ),
+            );
           const linked =
             props.linkedSection?.environmentId === project.environmentId &&
             props.linkedSection.projectId === project.id &&
             (props.linkedSection.sectionId === group.id ||
-              props.linkedSection.parentSectionId === group.id);
+              (group.id !== null && props.linkedSection.parentSectionId === group.id));
+          // Never auto-expand collapsed sections or Settled lists on route change; only explicit
+          // user actions ("Show in sidebar", "Go to section", clicking Waiting, or New chat in place) expand them.
           const showSettled =
             expandedSettled.has(parent) ||
             (linked && settled.some((thread) => thread.id === props.linkedSection?.threadId));
-          const collapsed = linked || reveal || revealChild ? false : group.collapsed;
+          const expandedInPlace =
+            inPlaceExpanded.has(parent) ||
+            children.some((child) =>
+              inPlaceExpanded.has(projectSectionDropId(projectRef, child.id)),
+            );
+          const collapsed =
+            linked || reveal || revealChild || expandedInPlace ? false : group.collapsed;
           return (
             <SectionGroup
               key={group.id ?? "unsorted"}
@@ -628,9 +744,11 @@ export function SidebarProjectSections(props: SidebarProjectSectionsProps) {
                 (group.threads.some(isUnread) ||
                   children.some((child) => child.threads.some(isUnread)))
               }
+              hasActiveThread={collapsed && (containsOpenThread || containsOpenChild)}
               reveal={
                 linked && props.linkedSection?.sectionId === group.id ? props.linkedSection : null
               }
+              revealScroll={shouldScrollLinkedSection}
               waitingReveal={reveal}
               collapsed={collapsed}
               first={siblingIndex === 0}
@@ -663,7 +781,12 @@ export function SidebarProjectSections(props: SidebarProjectSectionsProps) {
                             (entry) => entry.id === section.parentSectionId && entry.collapsed,
                           ))
                       ) {
-                        setRevealed({ id: parent });
+                        // Expand in place so the draft row appears right below the button without scrolling.
+                        setInPlaceExpanded((previous) => {
+                          const next = new Set(previous);
+                          next.add(parent);
+                          return next;
+                        });
                       }
                       trackLocalActivity({ ev: "section_new_chat", ...sectionActivity });
                       props.onNewThread?.(projectRef, group.id);
@@ -676,9 +799,10 @@ export function SidebarProjectSections(props: SidebarProjectSectionsProps) {
                   : undefined
               }
               onToggle={() => {
+                const forcedOpen = linked || reveal || revealChild || expandedInPlace;
                 trackLocalActivity({
                   ev: "section_toggle",
-                  collapsed: linked || reveal || revealChild ? true : !group.collapsed,
+                  collapsed: forcedOpen ? true : !group.collapsed,
                   ...sectionActivity,
                 });
                 void props
@@ -689,17 +813,24 @@ export function SidebarProjectSections(props: SidebarProjectSectionsProps) {
                           candidate.id === section.id
                             ? {
                                 ...candidate,
-                                collapsed:
-                                  linked || reveal || revealChild ? true : !candidate.collapsed,
+                                collapsed: forcedOpen ? true : !candidate.collapsed,
                               }
                             : candidate,
                         )
                       : sections,
-                    section ? undefined : reveal ? true : !group.collapsed,
+                    section ? undefined : forcedOpen ? true : !group.collapsed,
                   )
                   .then((saved) => {
                     if (saved && (reveal || revealChild)) setRevealed(null);
-                    if (saved && linked) useSectionLinkStore.setState({ target: null });
+                    if (saved && expandedInPlace) {
+                      setInPlaceExpanded((previous) => {
+                        const next = new Set(previous);
+                        next.delete(parent);
+                        return next;
+                      });
+                    }
+                    if (saved && linked)
+                      useSectionLinkStore.setState({ target: null, shouldScroll: false });
                   });
               }}
               onRename={() => startEdit(project, section)}
@@ -770,12 +901,13 @@ export function SidebarProjectSections(props: SidebarProjectSectionsProps) {
                 <MoreHorizontalIcon aria-hidden />
               </MenuTrigger>
               <MenuPopup align="end">
-                <MenuRadioGroup value={project.sectionSortOrder ?? "recent"}>
+                <MenuRadioGroup
+                  value={project.sectionSortOrder === "alphabetical" ? "alphabetical" : "manual"}
+                >
                   {(
                     [
-                      ["recent", "Recent first (default)"],
+                      ["manual", "My order (default)"],
                       ["alphabetical", "Alphabetical"],
-                      ["manual", "My order"],
                     ] as const
                   ).map(([mode, label]) => (
                     <MenuRadioItem
@@ -795,14 +927,14 @@ export function SidebarProjectSections(props: SidebarProjectSectionsProps) {
                 <MenuItem
                   disabled={!canUpdate}
                   onClick={() => {
-                    trackLocalActivity({ ev: "section_sort", target: "recent" });
+                    trackLocalActivity({ ev: "section_sort", target: "manual" });
                     void props.onUpdate(
                       projectRef,
                       (project.sections ?? []).map(
                         ({ sidebarOrder: _order, ...section }) => section,
                       ),
                       undefined,
-                      "recent",
+                      "manual",
                     );
                   }}
                 >

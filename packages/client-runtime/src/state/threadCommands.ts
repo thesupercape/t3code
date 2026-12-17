@@ -93,6 +93,9 @@ export type LoadEarlierThreadHistoryInput = {
   readonly runId?: RunId | null;
 };
 
+// oxlint-disable-next-line t3code/no-untranslated-copy -- structured trail actor token; localized in formatChatTrailActor
+const OPTIMISTIC_USER_ACTOR = { kind: "user", label: "You" } as const;
+
 function applySettle(
   thread: OrchestrationV2ThreadShell,
   now: DateTime.Utc,
@@ -115,6 +118,7 @@ function applySettle(
         pinOrderKey: null,
         snoozedAt: null,
         snoozedUntil: null,
+        lastSidebarChangeActor: OPTIMISTIC_USER_ACTOR,
       };
 }
 
@@ -134,6 +138,7 @@ function applySnooze(
         ...thread,
         snoozedUntil: DateTime.makeUnsafe(snoozedUntil),
         snoozedAt: now,
+        lastSidebarChangeActor: OPTIMISTIC_USER_ACTOR,
       };
 }
 
@@ -623,7 +628,16 @@ export function createThreadEnvironmentAtoms<R, E>(
         : applySnooze(thread, action.snoozedUntil, queuedAt, false),
     send: (registry, { environmentId, threadId, commandId, action }) =>
       action.type === "settle"
-        ? settle.run(registry, { environmentId, input: { threadId, commandId } })
+        ? settle.run(registry, {
+            environmentId,
+            input: {
+              threadId,
+              commandId,
+              ...(action.expectedLatestRunId === undefined
+                ? {}
+                : { expectedLatestRunId: action.expectedLatestRunId }),
+            },
+          })
         : snooze.run(registry, {
             environmentId,
             input: { threadId, commandId, snoozedUntil: action.snoozedUntil },
@@ -684,9 +698,16 @@ export function createThreadEnvironmentAtoms<R, E>(
     pendingSyncAtom: triage.pendingSyncAtom,
     // Queued inside the optimistic update, so it stays shown until the queued entry replaces it.
     settle: optimistic.wrap(
-      triage.queueWhenOffline(commands.settle, () => ({ type: "settle" as const })),
+      triage.queueWhenOffline(commands.settle, (input) => ({
+        type: "settle" as const,
+        ...(input.expectedLatestRunId === undefined
+          ? {}
+          : { expectedLatestRunId: input.expectedLatestRunId }),
+      })),
       (thread, _input, now, accepted) => applySettle(thread, now, accepted),
     ),
+    /** Direct online-only settle (never queues offline; used for guarded tidy-up batches). */
+    settleOnline: settle,
     unsettle: triage.cancelQueued(
       optimistic.wrap(commands.unsettle, (thread, input, now) => ({
         ...thread,
@@ -700,6 +721,7 @@ export function createThreadEnvironmentAtoms<R, E>(
               : input.restoreUnsettledAt === null
                 ? null
                 : DateTime.makeUnsafe(input.restoreUnsettledAt),
+        lastSidebarChangeActor: OPTIMISTIC_USER_ACTOR,
       })),
       "settle",
     ),
@@ -715,6 +737,7 @@ export function createThreadEnvironmentAtoms<R, E>(
         ...thread,
         snoozedUntil: null,
         snoozedAt: null,
+        lastSidebarChangeActor: OPTIMISTIC_USER_ACTOR,
       })),
       "snooze",
     ),
@@ -739,6 +762,9 @@ export function createThreadEnvironmentAtoms<R, E>(
         : {}),
       snoozedUntil: null,
       snoozedAt: null,
+      ...(thread.settledOverride === "settled" || thread.snoozedUntil != null
+        ? { lastSidebarChangeActor: OPTIMISTIC_USER_ACTOR }
+        : {}),
     })),
     unpin: optimistic.wrap(commands.unpin, (thread) => ({
       ...thread,

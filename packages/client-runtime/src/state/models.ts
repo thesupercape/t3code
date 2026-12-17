@@ -243,6 +243,8 @@ export interface EnvironmentThreadShell {
   readonly settledOverride: "settled" | "active" | null;
   readonly settledAt: string | null;
   readonly unsettledAt: string | null;
+  readonly unsettledReason?: string | null;
+  readonly lastSidebarChangeActor?: import("@t3tools/contracts").SidebarChangeActor | null;
   readonly snoozedUntil: string | null;
   readonly snoozedAt: string | null;
   readonly followUpAt?: string | null;
@@ -436,6 +438,8 @@ export function presentThreadShell(
     settledOverride: thread.settledOverride,
     settledAt: nullableIso(thread.settledAt),
     unsettledAt: nullableIso(thread.unsettledAt ?? null),
+    unsettledReason: thread.unsettledReason ?? null,
+    lastSidebarChangeActor: thread.lastSidebarChangeActor ?? null,
     snoozedUntil: nullableIso(thread.snoozedUntil ?? null),
     snoozedAt: nullableIso(thread.snoozedAt ?? null),
     ...(thread.followUpAt === undefined ? {} : { followUpAt: nullableIso(thread.followUpAt) }),

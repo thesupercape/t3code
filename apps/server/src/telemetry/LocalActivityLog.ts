@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Private logs need no-follow file opens and Node's native zstd.
+// oxlint-disable effecttsgo/node-builtin-import -- Private logs need no-follow file opens and Node's native zstd.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
@@ -31,7 +31,19 @@ const eventNames = [
   "window_focus",
   "window_blur",
   "search",
+  "chat_change",
 ] as const;
+const changeKinds: ReadonlySet<string> = new Set([
+  "moved_section",
+  "settled",
+  "unsettled",
+  "snoozed",
+  "unsnoozed",
+  "archived",
+  "unarchived",
+  "retitled",
+]);
+const actorKinds: ReadonlySet<string> = new Set(["user", "agent", "app"]);
 const buttonNames: ReadonlySet<string> = new Set([
   "recent_toggle",
   "recent_chip_today_yesterday",
@@ -48,6 +60,10 @@ const buttonNames: ReadonlySet<string> = new Set([
   "connect_link",
   "history_back",
   "history_forward",
+  "way_back_go",
+  "way_back_restore",
+  "recent_chip_changes",
+  "show_in_sidebar",
 ]);
 const sortOrders: ReadonlySet<string> = new Set(["recent", "alphabetical", "manual"]);
 const sources = Schema.Literals([
@@ -66,7 +82,7 @@ const timestamp = Schema.String.check(
 const uuid = "[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}";
 const sectionIdPattern = new RegExp(`^(?:tsx:)?${uuid}$`, "iu");
 const threadIdPattern = new RegExp(
-  `^(?:(?:thread:|mcp:|voice:)?${uuid}(?::fork)?|thread:import:[a-f0-9]{32}|mcp:launch:[a-f0-9]{64})$`,
+  `^(?:(?:thread:|mcp:|voice:)?${uuid}(?::fork)?|thread:project:${uuid}:${uuid}|thread:import:[a-f0-9]{32}|mcp:launch:[a-f0-9]{64}|orla-main|otis-main)$`,
   "iu",
 );
 const dayFilePattern = /^(\d{4}-\d\d-\d\d)\.jsonl(\.zst)?$/u;
@@ -84,6 +100,12 @@ const ActivityEvent = Schema.Struct({
   collapsed: Schema.optionalKey(Schema.Boolean),
   followup: Schema.optionalKey(Schema.Boolean),
   queryLen: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 16_384 }))),
+  changeKind: Schema.optionalKey(Schema.String),
+  actorKind: Schema.optionalKey(Schema.String),
+  actorLabel: Schema.optionalKey(Schema.String),
+  fromSectionName: Schema.optionalKey(Schema.String),
+  fromTitle: Schema.optionalKey(Schema.String),
+  toTitle: Schema.optionalKey(Schema.String),
 });
 const decodeEvent = Schema.decodeUnknownOption(ActivityEvent);
 const decodeStoredEvent = Schema.decodeUnknownOption(Schema.fromJsonString(ActivityEvent));
@@ -110,11 +132,36 @@ function sanitizeEvent(event: typeof ActivityEvent.Type, time: ReturnType<typeof
     return undefined;
   }
 
+  const sanitizeLabel = (value: string | undefined, maxLen = 120) => {
+    const trimmed = value?.trim();
+    return trimmed && trimmed.length <= maxLen && !/[\p{Cc}\p{Cf}]/u.test(trimmed)
+      ? trimmed
+      : undefined;
+  };
+  const isChange = ev === "chat_change";
+  if (
+    isChange &&
+    (!event.changeKind ||
+      !changeKinds.has(event.changeKind) ||
+      !event.actorKind ||
+      !actorKinds.has(event.actorKind))
+  ) {
+    return undefined;
+  }
+
   const threadId = event.threadId ?? event.toThreadId;
   const fromThreadId = ev === "chat_switch" ? event.fromThreadId : undefined;
   const sectionId = event.sectionId;
   const validSection = sectionId !== undefined && sectionIdPattern.test(sectionId);
-  const sectionName = validSection ? event.sectionName?.trim() : undefined;
+  const sectionName = validSection
+    ? sanitizeLabel(event.sectionName)
+    : isChange
+      ? sanitizeLabel(event.sectionName)
+      : undefined;
+  const actorLabel = isChange ? sanitizeLabel(event.actorLabel, 80) : undefined;
+  const fromSectionName = isChange ? sanitizeLabel(event.fromSectionName) : undefined;
+  const fromTitle = isChange ? sanitizeLabel(event.fromTitle, 200) : undefined;
+  const toTitle = isChange ? sanitizeLabel(event.toTitle, 200) : undefined;
   return {
     ...time,
     ev,
@@ -122,9 +169,7 @@ function sanitizeEvent(event: typeof ActivityEvent.Type, time: ReturnType<typeof
     ...(threadId && threadIdPattern.test(threadId) ? { threadId } : {}),
     ...(fromThreadId && threadIdPattern.test(fromThreadId) ? { fromThreadId } : {}),
     ...(validSection ? { sectionId } : {}),
-    ...(sectionName && sectionName.length <= 120 && !/[\p{Cc}\p{Cf}]/u.test(sectionName)
-      ? { sectionName }
-      : {}),
+    ...(sectionName ? { sectionName } : {}),
     ...(event.source !== undefined ? { source: event.source } : {}),
     ...(ev === "section_toggle" && event.collapsed !== undefined
       ? { collapsed: event.collapsed }
@@ -133,6 +178,16 @@ function sanitizeEvent(event: typeof ActivityEvent.Type, time: ReturnType<typeof
       ? { followup: event.followup }
       : {}),
     ...(ev === "search" && event.queryLen !== undefined ? { queryLen: event.queryLen } : {}),
+    ...(isChange
+      ? {
+          changeKind: event.changeKind,
+          actorKind: event.actorKind,
+          ...(actorLabel ? { actorLabel } : {}),
+          ...(fromSectionName ? { fromSectionName } : {}),
+          ...(fromTitle ? { fromTitle } : {}),
+          ...(toTitle ? { toTitle } : {}),
+        }
+      : {}),
   };
 }
 

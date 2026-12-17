@@ -640,4 +640,47 @@ describe("settle and snooze while the environment is offline", () => {
       yield* expectNothingSent(live);
     }),
   );
+
+  it.effect("settleOnline rejects while offline instead of queuing into the triage outbox", () =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness({ connected: false });
+      const exit = yield* Effect.exit(h.commands.settleOnline.run(h.registry, target));
+      expect(exit._tag).toBe("Failure");
+      expect(yield* queued(h)).toEqual([]);
+      expect(h.registry.get(h.pendingSyncAtom).size).toBe(0);
+      expect(h.registry.get(h.visibleAtom)).toBe(SNAPSHOT);
+    }),
+  );
+
+  it.effect("optimistic pin promotion refreshes lastSidebarChangeActor to the user", () =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness();
+      const source = h.snapshotAtom(ENVIRONMENT_ID);
+      h.registry.set(source, {
+        ...SNAPSHOT,
+        threads: [
+          {
+            ...SNAPSHOT.threads[0]!,
+            settledOverride: "settled",
+            settledAt: NOW,
+            lastSidebarChangeActor: { kind: "agent", label: "agent:other" },
+          },
+        ],
+      });
+      const pin = yield* Effect.forkChild(
+        h.commands.pin.run(h.registry, {
+          environmentId: ENVIRONMENT_ID,
+          input: { threadId: THREAD_ID, orderKey: "a" },
+        }),
+        { startImmediately: true },
+      );
+      expect(h.registry.get(h.visibleAtom)?.threads[0]).toMatchObject({
+        settledOverride: "active",
+        lastSidebarChangeActor: { kind: "user", label: "You" },
+      });
+      const request = yield* Queue.take(h.requests);
+      yield* Deferred.succeed(request.reply, { sequence: 2 });
+      yield* Fiber.join(pin);
+    }),
+  );
 });

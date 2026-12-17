@@ -6343,7 +6343,6 @@
   "1f05d83c5885d069": "Datei auswählen",
   "5a8b7ed8982653e0": "Verwerfen",
   "94097f426322e936": "Annehmen",
-  "ac3fff08b014545c": "Übernimm die Steuerung, um zu antworten.",
   "be1da3273ffdb5bd": "Erneut versuchen",
   "4a29bb29589a92c0": "Die Browserverbindung wurde abgelehnt.",
   "0f8bee1d8602ddf7": "Neu verbinden",
@@ -6708,6 +6707,7 @@
       }
     ]
   ],
+  "35ce79a90e2c6309": "By client",
   "e45dcf348dd8213e": "Diese Verbindung kann keine Threads ändern.",
   "4cf9f622f256004d": "Arbeitsordner fehlt",
   "4a57287a5c4bd4c6": "Rechner wird vorbereitet",
@@ -7994,6 +7994,9 @@
   "985e9f1dac7c604e": "Projekte durchsuchen",
   "c5411f9b4e5753a8": "Projekte durchsuchen...",
   "a39800db88f2d5c6": ["Projekteinstellungen für ", ["project"]],
+  "2214216c366ba87a": "Expand Unsorted section",
+  "b2c09a13433fed2f": "Collapse Unsorted section",
+  "eede950568cad6d0": "Unsorted",
   "67869bdb794465ef": "Suchergebnisse für Threads",
   "234faf7d865dd9e7": "Thread-Nachrichten konnten nicht durchsucht werden",
   "783b07af89f80cc1": "Keine Threads gefunden",
@@ -9201,9 +9204,6 @@
   "32f0bf2767460473": "App neu laden",
   "636ff2633ab8e813": "Mitgeliefertes Frontend verwenden",
   "e1ee7933d7e81c9e": "Fehlerbericht",
-  "dc51ec5b41e61ba0": "Start",
-  "a1c2e064ead9e88d": "Neuer Thread konnte nicht gestartet werden",
-  "c9f0735ef91f895b": "Das Projekt ist noch verfügbar. Versuche, den Entwurf erneut zu öffnen.",
   "b3036052b23a9f21": "Der Link konnte nicht geöffnet werden",
   "967eb96bfc72256f": ["Verbinde ", ["label"], " neu, um die Anbieter einzurichten."],
   "e005ab50ede7a5e6": "Verbinde eine Umgebung, um ihre Anbieter einzurichten.",
@@ -10102,7 +10102,6 @@
   "1b701d046029f013": "Datei kann nicht im Browser geöffnet werden",
   "e302f2ff8b95e12b": "Relativer Pfad konnte nicht kopiert werden",
   "62464c2e857ca14f": "Vollständiger Pfad konnte nicht kopiert werden",
-  "b0f0eb1ac68d5dc8": "Zwischenablage-API nicht verfügbar.",
   "c0da2587fc795ced": "Medienvorschau",
   "ca22903258f8a238": "Im integrierten Browser öffnen",
   "46377bad527326ed": "Herunterladen",
@@ -10406,10 +10405,8 @@
   "4a14ba73f6dafbae": "Installieren und anmelden. Das dauert etwa eine Minute.",
   "dee784c753004b05": "Melde dich an, um es hier zu nutzen.",
   "c363944848453019": ["Einrichtung von ", ["provider"], " schließen"],
-  "dce129cd3f56619c": [["provider"], " ist nicht authentifiziert"],
   "cb0e108b39b89905": [["provider"], " ", ["version"], " ist bekanntermaßen defekt"],
   "a7c80eb2a41fc8e0": [["provider"], " ", ["version"], " wird nicht unterstützt"],
-  "c92235c56e643800": ["Status des Anbieters ", ["provider"]],
   "05815aeb9e23e98e": ["Status des Anbieters ", ["provider"], " aktualisieren"],
   "c275e5918cdc607e": "Wird aktualisiert...",
   "91d4bb5c268624f3": "Aktualisieren",
@@ -10532,7 +10529,6 @@
   "ec4a8e73f4673cde": "Hinweis zur Branch-Änderung schließen",
   "c186a804cc67f057": "Genehmigung öffnen",
   "f7a70ef48552c98f": "Frage öffnen",
-  "9ac6bebc42b426de": "Fortsetzen",
   "426354e32729bb5a": "Löschen",
   "0e3886b02fb92ae3": "Agent reagiert nicht auf Stopp",
   "a9586d74868273b7": "Wird gestoppt",
@@ -11044,7 +11040,6 @@
   "afe99176d9110617": "Ab dieser Antwort forken",
   "11fc20f20336b19a": "Auf diese Antwort antworten",
   "f6958f38dc87c712": "Ab dieser Antwort forken",
-  "72f8e14b1246d224": "Auf diese Antwort antworten",
   "b4d65967585aebbc": ["Zur Nachricht springen: ", ["text"]],
   "2e428efbedf8ca48": "Vorherige Runde",
   "97997b64983b4f64": "Nächste Runde",
@@ -11428,8 +11423,6 @@
   "cc6576da11011395": "Lade frühere Runden und klicke dann erneut auf das Zitat. Dein gespeichertes Zitat bleibt unverändert.",
   "19eaab0f8c742cb5": "Die zitierte Antwort ist nicht verfügbar",
   "908cb49cd4195300": "Sie wurde möglicherweise entfernt. Der ausgewählte Text ist weiterhin in deinem Zitat gespeichert.",
-  "93df0db4a795b0c2": "Das Zitat bezieht sich nicht auf eine Antwort des Assistenten",
-  "8b12cec191057d09": "Der ausgewählte Text ist weiterhin in deinem Zitat gespeichert.",
   "0114626b2f60c7b9": ["Wird bei etwa ", ["tokens"], " Tokens automatisch komprimiert."],
   "6aa6204471bcf63b": "Der Kontext wird bei Bedarf automatisch komprimiert.",
   "599230b637e5b1a8": "Warte auf den Server, bevor Dateianhänge gesendet werden können",
@@ -11802,8 +11795,6 @@
   "b83f5703f97a76a1": "Server",
   "d64269d2c1506700": "Threads dieses Servers ausblenden. Schalte ihn unter Umgebungen wieder ein.",
   "b06850d51cab5711": [["environment"], " wartet darauf, dieses Gerät zu genehmigen"],
-  "a6528cf818473317": [["environment"], " verbindet sich neu"],
-  "03f60bfa49fac05f": [["environment"], " ist offline"],
   "231ebd12f91c2ba1": "Jetzt erneut versuchen",
   "79be67c8885af022": "Neu verbinden",
   "48ce6c77a1a4c1a7": ["Server ", ["environment"], " konnte nicht aktualisiert werden"],
@@ -13141,7 +13132,6 @@
   "1049e069e412a33c": "T3 Connect ist nicht erreichbar.",
   "78a3e2dfa09aa9e0": "Dieses Medium ist nicht verfügbar. Öffne die Vorschau erneut.",
   "8d312dd412580772": "Verbinde dich erneut mit dieser Umgebung und versuche es noch einmal.",
-  "8a46b319e4725444": "Bilder können nicht kopiert werden. Verwende eine sichere Browserverbindung oder speichere das Bild.",
   "312240945c4480cd": "Medienmenü konnte nicht geöffnet werden",
   "e3c66e03f487e479": "URL kopieren",
   "dc739255cb39d311": "Im Dateibetrachter öffnen",
@@ -13738,7 +13728,17 @@
   "ec4bf0bce12d6b9c": "Wird verknüpft...",
   "3e42814d5a07cf27": "Verknüpfen",
   "2fa87a620c5db1e0": "Pull Request verknüpfen",
-  "d623762e04508b76": [{ "i": 1, "v": "v" }, " möchte mergen in ", { "i": 2, "v": "v" }],
+  "d623762e04508b76": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " möchte mergen in ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "0c29d9cc83d6b7a4": "Maintainer-Zugriff konnte nicht gespeichert werden",
   "0132728080519974": [
     [
@@ -15310,7 +15310,14 @@
   "90084d8fffa782d8": "Von dir verknüpft",
   "d7ed527e069220cf": "Aus diesem Thread erstellt",
   "8f6d43742110dd63": "Vom Agenten verknüpft",
-  "a3d03da7c8b9912e": ["verknüpft", " ", { "i": 1, "v": "v" }],
+  "a3d03da7c8b9912e": [
+    "verknüpft",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3b86a20ad2f01d95": "Im Stack gefunden",
   "edd5611a96a67013": "Verworfen",
   "3d6039f3e56f6448": "Warte auf Status des Hosts",
@@ -15339,10 +15346,24 @@
   "5f029a6440de2840": "Verknüpfte Elemente nicht verfügbar",
   "f4c3f09d10b451b3": "Die Umgebung des Threads ist nicht verfügbar.",
   "d2645d42c8609ac7": [
-    ["count", "plural", { "one": [["count"], " verknüpft"], "other": [["count"], " verknüpft"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " verknüpft"],
+        "other": [["count"], " verknüpft"]
+      }
+    ]
   ],
   "5b244ccb8a5d771e": [
-    ["count", "plural", { "one": [["count"], " offen"], "other": [["count"], " offen"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " offen"],
+        "other": [["count"], " offen"]
+      }
+    ]
   ],
   "106c1bf3308a8c33": "Beobachtet: Der Agent wird geweckt, wenn Checks fertig sind, jemand kommentiert oder der Branch Konflikte hat",
   "15a560968264b0ed": "Öffnen",
@@ -16038,7 +16059,16 @@
   "e05df18a60c4310e": "Gemeinsame Richtlinie",
   "1a242d5421628927": "Steuert, ob Hintergrundarbeit laufen darf, nachdem ein abonniertes Intervall ausgelöst wurde.",
   "77fdf9a4e5c0285d": "Status der Remote-Branches im Hintergrund aktualisieren.",
-  "f611fca39aa67e8f": [["count", "plural", { "one": "Sekunde", "other": "Sekunden" }]],
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Sekunde",
+        "other": "Sekunden"
+      }
+    ]
+  ],
   "ec045fc4902f8611": "Intervall für Anbieterzustand",
   "bae66b38e31db722": "Verfügbarkeit, Versionen und Anmeldestatus der Anbieter aktualisieren. Aktualisierungen des Modellkatalogs folgen den Update-Prüfungen der Anbieter.",
   "4105164e21ea3baf": "Energiemonitor des Hosts",
@@ -21139,11 +21169,8 @@
   "2b216db27a077978": ["Einmal, ", ["time"]],
   "40373ae98a848e74": ["Alle ", ["minutes"], " Min."],
   "e072db7a156409f6": ["Alle ", ["seconds"], " Sek."],
-  "6b3d4217064fa954": ["Täglich um ", ["time"]],
   "362df710a2391084": ["Täglich um ", ["time"], " ", ["zone"]],
-  "9b383f94f8f2773c": ["Werktags um ", ["time"]],
   "6a23854e82737236": ["Werktags um ", ["time"], " ", ["zone"]],
-  "d233ff3336e524e0": [["days"], " um ", ["time"]],
   "40a6e4f62efd2581": [["days"], " um ", ["time"], " ", ["zone"]],
   "cfc0a563a750ab00": "Ungültige Ausführungszeit",
   "8717a38de691b3cc": "Wähle ein Datum und eine Uhrzeit.",
@@ -21549,6 +21576,7 @@
   "ed6d7d499e49f776": ", arbeitet",
   "e2d530b6975f1016": "Hinweis zum Anbieter-Update schließen",
   "3cef7762c22f5fb1": "Ausblenden, bis sich der Anbieterstatus ändert",
+  "5eb415026abffd9a": ["Changes (", ["count"], ")"],
   "0d3c18666db35887": ["Gruppenaktionen für ", ["name"]],
   "e63f39d2dec63ede": "Gruppe loslösen",
   "9f574222c0dc9b59": "Gruppe anheften",
@@ -21694,6 +21722,32 @@
       }
     ]
   ],
+  "48b69105734eb42f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Settled 1 chat.",
+        "other": ["Settled ", ["count"], " chats."]
+      }
+    ]
+  ],
+  "95f181c76e422bda": "Dismiss settled notice",
+  "d0cdfe9802dfbb7f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "This chat looks finished:",
+        "other": ["These ", ["count"], " chats look finished:"]
+      }
+    ]
+  ],
+  "f510356291976f4f": "Undo",
+  "3966d953ff44e0c4": "Settling…",
+  "9ef56e58fc40c4ca": "Settle them",
+  "d95c0ec500affcbd": "Hide",
+  "ae3086d4ac2c391d": "See which ones",
   "74285ef9addd8e87": ["Neustart in ", ["seconds"], " s"],
   "c277f3ed47d88909": "Wird neu gestartet",
   "5d4ce58a69bafd3b": "Wird heruntergeladen",
@@ -21825,6 +21879,27 @@
   "3d9a2f6b9c114039": "Anbieter",
   "f4baf8deafbb227d": "Übersprungen",
   "f938bb483eb3d189": "startet zuletzt neu",
+  "3e549220acbfed45": ["Your “", ["title"], "” chat moved to Settled."],
+  "db55829c28cb6b7e": "your list",
+  "20a3396be154246d": [
+    "Your “",
+    ["title"],
+    "” chat came back to ",
+    ["section"],
+    " (",
+    ["reason"],
+    ")."
+  ],
+  "9257bc30a14454a8": ["Your “", ["title"], "” chat returned to ", ["section"], "."],
+  "94e1b59d62817038": ["Your “", ["title"], "” chat moved to Snoozed."],
+  "2f6da8d57f38e2fc": ["Your “", ["title"], "” chat woke back up."],
+  "82be37d5705151d4": ["Your “", ["title"], "” chat moved to Archived."],
+  "a3104697abec6234": ["Your “", ["title"], "” chat returned from Archived."],
+  "9ac767e62c4b5424": ["Your “", ["title"], "” chat moved from ", ["from"], " to ", ["to"], "."],
+  "4db42c5ead5a6919": ["Your chat “", ["from"], "” was renamed to “", ["to"], "”."],
+  "715795882962d7ce": "By you",
+  "d4c092f5183d4db2": "By T3",
+  "b8f234d2d278258c": ["By ", ["actor"]],
   "c7a96a282279387e": "T3 Code auf diesem Rechner aktualisieren",
   "4a537961b4c9ed6d": "nicht verbunden",
   "b65827a0bb2842d9": "erfordert manuelles Update",
@@ -23698,7 +23773,13 @@
   "f03e8cc5b9869a42": "Diktieren beenden",
   "9cb896e806674032": "Nachricht diktieren",
   "5ba14b9a1c4157e5": "Diktat fehlgeschlagen.",
-  "0db5c4c2c0b5c63b": ["Du kannst bis zu ", ["count"], " Notizen mit jeweils höchstens ", ["length"], " Zeichen eingeben."],
+  "0db5c4c2c0b5c63b": [
+    "Du kannst bis zu ",
+    ["count"],
+    " Notizen mit jeweils höchstens ",
+    ["length"],
+    " Zeichen eingeben."
+  ],
   "900e3a6e71e3246c": "Wähle einen gültigen Monat und Tag aus.",
   "f83af216a8f3c1d2": "Geburtsmonat",
   "eb84d67bdfb8e354": "Tag des Geburtstags",
@@ -23710,7 +23791,19 @@
   "e2e7e49070cb192f": "Konfetti und Effekte beim Tippen",
   "8612bf0ee959343e": "Bei reduzierter Bewegung sind Animationen deaktiviert. Das Datum wird privat auf deinem verbundenen T3-Server gespeichert und mit seinen gekoppelten Geräten geteilt. Es wird nie zum Code-Repository hinzugefügt. Dein Geburtsjahr wird nicht gespeichert.",
   "22d8249d5317d0dd": "Persönliche Geburtstagsnotizen",
-  "a975e5635a069112": ["Eine Notiz pro Zeile, bis zu ", {"i": 1, "v": "v"}, " Notizen mit jeweils ", {"i": 2, "v": "v"}, " Zeichen. Die Notizen werden privat mit deinem Geburtstag gespeichert und kommen nicht in Git. Sie ersetzen die vorgegebenen Notizen und erscheinen unter „Nutzung und Limits“. Lass das Feld leer, um wieder die vorgegebenen Notizen zu verwenden. Beim Öffnen einer Notiz werden weder deine Chats gelesen noch ein Modell aufgerufen."],
+  "a975e5635a069112": [
+    "Eine Notiz pro Zeile, bis zu ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " Notizen mit jeweils ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " Zeichen. Die Notizen werden privat mit deinem Geburtstag gespeichert und kommen nicht in Git. Sie ersetzen die vorgegebenen Notizen und erscheinen unter „Nutzung und Limits“. Lass das Feld leer, um wieder die vorgegebenen Notizen zu verwenden. Beim Öffnen einer Notiz werden weder deine Chats gelesen noch ein Modell aufgerufen."
+  ],
   "1e368be3477515e8": "Geburtstag speichern",
   "f88b155625e7e8e8": "Geburtstag entfernen",
   "91a3d2a095091f15": "Computername",
@@ -23742,17 +23835,88 @@
   "f28e08c50042f22b": "Geburtstagsfeier",
   "03811e94ffb05e33": "Geburtstag Feier Party Konfetti Notizen",
   "c28214a35d4b493d": "Threads und Abschnitte suchen",
-  "89c3b91206385cb8": [["count", "plural", {"one": ["Untergeordnete Threads von ", ["title"], " einklappen, ", ["count"], " untergeordneter Thread"], "other": ["Untergeordnete Threads von ", ["title"], " einklappen, ", ["count"], " untergeordnete Threads"]}]],
-  "352214bc8e8be506": [["count", "plural", {"one": ["Untergeordnete Threads von ", ["title"], " ausklappen, ", ["count"], " untergeordneter Thread"], "other": ["Untergeordnete Threads von ", ["title"], " ausklappen, ", ["count"], " untergeordnete Threads"]}]],
+  "89c3b91206385cb8": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "Untergeordnete Threads von ",
+          ["title"],
+          " einklappen, ",
+          ["count"],
+          " untergeordneter Thread"
+        ],
+        "other": [
+          "Untergeordnete Threads von ",
+          ["title"],
+          " einklappen, ",
+          ["count"],
+          " untergeordnete Threads"
+        ]
+      }
+    ]
+  ],
+  "352214bc8e8be506": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "Untergeordnete Threads von ",
+          ["title"],
+          " ausklappen, ",
+          ["count"],
+          " untergeordneter Thread"
+        ],
+        "other": [
+          "Untergeordnete Threads von ",
+          ["title"],
+          " ausklappen, ",
+          ["count"],
+          " untergeordnete Threads"
+        ]
+      }
+    ]
+  ],
   "583f915e1d1cc98d": "Bittet um dein OK",
   "9f7112bc45024f69": "Fragt",
   "4e6eeb790936d49e": "Stellt dir eine Frage",
   "fea2a68eac99c4b7": "Abrechnung des Codex-Schnellmodus",
   "8c546aba5b424328": "Limits und Zurücksetzungen",
   "70d91358ed51a1d8": "Codex-Schnellmodus",
-  "9e8213ee68006225": [{"i": 1, "v": "v"}, " in ", {"i": 2, "v": "v"}, " Antworten."],
-  "a872226b023b9676": [{"i": 1, "v": "v"}, " Antworten verwenden vom Nutzer angegebene Zeitfenster. Bei ", {"i": 2, "v": "v"}, " Antworten fehlen Geschwindigkeitsangaben."],
-  "8becfac237b0d65c": ["Gespeicherter Codex-Resetwert: ", {"i": 1, "v": "v"}, " für abgeschlossene Zeitfenster in diesem Zeitraum. Die Transkriptsumme unten wird noch berechnet."],
+  "9e8213ee68006225": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " in ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " Antworten."
+  ],
+  "a872226b023b9676": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " Antworten verwenden vom Nutzer angegebene Zeitfenster. Bei ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " Antworten fehlen Geschwindigkeitsangaben."
+  ],
+  "8becfac237b0d65c": [
+    "Gespeicherter Codex-Resetwert: ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " für abgeschlossene Zeitfenster in diesem Zeitraum. Die Transkriptsumme unten wird noch berechnet."
+  ],
   "f81ff09cfd61f32f": "Gemini",
   "c64bb46aeb118fd2": "ChatGPT-Archiv",
   "f550d5c3d58b7e9a": "AI Studio-Archiv",
@@ -23770,9 +23934,14 @@
   "11bfdfe91f5b3b7e": "Alle offenen Chats",
   "9c998ab344a3c3b5": ["Follow-up (", ["count"], ")"],
   "eaf782a43e86a473": "Recent chat filters",
-  "09a67dc0433ff745": "Recent",
+  "459c5abadde5132f": "Just opened",
+  "fb2b68b3628dd85f": [["actor"], " · ", ["when"], " CT"],
+  "57f2aa7db0330556": "Recent chats",
   "dbb729c061777ecf": "Show settled",
+  "2185bdee82bd8b00": "Just opened",
+  "54fedd346ab27240": "No sidebar changes recorded yet.",
   "cfd227dea396eab4": "Marked for follow-up",
+  "b9708ec561a84866": ["Back: ", ["reason"]],
   "dba65b0858322329": "Loading archived threads",
   "bb307f4432c5d1bf": "Go to section",
   "49bbd13c6979012e": "Loading emoji…",
@@ -23814,7 +23983,13 @@
   "989025857802911b": "Couldn't check this client yet. Press refresh to try again.",
   "6285413ac9ab8df1": "Checking for changes…",
   "604b316fe77f1241": ["Updated ", ["when"]],
-  "67c5a1cf9cbf95a6": ["What’s needed for ", {"i": 1, "v": "v"}],
+  "67c5a1cf9cbf95a6": [
+    "What’s needed for ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "2b42871519319cb6": "Couldn’t refresh just now",
   "2d76a590ef19f7be": [["_gt_1"], " could not be opened."],
   "dfd4eca51087ffb5": [["_gt_1"], " is unavailable."],
@@ -23851,6 +24026,9 @@
   "44f42ee76896fc00": "This question changed. Read it again.",
   "da9d5ea82799e310": "Open the chat to answer this one.",
   "13bf9789a6242ea3": "Sent",
+  "b428d9b149f29536": "Dismiss chat moved notice",
+  "c83f1ad21b3a50d4": "Putting back…",
+  "8f2b3152cd1a0a98": "Put it back",
   "534cf1494fc4e8bd": "In diesem Abschnitt gibt es noch keine Chats",
   "a959d634705a5dc5": "New chat",
   "f60c1e3872705016": "Starting chat",
@@ -23864,7 +24042,15 @@
   "cf6d8977457c10eb": "Read all",
   "637efa4c1656c700": [["count"], " earlier today"],
   "f15afdad06612958": [["count"], " earlier"],
-  "45114bebfbfe35a3": ["Asked for your answer.", " ", {"t": "span", "i": 1, "c": "You answered it."}],
+  "45114bebfbfe35a3": [
+    "Asked for your answer.",
+    " ",
+    {
+      "t": "span",
+      "i": 1,
+      "c": "You answered it."
+    }
+  ],
   "f360c833275f1c59": "Open chat ›",
   "ef824e36d45e2266": "All saved",
   "95469993147612d4": "Speaking on",
@@ -23890,24 +24076,73 @@
   "7eb620a251c341a1": "Usage by client",
   "233679f0857c57b8": "Find client",
   "5995a614086f3551": "1 chat",
-  "35de54f43fe453f8": [{"i": 1, "v": "v"}, " chats"],
-  "89e4f55f2e81f88a": [{"i": 1, "v": "v"}, " tokens"],
+  "35de54f43fe453f8": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " chats"
+  ],
+  "89e4f55f2e81f88a": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " tokens"
+  ],
   "600433e7972a7e75": "Billing",
   "8c832a04815bdfdd": "Chats",
   "3d7f8cf8e0db3ec9": "Est. USD",
   "064a7f21d3f7c68d": "No recorded turns in this range.",
-  "50d0c0ad92c44cdd": [{"i": 1, "v": "v"}, " turns have partial or missing counts."],
-  "db1bee4e0fe024b2": ["* ", {"i": 1, "v": "v"}, " tokens excluded from cost."],
+  "50d0c0ad92c44cdd": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " turns have partial or missing counts."
+  ],
+  "db1bee4e0fe024b2": [
+    "* ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " tokens excluded from cost."
+  ],
   "a7b12320e9946368": "Select a full month to export.",
-  "afbd9ab97937063f": ["Export CSV · ", {"i": 1, "v": "v"}],
+  "afbd9ab97937063f": [
+    "Export CSV · ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "88eab9c34d41426d": "Could not read client usage. Check the connection and server version.",
   "f70506a78eed5543": "Loading client usage…",
-  "99e64c02730cd985": ["Estimated API value at ", {"i": 1, "v": "v"}, " standard rates, including plan usage. Actual charges may differ. Billing uses the current provider login. Unknown means no verified match."],
+  "99e64c02730cd985": [
+    "Estimated API value at ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " standard rates, including plan usage. Actual charges may differ. Billing uses the current provider login. Unknown means no verified match."
+  ],
   "94f1e4fb5c2a2b13": "No matching client.",
   "223b4418d53b0177": "All clients",
   "7a67e61edaf6c666": "From",
   "a386c0c0e4833403": "Through",
-  "4ac4bfc3df6aed65": [{"i": 1, "v": "v"}, " through ", {"i": 2, "v": "v"}, " · Central time · Includes child and helper chats"],
+  "4ac4bfc3df6aed65": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " through ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " · Central time · Includes child and helper chats"
+  ],
   "4100acc16b9c3590": "Connect to this environment to read usage.",
   "6d00f2f104428c05": "Enter a valid start and end date.",
   "6ea852b194bfa3b4": "Gemerkte Stelle",
@@ -23923,5 +24158,16 @@
   "9de73f1739560f7a": "Leselesezeichen löschen",
   "f370724d9843cb0f": ["Ab hier ungelesen · ", ["count"], " neu"],
   "661d217e254bf7b9": "Als gelesen markieren",
-  "6d92b479022389de": "Zur ersten ungelesenen Nachricht"
+  "6d92b479022389de": "Zur ersten ungelesenen Nachricht",
+  "f0ede725cea62602": ["Back to ", ["label"]],
+  "5f136b8de22c11aa": "Dismiss back button",
+  "e5232ded70d33379": "new chat",
+  "e871c4cc070e5f29": "section list",
+  "ff0f05746abb646c": "previous chat",
+  "cce3560e875895cd": "previous page",
+  "355312158e333106": "Contains open chat",
+  "2c7fe65395ed2094": ["Return to ", ["label"]],
+  "fb10ea5b37a38b6b": "Triage",
+  "1c44be977596a065": "Spoken",
+  "d943400ad6c62785": "Show in sidebar"
 }

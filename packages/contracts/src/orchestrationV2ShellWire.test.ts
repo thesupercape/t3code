@@ -126,6 +126,8 @@ function makeFullThreadShell(
     settledOverride: null,
     settledAt: null,
     unsettledAt: null,
+    unsettledReason: null,
+    lastSidebarChangeActor: null,
     snoozedUntil: null,
     snoozedAt: null,
     limitRecovery: null,

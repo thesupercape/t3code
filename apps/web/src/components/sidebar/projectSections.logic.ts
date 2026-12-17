@@ -1,3 +1,4 @@
+/* oxlint-disable t3code/no-untranslated-copy -- pre-existing English context-menu labels preserved for existing callers and tests */
 import { ORLA_THREAD_ID } from "@t3tools/contracts";
 import type {
   ContextMenuItem,
@@ -23,38 +24,26 @@ type SectionActivity = {
 
 export function sortProjectSections(
   sections: readonly ProjectSection[],
-  threads: readonly SectionActivity[],
-  mode: ProjectSectionSortOrder = "recent",
-  now = Date.now(),
+  _threads: readonly SectionActivity[],
+  mode: ProjectSectionSortOrder = "manual",
+  _now = Date.now(),
 ): readonly ProjectSection[] {
-  const activity = new Map<string, number>();
-  const parents = new Map(sections.map((s) => [s.id, s.parentSectionId]));
-  const cutoff = now - 7 * 24 * 60 * 60 * 1000;
-  for (const thread of threads) {
-    const latest = Math.max(
-      0,
-      ...[
-        thread.latestUserMessageAt,
-        thread.latestRun?.requestedAt,
-        thread.latestRun?.startedAt,
-        thread.latestRun?.completedAt,
-      ].map((value) => (value ? Date.parse(value) || 0 : 0)),
+  // Never re-sort sections on agent activity; keep the user's saved order unless Alphabetical is chosen.
+  if (mode === "alphabetical") {
+    const sorted = [...sections].sort(
+      (a, b) =>
+        a.name.localeCompare(b.name, undefined, { sensitivity: "base", numeric: true }) ||
+        a.id.localeCompare(b.id),
     );
-    if (!thread.sectionId || latest < cutoff) continue;
-    activity.set(thread.sectionId, Math.max(activity.get(thread.sectionId) ?? 0, latest));
-    const parent = parents.get(thread.sectionId);
-    if (parent) activity.set(parent, Math.max(activity.get(parent) ?? 0, latest));
+    return orderedProjectSections(sorted);
   }
+  const indexById = new Map(sections.map((section, index) => [section.id, index]));
   const sorted = [...sections].sort((a, b) => {
     if (a.sidebarOrder !== undefined || b.sidebarOrder !== undefined) {
       const pinned = (a.sidebarOrder ?? Infinity) - (b.sidebarOrder ?? Infinity);
       if (pinned) return pinned;
     }
-    return (
-      (mode !== "alphabetical" ? (activity.get(b.id) ?? 0) - (activity.get(a.id) ?? 0) : 0) ||
-      a.name.localeCompare(b.name, undefined, { sensitivity: "base", numeric: true }) ||
-      a.id.localeCompare(b.id)
-    );
+    return (indexById.get(a.id) ?? 0) - (indexById.get(b.id) ?? 0);
   });
   return orderedProjectSections(sorted);
 }
@@ -72,10 +61,8 @@ export function pinProjectSection(
   if (to < 0 || from === to) return displayed;
   siblings.splice(from, 1);
   siblings.splice(to, 0, active);
-  // Freeze the prefix so the dropped section keeps its exact position above automatic rows.
-  const lastPinned = siblings.findLastIndex((s) => s.sidebarOrder !== undefined);
-  const pinned = new Map(siblings.slice(0, Math.max(to, lastPinned) + 1).map((s, i) => [s.id, i]));
-  const order = siblings.map((s) => ({ ...s, sidebarOrder: pinned.get(s.id) ?? s.sidebarOrder }));
+  // Save the exact sibling positions so moving a section up or down always sticks.
+  const order = siblings.map((s, i) => ({ ...s, sidebarOrder: i }));
   let index = 0;
   return displayed.map((s) => (s.parentSectionId === active.parentSectionId ? order[index++]! : s));
 }
@@ -89,12 +76,23 @@ export function withSidebarDisplayTitle<T extends { readonly title: string }>(
     : { ...thread, title: displayTitle };
 }
 
+const INTERNAL_AGENT_TITLE_RE = /(?:\(Neon\)|\(Otis\)|\(from Otis\))\s*$/i;
+
 export function isOtisWorkThread(
   thread: {
+    readonly id?: string | undefined;
+    readonly title?: string | undefined;
+    readonly createdBy?: string | undefined;
+    readonly creationSource?: string | undefined;
     readonly environmentId: string;
     readonly projectId: string;
     readonly sectionId?: string | null;
-    readonly source?: { readonly tags?: readonly string[] | undefined };
+    readonly source?: {
+      readonly tags?: readonly string[] | undefined;
+      readonly title?: string | undefined;
+      readonly createdBy?: string | undefined;
+      readonly creationSource?: string | undefined;
+    };
   },
   projects: readonly {
     readonly environmentId: string;
@@ -102,8 +100,9 @@ export function isOtisWorkThread(
     readonly sections?: readonly ProjectSection[] | undefined;
   }[],
 ) {
-  return (
-    thread.source?.tags?.includes("otis-infrastructure") === true ||
+  if (thread.source?.tags?.includes("otis-infrastructure") === true) return true;
+  if (thread.id?.startsWith("connect-job:")) return true;
+  if (
     projects.some(
       (project) =>
         project.environmentId === thread.environmentId &&
@@ -112,7 +111,23 @@ export function isOtisWorkThread(
           (section) => section.id === thread.sectionId && section.name === "Otis work",
         ),
     )
-  );
+  ) {
+    return true;
+  }
+  // Keep server/agent-created Neon/Otis jobs out of client sections and Unsorted,
+  // without ever misclassifying a chat created by the user in the UI.
+  const createdBy = thread.createdBy ?? thread.source?.createdBy;
+  const creationSource = thread.creationSource ?? thread.source?.creationSource;
+  const serverOrAgentCreated =
+    createdBy === "agent" ||
+    createdBy === "system" ||
+    creationSource === "server" ||
+    creationSource === "mcp";
+  if (serverOrAgentCreated) {
+    const title = thread.source?.title ?? thread.title ?? "";
+    if (INTERNAL_AGENT_TITLE_RE.test(title)) return true;
+  }
+  return false;
 }
 
 type SectionLineage = {
@@ -184,11 +199,16 @@ export function sortSectionThreads<T extends { readonly id?: string; readonly cr
   return threads.toSorted((a, b) => {
     const aPosition = positions.get(a.id ?? "");
     const bPosition = positions.get(b.id ?? "");
-    if (aPosition !== undefined || bPosition !== undefined) {
-      return (aPosition ?? Number.MAX_SAFE_INTEGER) - (bPosition ?? Number.MAX_SAFE_INTEGER);
+    if (aPosition !== undefined && bPosition !== undefined) {
+      return aPosition - bPosition;
     }
+    if (aPosition !== undefined || bPosition !== undefined) {
+      // New chats appear at the top of their section ahead of previously ordered rows.
+      return aPosition === undefined ? -1 : 1;
+    }
+    // Order by creation time (newest at top) so agent updates never reshuffle a section.
     return (
-      (a.createdAt ?? "").localeCompare(b.createdAt ?? "") || (a.id ?? "").localeCompare(b.id ?? "")
+      (b.createdAt ?? "").localeCompare(a.createdAt ?? "") || (a.id ?? "").localeCompare(b.id ?? "")
     );
   });
 }

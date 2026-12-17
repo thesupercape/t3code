@@ -1,5 +1,5 @@
 import { resolveThreadOpenRoute } from "../lib/sideChatPane";
-import { OTIS_THREAD_ID } from "@t3tools/contracts";
+import { ORLA_THREAD_ID, OTIS_THREAD_ID } from "@t3tools/contracts";
 import { OtisButton } from "./otis/OtisButton";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { type M, msg, T, useGT, useMessages, plural, part } from "gt-react";
@@ -7,7 +7,7 @@ import { useSearchQueryHistoryStore } from "../searchQueryHistoryStore";
 import { attachSidebarTree } from "../lib/sidebarTree";
 import { useArchivedThreadSnapshots } from "../lib/archivedThreadsState";
 import { trackLocalActivity, type ActivitySource } from "../lib/usageActivityTracker";
-import { type EnvironmentId, type ScopedProjectRef } from "@t3tools/contracts";
+import { EnvironmentId, type ScopedProjectRef } from "@t3tools/contracts";
 import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
 import {
   dropThreadContext,
@@ -81,11 +81,21 @@ import {
   type ContextMenuSource,
   type ScopedThreadRef,
   type ThreadGroup,
-  type ThreadId,
+  ThreadId,
 } from "@t3tools/contracts";
 import { resolveListedAncestorThreadRef } from "@t3tools/client-runtime/state/threads";
 
-import { Clock3Icon, ChevronDownIcon, ServerIcon, FolderIcon, PlusIcon } from "lucide-react";
+import {
+  Clock3Icon,
+  ChevronDownIcon,
+  LocateFixedIcon,
+  ServerIcon,
+  FolderIcon,
+  PlusIcon,
+} from "lucide-react";
+import { markDirectSidebarClick } from "../lib/goToReturnStore";
+import { observeResize } from "../lib/observeResize";
+import { revealThreadSection } from "../revealThreadSection";
 import {
   Fragment,
   memo,
@@ -170,6 +180,8 @@ import {
   usePrimaryEnvironmentId,
 } from "../state/environments";
 import {
+  readArchivedRemoval,
+  readProjects,
   readThreadShell,
   useAllEnvironmentProjectSnapshotsReady,
   useDelegatedUnderParent,
@@ -180,6 +192,7 @@ import {
   readEnvironmentThreadGroupsEnabled,
 } from "../state/entities";
 import { environmentPresentations } from "../state/presentation";
+import { liveShellEnvironmentIdsAtom } from "../state/shell";
 import { primaryServerKeybindingsAtom, serverEnvironment } from "../state/server";
 import { environmentAtomList, environmentIdsKey } from "../state/environmentAtomList";
 import { environmentProjects, projectEnvironment } from "../state/projects";
@@ -296,17 +309,31 @@ import {
 } from "./sidebar/SidebarThreadGroup";
 import { SidebarChromeFooter, SidebarChromeHeader } from "./sidebar/SidebarChrome";
 import {
+  SidebarChatTrailList,
+  SidebarJustOpenedList,
   SidebarRecentFilters,
   SidebarRecentGroup,
   SidebarRecentToggle,
+  type JustOpenedRow,
+  type RecentViewTab,
 } from "./sidebar/SidebarRecent";
+import { SidebarChatMovedNotice } from "./sidebar/SidebarChatMovedNotice";
+import {
+  detectSidebarChatChanges,
+  markUserChatAction,
+  useChatTrailStore,
+  type ChatTrailEntry,
+  type ObservedThreadSnapshot,
+  type RecentOpenedChat,
+} from "./sidebar/chatTrailStore";
+import { selectTidyUpCandidates } from "./sidebar/tidyUp.logic";
+import { subscribeDocumentReturn } from "../lib/documentActivity";
 import {
   canFollowUp,
   groupRecentThreads,
   isRecentDateScope,
   isRecentFinished,
   recentFollowUpCount,
-  type RecentScope,
 } from "./sidebar/recentActivity.logic";
 import { isSidebarUtilityPage } from "./sidebar/mainAppLocation";
 import { onNavigationBlocked } from "../lib/navigationBlockers";
@@ -587,9 +614,11 @@ function useSidebarThreads(input: {
     keepEmptyFolders: keepEmpty,
   } = input;
   const shelfRouteThreadKey = routeRowThreadKey === departingThreadKey ? null : routeRowThreadKey;
-  // Folders already separate the work, so boring mode has no Working shelf.
+  // Sections and folders keep every chat in place, so neither uses a Working shelf.
   const workingShelfEnabled =
-    useClientSettings((s) => s.sidebarWorkingShelfEnabled) && folderGroups === null;
+    useClientSettings((s) => s.sidebarWorkingShelfEnabled) &&
+    folderGroups === null &&
+    !input.sectionLayoutEnabled;
   const inboxReturnsVersion = useSyncExternalStore(
     inboxReturns.subscribe,
     inboxReturns.getSnapshot,
@@ -1169,6 +1198,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     reorderActiveThread,
     markThreadUnread,
     archiveThread,
+    unarchiveThread,
     deleteThread,
   } = useThreadActions();
   const updateThreadMetadata = useOrchestrationCommand(threadEnvironment.updateMetadata, {
@@ -1218,6 +1248,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     return result._tag === "Success";
   };
   const moveThreadToSection = async (thread: ScopedThreadRef, sectionId: string | null) => {
+    markUserChatAction(scopedThreadKey(thread), "moved_section");
     const result = await updateThreadMetadata({
       environmentId: thread.environmentId,
       input: { threadId: thread.threadId, sectionId, sectionAssignment: "manual" },
@@ -1318,7 +1349,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     return router.subscribe("onResolved", () => {
       const { target } = useSectionLinkStore.getState();
       const { pathname } = router.state.location;
-      if (!target || pathname === `/section/${encodeURIComponent(target.sectionId)}`) return;
+      if (
+        !target ||
+        (target.sectionId !== null &&
+          pathname === `/section/${encodeURIComponent(target.sectionId)}`)
+      ) {
+        return;
+      }
       if (
         target.threadId &&
         isThreadRoutePathname(pathname, {
@@ -1332,9 +1369,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   }, [linkedSection, router, setOpen, setOpenMobile]);
   const [nativeSourceOnly, setNativeSourceOnly] = useState(false);
   const [recentOpen, setRecentOpen] = useState(false);
-  const [recentScope, setRecentScope] = useState<RecentScope>("today_yesterday");
+  const [recentScope, setRecentScope] = useState<RecentViewTab>("today_yesterday");
   const [showRecentSettled, setShowRecentSettled] = useState(false);
   const [otisWorkExpanded, setOtisWorkExpanded] = useState(false);
+  const chatTrailRecentOpened = useChatTrailStore((state) => state.recentOpened);
+  const chatTrailChanges = useChatTrailStore((state) => state.changes);
+  const chatMovedNotice = useChatTrailStore((state) => state.pendingNotice);
+  const observedChatSnapshotsRef = useRef<ReadonlyMap<string, ObservedThreadSnapshot> | null>(null);
+  const windowBlurredRef = useRef(false);
   const [sectionPanel, setSectionPanel] = useState<{
     project: ScopedProjectRef;
     sectionId: string;
@@ -1460,7 +1502,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   ].filter(
     (thread) =>
       thread.id !== OTIS_THREAD_ID &&
-      (selectedEnvironmentId === null || thread.environmentId === selectedEnvironmentId),
+      (selectedEnvironmentId === null ||
+        thread.environmentId === selectedEnvironmentId ||
+        threadShellKey(thread) === routeThreadKey),
   );
   const promotingDraftThreadKeys = usePromotingDraftThreadKeys();
   const listedThreads =
@@ -1484,9 +1528,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             ),
           );
         })();
-  // The open draft's first send names its thread in place; a finalized draft reached by
-  // navigation resolves through its redirect instead, and still reveals.
-  const routeKeyInPlace = routeDraftThread?.promotedTo != null;
+  const sectionLayoutEnabled = projects.some(
+    (project) =>
+      serverConfigs.get(project.environmentId)?.environment.capabilities.projectSections === true,
+  );
+  // The open draft's first send names its thread in place; in section layout we still
+  // reveal the newly promoted row so it never scrolls out of sight.
+  const routeKeyInPlace = routeDraftThread?.promotedTo != null && !sectionLayoutEnabled;
   // An unsent draft or a utility page such as Pull Requests lists no row but is
   // still a route, so returning to the previous thread counts as a new route;
   // null is left for Settings' gap.
@@ -1557,17 +1605,26 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             .map((ref) => `${ref.environmentId}:${ref.projectId}`)
             .filter((key) => projectScopedKeys === null || projectScopedKeys.has(key)),
         );
-  const sectionLayoutEnabled = projects.some(
-    (project) =>
-      serverConfigs.get(project.environmentId)?.environment.capabilities.projectSections === true,
-  );
+  const openRouteThread =
+    routeThreadKey === null
+      ? undefined
+      : threads.find((candidate) => threadShellKey(candidate) === routeThreadKey);
+  const openRouteProjectKey =
+    openRouteThread === undefined
+      ? null
+      : `${openRouteThread.environmentId}:${openRouteThread.projectId}`;
   const sectionProjects = projects.filter(
     (project) =>
-      scopedProjectKeys === null || scopedProjectKeys.has(`${project.environmentId}:${project.id}`),
+      scopedProjectKeys === null ||
+      scopedProjectKeys.has(`${project.environmentId}:${project.id}`) ||
+      `${project.environmentId}:${project.id}` === openRouteProjectKey,
   );
-  const recentVisible = sectionLayoutEnabled && recentViewRequested;
+  const recentVisible = recentViewRequested;
   const archivedRecent = useArchivedThreadSnapshots(
-    recentVisible && showRecentSettled && isRecentDateScope(recentScope)
+    recentVisible &&
+      showRecentSettled &&
+      recentScope !== "changes" &&
+      isRecentDateScope(recentScope)
       ? connectedEnvironmentIds
       : [],
   );
@@ -1873,21 +1930,22 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     keepEmptyFolders: (group) =>
       scopedProjectGroups.length > 0 || (group.pinned && !group.archived),
   });
-  const recentGroups = recentVisible
-    ? groupRecentThreads(
-        [
-          ...recentThreads,
-          ...archivedRecent.snapshots.flatMap(({ environmentId, snapshot }) =>
-            snapshot.threads
-              .filter((thread) => recentProjects.has(`${environmentId}:${thread.projectId}`))
-              .map((thread) => presentThreadShell(environmentId, thread)),
-          ),
-        ],
-        recentScope,
-        showRecentSettled,
-        Date.parse(snoozeNow),
-      )
-    : [];
+  const recentGroups =
+    recentVisible && recentScope !== "changes"
+      ? groupRecentThreads(
+          [
+            ...recentThreads,
+            ...archivedRecent.snapshots.flatMap(({ environmentId, snapshot }) =>
+              snapshot.threads
+                .filter((thread) => recentProjects.has(`${environmentId}:${thread.projectId}`))
+                .map((thread) => presentThreadShell(environmentId, thread)),
+            ),
+          ],
+          recentScope,
+          showRecentSettled,
+          Date.parse(snoozeNow),
+        )
+      : [];
   const recentRows = recentGroups.flatMap((group) => group.threads);
   const threadByKey = recentVisible
     ? new Map(recentRows.map((thread) => [threadShellKey(thread), thread]))
@@ -2193,11 +2251,24 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     void router.navigate({ to: "/draft/$draftId", params: { draftId } });
   };
 
+  const savedSearchScrollTopRef = useRef<number | null>(null);
   const clearThreadSearch = () => {
     useSearchQueryHistoryStore.getState().remember(threadSearchQuery);
     setThreadSearchQuery("");
     setScrollActiveSearchResult(true);
     setSearchHighlightKey(null);
+    const restoreTop = savedSearchScrollTopRef.current;
+    savedSearchScrollTopRef.current = null;
+    if (restoreTop !== null) {
+      const viewport = sidebarContentRef.current?.closest<HTMLElement>(
+        "[data-slot='scroll-area-viewport']",
+      );
+      if (viewport) {
+        requestAnimationFrame(() => {
+          viewport.scrollTop = restoreTop;
+        });
+      }
+    }
   };
   const selectThreadSearchResult = (thread: EnvironmentThreadShell) => {
     const ref = scopeThreadRef(thread.environmentId, thread.id);
@@ -2218,12 +2289,16 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   }: (typeof sectionSearchResults)[number]) => {
     trackLocalActivity({ ev: "search", queryLen: threadSearchQuery.length });
     clearThreadSearch();
-    revealSection({
-      environmentId: project.environmentId,
-      projectId: project.id,
-      sectionId: section.id,
-      parentSectionId: section.parentSectionId,
-    });
+    // Never yank/scroll the sidebar under the user's pointer when opening a section from search.
+    revealSection(
+      {
+        environmentId: project.environmentId,
+        projectId: project.id,
+        sectionId: section.id,
+        parentSectionId: section.parentSectionId,
+      },
+      { scroll: false },
+    );
     await router.navigate({
       to: "/section/$sectionId",
       params: { sectionId: section.id },
@@ -2277,6 +2352,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         return;
       }
       if (trimmed === originalTitle) return;
+      markUserChatAction(scopedThreadKey(threadRef), "retitled");
       const result = await updateThreadMetadata({
         environmentId: threadRef.environmentId,
         input: { threadId: threadRef.threadId, title: trimmed, renameTitle: true },
@@ -2322,6 +2398,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     // macOS keeps counting quick clicks across rows, so only the open row's trailing click is a double-click.
     if (isTrailingDoubleClick(event.detail) && routeThreadKey === threadKey) {
       return;
+    }
+    // Direct sidebar browsing clears any prior go-to return banner instead of pushing a jump.
+    if (!waiting && activitySource === "section_list") {
+      markDirectSidebarClick();
     }
     navigateToThread(
       waiting ? resolveThreadOpenRoute(threadRef, waiting.thread.source, false) : threadRef,
@@ -2404,6 +2484,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     void (async () => {
       const threadKey = scopedThreadKey(threadRef);
       if (settlingThreadKeysRef.current.has(threadKey)) return;
+      markUserChatAction(threadKey, "settled");
       settlingThreadKeysRef.current.add(threadKey);
       const navigateAfterSettle = planForwardNavigation(threadKey, opts.coSettlingKeys);
       if (navigateAfterSettle) departRouteThread(threadKey);
@@ -2457,6 +2538,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     }
   };
   const attemptUnsettle = (threadRef: ScopedThreadRef) => {
+    markUserChatAction(scopedThreadKey(threadRef), "unsettled");
     void (async () => {
       const result = await unsettleThread(threadRef);
       if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
@@ -2472,6 +2554,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     })();
   };
   const attemptUnsnooze = (threadRef: ScopedThreadRef) => {
+    markUserChatAction(scopedThreadKey(threadRef), "unsnoozed");
     void (async () => {
       const result = await unsnoozeThread(threadRef);
       if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
@@ -3494,6 +3577,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       opts: { coSnoozingKeys?: ReadonlySet<string> } = {},
     ) => {
       void (async () => {
+        markUserChatAction(scopedThreadKey(threadRef), "snoozed");
         const outcome = await performSnooze(threadRef, preset, opts);
         if (outcome.status === "failure") {
           toastManager.add(
@@ -3510,6 +3594,338 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers this sidebar's snooze handler in the module-level snoozeAndAdvance registry
   useEffect(() => registerSnoozeAndAdvance(attemptSnooze), [attemptSnooze]);
+
+  const settleTidyUpThreads = useStableCallback(
+    async (
+      targetThreads: readonly EnvironmentThreadShell[],
+    ): Promise<readonly EnvironmentThreadShell[]> => {
+      const settled: EnvironmentThreadShell[] = [];
+      for (const thread of targetThreads) {
+        const expectedRunId = thread.latestRun?.runId;
+        if (
+          !expectedRunId ||
+          !appAtomRegistry.get(liveShellEnvironmentIdsAtom).has(thread.environmentId)
+        ) {
+          continue;
+        }
+        const ref = scopeThreadRef(thread.environmentId, thread.id);
+        const key = scopedThreadKey(ref);
+        const live = readThreadShell(ref);
+        if (!live || live.latestRun?.runId !== expectedRunId) continue;
+        const revalidated = selectTidyUpCandidates({
+          projects: readProjects(),
+          threads: [live],
+          localLastVisitedAtById: useUiStateStore.getState().threadLastVisitedAtById,
+          routeThreadKey: readRouteThreadKey(router),
+          isSettled: (candidate) => candidate.settledOverride === "settled",
+          nowMs: Date.now(),
+        });
+        if (revalidated.length === 0) continue;
+        markUserChatAction(key, "settled");
+        const result = await settleThread(ref, {
+          expectedLatestRunId: expectedRunId,
+          allowOfflineQueue: false,
+        });
+        if (result._tag === "Success") {
+          settled.push(live);
+        } else if (!isAtomCommandInterrupted(result)) {
+          const error = squashAtomCommandFailure(result);
+          toastManager.add(
+            stackedThreadToast({
+              type: "error",
+              title: gt`Failed to settle thread`,
+              description: thrownErrorMessage(error, messages) ?? gt`An error occurred.`,
+            }),
+          );
+        }
+      }
+      return settled;
+    },
+  );
+  const undoTidyUpThreads = useStableCallback(
+    async (
+      targetThreads: readonly EnvironmentThreadShell[],
+    ): Promise<readonly EnvironmentThreadShell[]> => {
+      const stillSettled: EnvironmentThreadShell[] = [];
+      for (const thread of targetThreads) {
+        const ref = scopeThreadRef(thread.environmentId, thread.id);
+        markUserChatAction(scopedThreadKey(ref), "unsettled");
+        const result = await unsettleThread(ref);
+        if (result._tag === "Failure") {
+          stillSettled.push(thread);
+          if (!isAtomCommandInterrupted(result)) {
+            const error = squashAtomCommandFailure(result);
+            toastManager.add(
+              stackedThreadToast({
+                type: "error",
+                title: gt`Failed to un-settle thread`,
+                description: thrownErrorMessage(error, messages) ?? gt`An error occurred.`,
+              }),
+            );
+          }
+        }
+      }
+      return stillSettled;
+    },
+  );
+  const openChatFromTrail = useStableCallback(
+    (
+      target: {
+        readonly environmentId: string;
+        readonly threadId: string;
+      },
+      source: ActivitySource,
+    ) => {
+      const ref = scopeThreadRef(
+        EnvironmentId.make(target.environmentId),
+        ThreadId.make(target.threadId),
+      );
+      if (recentOpen) setRecentOpen(false);
+      if (isSearchingThreads) clearThreadSearch();
+      navigateToThread(ref, undefined, source);
+    },
+  );
+  const handleWayBackGo = useStableCallback((entry: ChatTrailEntry) => {
+    trackLocalActivity({ ev: "sidebar_button", target: "way_back_go" });
+    useChatTrailStore.getState().clearNoticeForThread(entry.threadKey);
+    openChatFromTrail(entry, "recent_view");
+  });
+  const handleWayBackPutBack = useStableCallback(
+    async (entry: ChatTrailEntry): Promise<boolean> => {
+      trackLocalActivity({ ev: "sidebar_button", target: "way_back_restore" });
+      const ref = scopeThreadRef(
+        EnvironmentId.make(entry.environmentId),
+        ThreadId.make(entry.threadId),
+      );
+      let ok = false;
+      if (entry.kind === "settled") {
+        markUserChatAction(entry.threadKey, "unsettled");
+        const result = await unsettleThread(ref);
+        ok = result._tag === "Success";
+      } else if (entry.kind === "snoozed") {
+        markUserChatAction(entry.threadKey, "unsnoozed");
+        const result = await unsnoozeThread(ref);
+        ok = result._tag === "Success";
+      } else if (entry.kind === "moved_section") {
+        ok = await moveThreadToSection(ref, entry.fromSectionId ?? null);
+      } else if (entry.kind === "archived") {
+        markUserChatAction(entry.threadKey, "unarchived");
+        const result = await unarchiveThread(ref);
+        ok = result._tag === "Success";
+      } else if (entry.kind === "retitled" && entry.fromTitle) {
+        markUserChatAction(entry.threadKey, "retitled");
+        const result = await updateThreadMetadata({
+          environmentId: ref.environmentId,
+          input: { threadId: ref.threadId, title: entry.fromTitle, renameTitle: true },
+        });
+        ok = result._tag === "Success";
+      }
+      if (ok) {
+        openChatFromTrail(entry, "recent_view");
+      }
+      return ok;
+    },
+  );
+  const handleOpenJustOpened = useStableCallback((chat: RecentOpenedChat) => {
+    openChatFromTrail(chat, "recent_view");
+  });
+
+  // Track the chat the user is currently in so Recent chats and Way back always know where she was.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- records the active route chat in the persisted chat trail store
+  useEffect(() => {
+    if (!openRouteThread) return;
+    if (isSectionHelperThread(openRouteThread) || isOtisWorkThread(openRouteThread, projects)) {
+      return;
+    }
+    const project = projectByKey.get(
+      `${openRouteThread.environmentId}:${openRouteThread.projectId}`,
+    );
+    const sectionName =
+      openRouteThread.sectionId == null
+        ? null
+        : (project?.sections?.find((section) => section.id === openRouteThread.sectionId)?.name ??
+          null);
+    useChatTrailStore.getState().recordOpenedChat({
+      threadKey: threadShellKey(openRouteThread),
+      environmentId: openRouteThread.environmentId,
+      threadId: openRouteThread.id,
+      title: openRouteThread.title,
+      sectionId: openRouteThread.sectionId ?? null,
+      sectionName,
+      openedAt: new Date().toISOString(),
+    });
+  }, [openRouteThread, projectByKey, projects]);
+
+  // Watch for sidebar placement, status, archive, and title changes across all user chats.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- observes unfiltered shells (including archived) to record sidebar trail entries and notify if the open or previous chat moved
+  useEffect(() => {
+    const observedShells = [
+      ...new Map(
+        [...sectionShells, ...visibleShells].map((thread) => [threadShellKey(thread), thread]),
+      ).values(),
+    ];
+    const previous = observedChatSnapshotsRef.current;
+    const { next, changes } = detectSidebarChatChanges({
+      previous: previous ?? new Map(),
+      threads: observedShells,
+      projects,
+      lookupThread: readThreadShell,
+      lookupArchivedRemoval: readArchivedRemoval,
+    });
+    observedChatSnapshotsRef.current = next;
+    if (previous === null || changes.length === 0) return;
+    const notifyThreadKeys = new Set<string>();
+    if (routeThreadKey) notifyThreadKeys.add(routeThreadKey);
+    const recentOpened = useChatTrailStore.getState().recentOpened;
+    const lastOpened = recentOpened[0]?.threadKey;
+    if (lastOpened) notifyThreadKeys.add(lastOpened);
+    const previousOpened = recentOpened.find(
+      (item) => item.threadKey !== routeThreadKey,
+    )?.threadKey;
+    if (previousOpened) notifyThreadKeys.add(previousOpened);
+    useChatTrailStore.getState().recordChanges(changes, {
+      notifyThreadKeys,
+      windowBlurred: windowBlurredRef.current,
+    });
+  }, [projects, routeThreadKey, sectionShells, visibleShells]);
+
+  // Track window blur/return strictly for the activity trail — NEVER scroll or snap the sidebar on alt-tab.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tracks document blur/focus transitions for the chat trail notice without moving the sidebar
+  useEffect(() => {
+    const markBlurred = () => {
+      windowBlurredRef.current = true;
+    };
+    const handleVisibility = () => {
+      if (document.visibilityState === "hidden") windowBlurredRef.current = true;
+    };
+    const handleReturn = () => {
+      windowBlurredRef.current = false;
+    };
+    window.addEventListener("blur", markBlurred);
+    document.addEventListener("visibilitychange", handleVisibility);
+    const stopReturn = subscribeDocumentReturn(handleReturn);
+    return () => {
+      window.removeEventListener("blur", markBlurred);
+      document.removeEventListener("visibilitychange", handleVisibility);
+      stopReturn();
+    };
+  }, []);
+
+  const savedSidebarScrollTopRef = useRef<number | null>(null);
+  const activeRouteThread =
+    routeRowThreadKey &&
+    routeThreadRef?.threadId !== OTIS_THREAD_ID &&
+    routeThreadRef?.threadId !== ORLA_THREAD_ID &&
+    !workKeys.has(routeRowThreadKey)
+      ? (() => {
+          const candidate =
+            threads.find((entry) => threadShellKey(entry) === routeRowThreadKey) ??
+            (routeThreadRef ? readThreadShell(routeThreadRef) : null);
+          return candidate && candidate.archivedAt == null ? candidate : null;
+        })()
+      : null;
+  const [offscreenThreadKey, setOffscreenThreadKey] = useState<string | null>(null);
+  const canShowActiveInSidebar = Boolean(
+    routeRowThreadKey && activeRouteThread && !recentVisible && !isSearchingThreads,
+  );
+  const activeChatOffscreen = canShowActiveInSidebar && offscreenThreadKey === routeRowThreadKey;
+
+  // Strictly read-only observer: checks whether the currently open chat row is outside the sidebar
+  // viewport or inside a collapsed section so we can offer "Show in sidebar" without ever scrolling.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- observes sidebar scroll and DOM mutations read-only to toggle the "Show in sidebar" control
+  useEffect(() => {
+    if (!canShowActiveInSidebar || !routeRowThreadKey) return;
+    let rafId: number | null = null;
+    const measure = () => {
+      rafId = null;
+      const list = threadListRef.current;
+      const viewport = sidebarContentRef.current?.closest<HTMLElement>(
+        "[data-slot='scroll-area-viewport']",
+      );
+      if (!list) {
+        setOffscreenThreadKey(null);
+        return;
+      }
+      const row = list.querySelector<HTMLElement>(
+        `[data-thread-item="${CSS.escape(routeRowThreadKey)}"]`,
+      );
+      if (!viewport) {
+        setOffscreenThreadKey(row === null ? routeRowThreadKey : null);
+        return;
+      }
+      const vpRect = viewport.getBoundingClientRect();
+      if (vpRect.height <= 0) {
+        // Sidebar sheet is closed; wait until it opens and ResizeObserver fires again.
+        return;
+      }
+      if (!row) {
+        setOffscreenThreadKey(routeRowThreadKey);
+        return;
+      }
+      const rowRect = row.getBoundingClientRect();
+      const outOfView =
+        rowRect.height <= 0 || rowRect.bottom <= vpRect.top + 4 || rowRect.top >= vpRect.bottom - 4;
+      setOffscreenThreadKey(outOfView ? routeRowThreadKey : null);
+    };
+    const scheduleMeasure = () => {
+      if (rafId !== null) return;
+      rafId = requestAnimationFrame(measure);
+    };
+    scheduleMeasure();
+    const viewport = sidebarContentRef.current?.closest<HTMLElement>(
+      "[data-slot='scroll-area-viewport']",
+    );
+    const list = threadListRef.current;
+    viewport?.addEventListener("scroll", scheduleMeasure, { passive: true });
+    const observed: Element[] = [];
+    if (viewport) observed.push(viewport);
+    if (list) observed.push(list);
+    const stopResize = observed.length > 0 ? observeResize(observed, scheduleMeasure) : null;
+    const mutationObserver = list ? new MutationObserver(scheduleMeasure) : null;
+    if (list && mutationObserver) {
+      mutationObserver.observe(list, { childList: true, subtree: true });
+    }
+    return () => {
+      if (rafId !== null) cancelAnimationFrame(rafId);
+      viewport?.removeEventListener("scroll", scheduleMeasure);
+      stopResize?.();
+      mutationObserver?.disconnect();
+    };
+  }, [canShowActiveInSidebar, routeRowThreadKey]);
+
+  const handleShowActiveInSidebar = useStableCallback(() => {
+    if (!activeRouteThread || !routeRowThreadKey) return;
+    trackLocalActivity({ ev: "sidebar_button", target: "show_in_sidebar" });
+    savedSearchScrollTopRef.current = null;
+    savedSidebarScrollTopRef.current = null;
+    if (recentOpen) setRecentOpen(false);
+    if (isSearchingThreads) clearThreadSearch();
+    if (sectionLayoutEnabled) {
+      revealThreadSection(
+        activeRouteThread,
+        projectByKey.get(`${activeRouteThread.environmentId}:${activeRouteThread.projectId}`),
+      );
+      return;
+    }
+    const ui = useUiStateStore.getState();
+    ui.setSidebarEnvironmentScopeId(activeRouteThread.environmentId);
+    ui.setSidebarProjectScopeKeys([]);
+    let remainingFrames = 10;
+    const scrollWhenMounted = () => {
+      const row = threadListRef.current?.querySelector<HTMLElement>(
+        `[data-thread-item="${CSS.escape(routeRowThreadKey)}"]`,
+      );
+      if (row) {
+        row.scrollIntoView({ block: "center" });
+        return;
+      }
+      remainingFrames -= 1;
+      if (remainingFrames > 0) {
+        requestAnimationFrame(scrollWhenMounted);
+      }
+    };
+    requestAnimationFrame(scrollWhenMounted);
+  });
 
   const snoozeThreads = async (
     selectedThreads: readonly EnvironmentThreadShell[],
@@ -4149,6 +4565,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               if (confirmed._tag === "Failure" || !confirmed.value) return;
             }
             let didArchive = false;
+            markUserChatAction(scopedThreadKey(threadRef), "archived");
             const result = await archiveThread(threadRef, {
               onArchived: () => {
                 didArchive = true;
@@ -4402,6 +4819,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           <SidebarGroup className="z-[1]">
             <SidebarMenuButton
               onClick={() => {
+                markDirectSidebarClick();
                 if (isMobile) setOpenMobile(false);
                 void router.navigate({ to: "/" });
               }}
@@ -4412,20 +4830,33 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               </span>
             </SidebarMenuButton>
             <OtisButton environmentId={primaryEnvironmentId} onOpen={navigateToThread} />
-            {sectionLayoutEnabled ? (
-              <SidebarRecentToggle
-                active={recentVisible}
-                followUpCount={recentCount}
-                onToggle={() => {
-                  trackLocalActivity({ ev: "sidebar_button", target: "recent_toggle" });
-                  clearSelection();
-                  if (linkedSection) useSectionLinkStore.setState({ target: null });
-                  if (isSearchingThreads) clearThreadSearch();
-                  setRecentOpen(!recentVisible);
+            <SidebarRecentToggle
+              active={recentVisible}
+              followUpCount={recentCount}
+              onToggle={() => {
+                trackLocalActivity({ ev: "sidebar_button", target: "recent_toggle" });
+                clearSelection();
+                if (linkedSection) useSectionLinkStore.setState({ target: null });
+                if (isSearchingThreads) clearThreadSearch();
+                const viewport = sidebarContentRef.current?.closest<HTMLElement>(
+                  "[data-slot='scroll-area-viewport']",
+                );
+                if (!recentVisible) {
+                  savedSidebarScrollTopRef.current = viewport ? viewport.scrollTop : null;
+                  setRecentOpen(true);
                   scrollSidebarToTop(sidebarContentRef.current);
-                }}
-              />
-            ) : null}
+                } else {
+                  const restoreTop = savedSidebarScrollTopRef.current;
+                  savedSidebarScrollTopRef.current = null;
+                  setRecentOpen(false);
+                  if (restoreTop !== null && viewport) {
+                    requestAnimationFrame(() => {
+                      viewport.scrollTop = restoreTop;
+                    });
+                  }
+                }
+              }}
+            />
             {scopeEnvironments.length > 1 ? (
               <SidebarEnvironmentScopePicker
                 environments={scopeEnvironments}
@@ -4467,7 +4898,25 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               searchInputRef={threadSearchInputRef}
               searchQuery={threadSearchQuery}
               onSearchQueryChange={(value) => {
-                if (linkedSection) useSectionLinkStore.setState({ target: null });
+                if (linkedSection)
+                  useSectionLinkStore.setState({ target: null, shouldScroll: false });
+                if (threadSearchQuery.trim().length === 0 && value.trim().length > 0) {
+                  const viewport = sidebarContentRef.current?.closest<HTMLElement>(
+                    "[data-slot='scroll-area-viewport']",
+                  );
+                  savedSearchScrollTopRef.current = viewport ? viewport.scrollTop : null;
+                } else if (value.trim().length === 0 && savedSearchScrollTopRef.current !== null) {
+                  const restoreTop = savedSearchScrollTopRef.current;
+                  savedSearchScrollTopRef.current = null;
+                  const viewport = sidebarContentRef.current?.closest<HTMLElement>(
+                    "[data-slot='scroll-area-viewport']",
+                  );
+                  if (viewport) {
+                    requestAnimationFrame(() => {
+                      viewport.scrollTop = restoreTop;
+                    });
+                  }
+                }
                 setThreadSearchQuery(value);
                 setScrollActiveSearchResult(true);
                 setSearchHighlightKey(null);
@@ -4485,6 +4934,27 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 <T>Scheduled tasks</T>
               </span>
             </SidebarMenuButton>
+            {activeChatOffscreen && activeRouteThread ? (
+              <div
+                data-show-in-sidebar-bar=""
+                className="mt-1 flex min-w-0 items-center justify-between gap-2 rounded-md border border-sidebar-border/80 bg-accent/40 px-2 py-1 text-xs"
+              >
+                <span className="flex min-w-0 items-center gap-1.5 text-sidebar-muted-foreground">
+                  <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-primary" />
+                  <span className="truncate">{activeRouteThread.title}</span>
+                </span>
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="outline"
+                  onClick={handleShowActiveInSidebar}
+                  className="shrink-0"
+                >
+                  <LocateFixedIcon aria-hidden className="size-3" />
+                  <T>Show in sidebar</T>
+                </Button>
+              </div>
+            ) : null}
           </SidebarGroup>
         }
       >
@@ -4494,6 +4964,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               scope={recentScope}
               showSettled={showRecentSettled}
               followUpCount={recentCount}
+              changeCount={chatTrailChanges.length}
               onScopeChange={(scope) => {
                 trackLocalActivity({ ev: "sidebar_button", target: `recent_chip_${scope}` });
                 setRecentScope(scope);
@@ -4884,45 +5355,110 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       );
                     };
                     if (recentVisible) {
-                      if (recentGroups.length === 0) {
+                      if (recentScope === "changes") {
                         return (
-                          <li className="list-none px-2 py-6 text-center text-xs text-sidebar-muted-foreground">
-                            {archivedRecent.isLoading ? (
-                              <T>Loading archived threads</T>
-                            ) : recentScope === "followup" ? (
-                              <T>No chats marked for follow-up</T>
-                            ) : recentScope === "all_unsettled" ? (
-                              <T>No unsettled chats</T>
-                            ) : (
-                              <T>No recent chats</T>
-                            )}
-                          </li>
+                          <SidebarChatTrailList
+                            entries={chatTrailChanges}
+                            onGoBack={handleWayBackGo}
+                            onPutBack={handleWayBackPutBack}
+                          />
                         );
                       }
-                      return recentGroups.map(({ key, sectionId, threads }) => {
-                        const first = threads[0]!;
-                        const project = projectByKey.get(
-                          `${first.environmentId}:${first.projectId}`,
-                        );
-                        const name = project?.sections?.find(
-                          (section) => section.id === sectionId,
-                        )?.name;
+                      const justOpenedRows: JustOpenedRow[] = chatTrailRecentOpened
+                        .slice(0, 6)
+                        .map((chat) => {
+                          const live = threads.find(
+                            (candidate) => threadShellKey(candidate) === chat.threadKey,
+                          );
+                          const liveProject = live
+                            ? projectByKey.get(`${live.environmentId}:${live.projectId}`)
+                            : undefined;
+                          const liveSectionName =
+                            live?.sectionId != null
+                              ? (liveProject?.sections?.find(
+                                  (section) => section.id === live.sectionId,
+                                )?.name ?? chat.sectionName)
+                              : chat.sectionName;
+                          const statusNote =
+                            live?.archivedAt != null
+                              ? "Archived"
+                              : live?.settledOverride === "settled"
+                                ? "Settled"
+                                : live && effectiveSnoozed(live, { now: snoozeNow })
+                                  ? "Snoozed"
+                                  : null;
+                          const place = liveSectionName ?? "Unsorted";
+                          const locationLabel = statusNote ? `${statusNote} · ${place}` : place;
+                          return {
+                            chat: live ? { ...chat, title: live.title } : chat,
+                            locationLabel,
+                            isCurrent: chat.threadKey === routeThreadKey,
+                          };
+                        });
+                      const justOpenedNode =
+                        justOpenedRows.length > 0 ? (
+                          <SidebarJustOpenedList
+                            key="just-opened"
+                            items={justOpenedRows}
+                            onOpen={handleOpenJustOpened}
+                          />
+                        ) : null;
+                      if (recentGroups.length === 0) {
                         return (
-                          <SidebarRecentGroup key={key} name={name ?? gt`Unsorted`}>
-                            {threads.map((thread) =>
-                              renderThreadRow(
-                                thread,
-                                isRecentFinished(thread) ? "settled" : "active",
-                                key,
-                              ),
-                            )}
-                          </SidebarRecentGroup>
+                          <>
+                            {justOpenedNode}
+                            <li className="list-none px-2 py-6 text-center text-xs text-sidebar-muted-foreground">
+                              {archivedRecent.isLoading ? (
+                                <T>Loading archived threads</T>
+                              ) : recentScope === "followup" ? (
+                                <T>No chats marked for follow-up</T>
+                              ) : recentScope === "all_unsettled" ? (
+                                <T>No unsettled chats</T>
+                              ) : (
+                                <T>No recent chats</T>
+                              )}
+                            </li>
+                          </>
                         );
-                      });
+                      }
+                      return [
+                        justOpenedNode,
+                        ...recentGroups.map(({ key, sectionId, threads }) => {
+                          const first = threads[0]!;
+                          const project = projectByKey.get(
+                            `${first.environmentId}:${first.projectId}`,
+                          );
+                          const name = project?.sections?.find(
+                            (section) => section.id === sectionId,
+                          )?.name;
+                          return (
+                            <SidebarRecentGroup key={key} name={name ?? gt`Unsorted`}>
+                              {threads.map((thread) =>
+                                renderThreadRow(
+                                  thread,
+                                  isRecentFinished(thread) ? "settled" : "active",
+                                  key,
+                                ),
+                              )}
+                            </SidebarRecentGroup>
+                          );
+                        }),
+                      ];
                     }
                     const from =
                       isContextDrag || draggedOutline ? null : (dragState?.activeSection ?? null);
                     const items: ReactNode[] = [
+                      ...(chatMovedNotice
+                        ? [
+                            <SidebarChatMovedNotice
+                              key="chat-moved-notice"
+                              notice={chatMovedNotice}
+                              onGoBack={handleWayBackGo}
+                              onPutBack={handleWayBackPutBack}
+                              onDismiss={() => useChatTrailStore.getState().dismissNotice()}
+                            />,
+                          ]
+                        : []),
                       <SidebarDraftBlock
                         key="draft-sessions"
                         draftIds={draftIds}
@@ -4966,6 +5502,19 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           nativeSourceOnly={nativeSourceOnly}
                           onNativeSourceOnlyChange={setNativeSourceOnly}
                           isSettled={(thread) => thread.settledOverride === "settled"}
+                          routeThreadKey={routeThreadKey}
+                          hasActiveWork={searchableThreads.some(
+                            (thread) =>
+                              !workKeys.has(threadShellKey(thread)) && isThreadWorking(thread),
+                          )}
+                          tidyUpSuppressed={
+                            isSearchingThreads ||
+                            dragState !== null ||
+                            sectionDrafts.size > 0 ||
+                            connectedEnvironmentIds.length === 0
+                          }
+                          onSettleTidyUp={settleTidyUpThreads}
+                          onUndoTidyUp={undoTidyUpThreads}
                           onNewThread={(project, sectionId) => {
                             if (isMobile) setOpenMobile(false);
                             void handleNewThread(project, {

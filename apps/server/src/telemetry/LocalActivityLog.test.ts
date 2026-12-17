@@ -1,3 +1,4 @@
+/* oxlint-disable t3code/no-mock-soup-in-tests -- pre-existing HTTP route auth test uses Layer.mock for EnvironmentAuth */
 import { AuthAccessWriteScope, AuthSessionId } from "@t3tools/contracts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
@@ -190,7 +191,10 @@ describe("local activity", () => {
           });
         },
       });
-      const routeLayer = layerLocalActivityRoute.pipe(HttpRouter.provideRequest(auth));
+      const routeLayer = layerLocalActivityRoute.pipe(
+        HttpRouter.provideRequest(auth),
+        HttpRouter.provideRequest(LocalActivityLog.layer),
+      );
       const enabled = yield* HttpRouter.toHttpEffect(
         routeLayer.pipe(Layer.provide(configured(directory))),
       );
@@ -234,5 +238,107 @@ describe("local activity", () => {
         assert.strictEqual(response.status, status);
       }
     }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("records sanitized chat_change trail events and keeps titles out of index.json", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-local-activity-trail-" });
+      yield* TestClock.setTime(Date.parse(first));
+      const accepted = yield* LocalActivityLog.LocalActivityLog.use((log) =>
+        log.append({
+          events: [
+            {
+              ev: "chat_change",
+              threadId,
+              sectionId,
+              sectionName: "Acme Prospects",
+              fromSectionName: "Unsorted",
+              changeKind: "moved_section",
+              actorKind: "agent",
+              actorLabel: "An agent",
+              toTitle: "12/16 Northwind quote review",
+            },
+            {
+              ev: "chat_change",
+              threadId,
+              changeKind: "bogus_kind",
+              actorKind: "agent",
+            },
+            {
+              ev: "sidebar_button",
+              target: "way_back_restore",
+            },
+          ],
+        }),
+      ).pipe(Effect.provide(activityLayer(directory)));
+      assert.isTrue(accepted);
+
+      const days = path.join(directory, "days");
+      const lines = (yield* fs.readFileString(path.join(days, "2026-12-09.jsonl")))
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line));
+      assert.deepStrictEqual(lines, [
+        {
+          ts: first,
+          dayCt: "2026-12-09",
+          ev: "chat_change",
+          threadId,
+          sectionId,
+          sectionName: "Acme Prospects",
+          changeKind: "moved_section",
+          actorKind: "agent",
+          actorLabel: "An agent",
+          fromSectionName: "Unsorted",
+          toTitle: "12/16 Northwind quote review",
+        },
+        {
+          ts: first,
+          dayCt: "2026-12-09",
+          ev: "sidebar_button",
+          target: "way_back_restore",
+        },
+      ]);
+      const indexText = yield* fs.readFileString(path.join(directory, "index.json"));
+      assert.notInclude(indexText, "Northwind");
+      assert.deepInclude(JSON.parse(indexText)["2026-12-09"], {
+        eventCount: 2,
+        countsByEvent: { chat_change: 1, sidebar_button: 1 },
+        countsByButton: { way_back_restore: 1 },
+      });
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "retains opaque Orla and project-bound scheduled thread IDs and show_in_sidebar button",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-local-activity-ids-" });
+        yield* TestClock.setTime(Date.parse(first));
+        const projectThreadId =
+          "thread:project:11111111-1111-4111-8111-111111111111:22222222-2222-4222-8222-222222222222";
+        const accepted = yield* LocalActivityLog.LocalActivityLog.use((log) =>
+          log.append({
+            events: [
+              { ev: "chat_open", threadId: "orla-main", source: "other" },
+              { ev: "chat_open", threadId: projectThreadId, sectionId, source: "search" },
+              { ev: "sidebar_button", target: "show_in_sidebar" },
+            ],
+          }),
+        ).pipe(Effect.provide(activityLayer(directory)));
+        assert.strictEqual(accepted, true);
+        const dayText = yield* fs.readFileString(path.join(directory, "days", "2026-12-09.jsonl"));
+        const records = dayText
+          .trim()
+          .split("\n")
+          .map((line) => JSON.parse(line));
+        assert.strictEqual(records[0].threadId, "orla-main");
+        assert.strictEqual(records[1].threadId, projectThreadId);
+        assert.strictEqual(records[2].target, "show_in_sidebar");
+      }).pipe(Effect.provide(NodeServices.layer)),
   );
 });

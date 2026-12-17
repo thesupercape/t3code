@@ -11,6 +11,7 @@ import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
 import { SidebarInset, SidebarTrigger } from "../components/ui/sidebar";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
+import { recordLocalActivityNavigation } from "../hooks/useLocalActivityNavigation";
 import { useNowMinute } from "../hooks/useNowMinute";
 import { revealSection, useSectionLinkStore } from "../sectionLinkStore";
 import {
@@ -56,17 +57,32 @@ function SectionRoute() {
   const revealId = destination?.section.id ?? section?.id;
   const parentSectionId = (destination?.section ?? section)?.parentSectionId;
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- A link can arrive before the project snapshot. Reveal and replace it when the chat resolves.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- A link can arrive before the project snapshot. Reveal without scrolling and replace when the chat resolves.
   useEffect(() => {
     if (!environmentId || !projectId || !revealId) return;
-    revealSection({
-      environmentId,
-      projectId,
-      sectionId: revealId,
-      parentSectionId,
-      ...(threadId ? { threadId } : {}),
-    });
+    const existingTarget = useSectionLinkStore.getState().target;
+    const fromSearch = existingTarget?.sectionId === revealId;
+    if (
+      existingTarget?.environmentId !== environmentId ||
+      existingTarget.projectId !== projectId ||
+      existingTarget.sectionId !== revealId ||
+      existingTarget.threadId !== threadId
+    ) {
+      revealSection(
+        {
+          environmentId,
+          projectId,
+          sectionId: revealId,
+          parentSectionId,
+          ...(threadId ? { threadId } : {}),
+        },
+        { scroll: false },
+      );
+    }
     if (threadId) {
+      if (fromSearch) {
+        recordLocalActivityNavigation({ environmentId, threadId }, null, "search");
+      }
       void router.navigate({
         to: "/$environmentId/$threadId",
         params: buildThreadRouteParams({ environmentId, threadId }),
@@ -120,13 +136,16 @@ function SectionRoute() {
                       type="button"
                       className="flex w-full flex-wrap items-center gap-3 px-5 py-3 text-left text-sm hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset"
                       onClick={() => {
-                        revealSection({
-                          environmentId: project.environmentId,
-                          projectId: project.id,
-                          sectionId: chat.section.id,
-                          parentSectionId: chat.section.parentSectionId,
-                          threadId: chat.ref.threadId,
-                        });
+                        revealSection(
+                          {
+                            environmentId: project.environmentId,
+                            projectId: project.id,
+                            sectionId: chat.section.id,
+                            parentSectionId: chat.section.parentSectionId,
+                            threadId: chat.ref.threadId,
+                          },
+                          { scroll: false },
+                        );
                         void router.navigate({
                           to: "/$environmentId/$threadId",
                           params: buildThreadRouteParams(chat.ref),

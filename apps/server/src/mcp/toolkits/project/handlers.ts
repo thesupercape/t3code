@@ -979,6 +979,17 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
   ),
   t3_project_update: McpToolAccess.writesEnvironment((input) =>
     Effect.gen(function* () {
+      if (
+        input.sections !== undefined ||
+        input.sectionSortOrder !== undefined ||
+        input.unsortedSectionCollapsed !== undefined
+      ) {
+        return yield* new OrchestratorMcpFailure({
+          code: "capability_denied",
+          message:
+            "Sidebar sections, section rules, and section sort order belong to the user and cannot be changed automatically through MCP.",
+        });
+      }
       const projects = yield* Project.ProjectService;
       const scope = yield* McpInvocationContext.McpInvocationContext;
       const updated = yield* projects

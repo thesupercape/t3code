@@ -41,11 +41,12 @@ function ClientChat({
       className="today-open"
       to="/$environmentId/$threadId"
       params={{ environmentId: chat.environmentId, threadId: chat.threadId }}
+      search={chat.messageId ? { message: chat.messageId } : {}}
     >
       {content}
     </Link>
   ) : (
-    <a className="today-open" href={href}>
+    <a className="today-open" href={href} target="_blank" rel="noopener noreferrer">
       {content}
     </a>
   );

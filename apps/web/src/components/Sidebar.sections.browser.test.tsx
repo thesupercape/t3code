@@ -1,3 +1,4 @@
+/* oxlint-disable t3code/no-mock-soup-in-tests -- pre-existing browser test harness spies */
 import {
   DEFAULT_CLIENT_SETTINGS,
   EnvironmentId,
@@ -26,6 +27,7 @@ import { create } from "zustand";
 import { act, render } from "../../test/render";
 import { __setClientSettingsForTests, getClientSettings } from "../hooks/useSettings";
 import {
+  readEnvironmentServerConfigLoaded,
   readProject,
   readProjects,
   useProjects,
@@ -43,6 +45,7 @@ import { Route as sectionRoute } from "../routes/_chat.section.$sectionId";
 import Sidebar from "./Sidebar";
 import { SidebarProvider } from "./ui/sidebar";
 import { SidebarProjectSections } from "./sidebar/SidebarProjectSections";
+import { useChatTrailStore } from "./sidebar/chatTrailStore";
 import "../index.css";
 
 vi.mock("../state/entities", { spy: true });
@@ -86,6 +89,8 @@ describe("sidebar project sections", () => {
     const previousSectionTarget = useSectionLinkStore.getState().target;
     stack.defer(() => useSectionLinkStore.setState({ target: previousSectionTarget }));
     useSectionLinkStore.setState({ target: null });
+    useChatTrailStore.getState().resetForTests();
+    stack.defer(() => useChatTrailStore.getState().resetForTests());
     useUiStateStore.setState({ sidebarEnvironmentScopeId: "all" });
     __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, boringSidebarEnabled: false });
     const environmentId = EnvironmentId.make("environment-test");
@@ -248,7 +253,7 @@ describe("sidebar project sections", () => {
     vi.mocked(useOrchestrationCommand).mockReturnValue(updateFollowUp);
 
     await using screen = await render(ui());
-    const button = screen.getByRole("button", { name: /^Recent 1$/ });
+    const button = screen.getByRole("button", { name: /^Recent chats 1$/ });
     await button.click();
     await expect
       .element(screen.getByRole("button", { name: "Today & Yesterday" }))
@@ -289,7 +294,7 @@ describe("sidebar project sections", () => {
     });
     await screen.rerender(ui());
     await expect.element(screen.getByRole("button", { name: "Follow-up (0)" })).toBeVisible();
-    await screen.getByRole("button", { name: "Recent", exact: true }).click();
+    await screen.getByRole("button", { name: "Recent chats", exact: true }).click();
     await expect
       .element(screen.getByRole("button", { name: "Collapse Alpha section" }))
       .toBeVisible();
@@ -357,7 +362,7 @@ describe("sidebar project sections", () => {
     await row(visited.id).click();
     await expect.element(row(visited.id)).toHaveAttribute("aria-current", "page");
     expect(screen.container.textContent).not.toContain(helper.title);
-    await screen.getByRole("button", { name: "Recent", exact: true }).click();
+    await screen.getByRole("button", { name: "Recent chats", exact: true }).click();
     const recent = screen.getByRole("list", { name: "HT ITA IT Ally" });
     await expect.element(recent.getByText(visited.title)).toBeVisible();
     await expect.element(recent.getByText(fresh.title)).toBeVisible();
@@ -416,12 +421,12 @@ describe("sidebar project sections", () => {
       [...screen.container.querySelectorAll("[data-project-section]")].map((node) =>
         node.getAttribute("data-project-section"),
       );
-    expect(order()).toEqual(["unsorted", "alpha", "zulu"]);
+    expect(order()).toEqual(["unsorted", "zulu", "alpha"]);
     await userEvent.keyboard("{Control>}1{/Control}");
     await vi.waitFor(() =>
       expect(screen.router!.state.location.pathname).toBe("/environment-test/unsorted"),
     );
-    const source = screen.getByRole("button", { name: "Zulu section", exact: true }).element();
+    const source = screen.getByRole("button", { name: "Alpha section", exact: true }).element();
     const target = screen.getByRole("button", { name: "Collapse Unsorted section" }).element();
     const a = source.getBoundingClientRect(),
       b = target.getBoundingClientRect();
@@ -451,23 +456,23 @@ describe("sidebar project sections", () => {
           input: expect.objectContaining({
             sectionSortOrder: "manual",
             sections: expect.arrayContaining([
-              expect.objectContaining({ id: "zulu", sidebarOrder: 0 }),
+              expect.objectContaining({ id: "alpha", sidebarOrder: 0 }),
             ]),
           }),
         }),
       ),
     );
     await screen.rerender(ui());
-    expect(order()).toEqual(["unsorted", "zulu", "alpha"]);
+    expect(order()).toEqual(["unsorted", "alpha", "zulu"]);
     await userEvent.click(screen.getByRole("button", { name: "Manage Workroom project" }));
     await userEvent.click(page.getByRole("menuitemradio", { name: "Alphabetical", exact: true }));
     await screen.rerender(ui());
     expect(data.project.sectionSortOrder).toBe("alphabetical");
-    expect(order()).toEqual(["unsorted", "zulu", "alpha"]);
+    expect(order()).toEqual(["unsorted", "alpha", "zulu"]);
     await userEvent.click(screen.getByRole("button", { name: "Manage Workroom project" }));
     await userEvent.click(page.getByRole("menuitem", { name: "Reset section order" }));
     await screen.rerender(ui());
-    expect(data.project.sectionSortOrder).toBe("recent");
+    expect(data.project.sectionSortOrder).toBe("manual");
     expect(data.project.sections?.every((section) => section.sidebarOrder === undefined)).toBe(
       true,
     );
@@ -536,7 +541,8 @@ describe("sidebar project sections", () => {
     await expect
       .element(screen.getByRole("button", { name: "Collapse Zulu section" }))
       .toBeVisible();
-    expect(scroll.mock.contexts).toContain(
+    // Opening from search never scrolls/snaps the sidebar list under the user's pointer.
+    expect(scroll.mock.contexts).not.toContain(
       screen.container.querySelector('[data-project-section="zulu"]'),
     );
     expect(data.project.sections?.find((section) => section.id === "zulu")?.collapsed).toBe(true);
@@ -701,7 +707,8 @@ describe("sidebar project sections", () => {
     await expect
       .element(screen.getByRole("button", { name: "Collapse Empty child section" }))
       .toBeVisible();
-    expect(scroll.mock.contexts).toContain(
+    // Opening a nested section from search never scrolls/snaps the sidebar list under the pointer.
+    expect(scroll.mock.contexts).not.toContain(
       screen.container.querySelector('[data-project-section="empty"]'),
     );
     expect(useUiStateStore.getState().sidebarEnvironmentScopeId).toBe(environmentId);
@@ -1147,16 +1154,16 @@ describe("sidebar project sections", () => {
     await screen.rerender(ui());
     expect(draftsInSection()).toHaveLength(0);
     expect(rowsInSection()).toEqual([
-      `${environmentId}:${older.id}`,
       `${environmentId}:${created.id}`,
+      `${environmentId}:${older.id}`,
     ]);
 
     await act(() => store.finalizePromotedDraftThread(draftId));
     shells = [{ ...created, hasPendingApprovals: true }, { ...older }];
     await screen.rerender(ui());
     expect(rowsInSection(), "after the next shell update").toEqual([
-      `${environmentId}:${older.id}`,
       `${environmentId}:${created.id}`,
+      `${environmentId}:${older.id}`,
     ]);
 
     shells = [{ ...created, settledOverride: "settled" }, older];
@@ -1353,5 +1360,157 @@ describe("sidebar project sections", () => {
       screen.container.querySelector('[data-project-section="unsorted"] [data-thread-item]'),
     ).not.toBeNull();
     expect(thread.sectionManualOverride).toBe(true);
+  });
+
+  it("keeps the sidebar scroll and collapse state across alt-tab, offers Show in sidebar, tracks changes, and offers a way back", async () => {
+    using stack = new DisposableStack();
+    const { sectionRouter, data, environmentId, projectId } = await setupSectionSearch(stack);
+    data.project = {
+      ...data.project,
+      sections: [
+        { id: "billing", name: "Client Billing", collapsed: false },
+        { id: "prospects", name: "Acme Prospects", collapsed: true },
+      ],
+    };
+    const quoteId = ThreadId.make("northwind-chat");
+    const initialShells = [
+      makeThreadFixture({
+        environmentId,
+        projectId,
+        id: ThreadId.make("billing-chat"),
+        title: "12/16 Client invoicing check",
+        sectionId: "billing",
+      }),
+      makeThreadFixture({
+        environmentId,
+        projectId,
+        id: quoteId,
+        title: "12/16 Northwind quarterly quote response",
+        sectionId: "prospects",
+        sectionManualOverride: true,
+      }),
+    ];
+    const useTestShells = create(() => ({ shells: initialShells }));
+    vi.mocked(useQuietThreadShells).mockImplementation(() => useTestShells((s) => s.shells));
+    vi.mocked(useVisibleThreadShells).mockImplementation(() => useTestShells((s) => s.shells));
+    vi.mocked(readEnvironmentServerConfigLoaded).mockReturnValue(true);
+    stack.defer(() => vi.mocked(readEnvironmentServerConfigLoaded).mockRestore());
+    const command = vi.fn(async (arg?: unknown) => {
+      void arg;
+      return AsyncResult.success(undefined);
+    });
+    vi.mocked(useOrchestrationCommand).mockReturnValue(command);
+
+    const router = sectionRouter(`/${environmentId}/${quoteId}`);
+    await using screen = await render(<RouterProvider router={router} />, { router: false });
+
+    // Collapsed section containing the open chat does NOT auto-expand or snap;
+    // instead it marks the section header and offers an explicit "Show in sidebar" control.
+    await vi.waitFor(() =>
+      expect(
+        screen.container.querySelector('[data-section-contains-active="true"]'),
+      ).not.toBeNull(),
+    );
+    await vi.waitFor(() =>
+      expect(screen.container.querySelector("[data-show-in-sidebar-bar]")).not.toBeNull(),
+    );
+    expect(
+      screen.container.querySelector(`[data-thread-item="${environmentId}:${quoteId}"]`),
+    ).toBeNull();
+
+    // Alt-tab away (blur), an external settle happens while away, then return (focus).
+    // Sidebar must NEVER call scrollIntoView automatically on blur/focus.
+    using scrollSpy = vi.spyOn(Element.prototype, "scrollIntoView");
+    await act(() => {
+      window.dispatchEvent(new Event("blur"));
+      useTestShells.setState({
+        shells: [initialShells[0]!, { ...initialShells[1]!, settledOverride: "settled" as const }],
+      });
+    });
+    await act(() => {
+      window.dispatchEvent(new Event("focus"));
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    expect(scrollSpy).not.toHaveBeenCalled();
+
+    // Way Back note appears cleanly after the external settle while away.
+    await vi.waitFor(() =>
+      expect(screen.container.querySelector("[data-chat-moved-notice]")).not.toBeNull(),
+    );
+    const notice = screen.container.querySelector("[data-chat-moved-notice]");
+    expect(notice?.textContent).toContain("12/16 Northwind quarterly");
+    expect(notice?.textContent).toContain("moved to Settled");
+
+    // Clicking "Show in sidebar" explicitly expands the section + Settled list on demand.
+    await screen.getByRole("button", { name: "Show in sidebar" }).click();
+    await expect
+      .element(screen.getByRole("button", { name: /12\/16 Northwind quarterly/ }))
+      .toBeVisible();
+
+    // Recent chats shows Just opened (including the settled chat) and the Changes trail with actor.
+    await screen.getByRole("button", { name: "Recent chats", exact: true }).click();
+    const justOpened = screen.container.querySelector("[data-recent-just-opened]");
+    expect(justOpened?.textContent).toContain("12/16 Northwind quarterly");
+    expect(justOpened?.textContent).toContain("Settled");
+    await screen.getByRole("button", { name: /^Changes/ }).click();
+    const changesList = screen.container.querySelector("[data-recent-changes-list]");
+    expect(changesList?.textContent).toContain("moved to Settled");
+    expect(changesList?.textContent).toContain("By An agent");
+
+    // Closing Recent chats and clicking Put it back invokes unsettle and clears the notice.
+    await screen.getByRole("button", { name: "Recent chats", exact: true }).click();
+    command.mockClear();
+    await screen.getByRole("button", { name: "Put it back" }).click();
+    await vi.waitFor(() => expect(command).toHaveBeenCalled());
+    await vi.waitFor(() =>
+      expect(screen.container.querySelector("[data-chat-moved-notice]")).toBeNull(),
+    );
+  });
+
+  it("shows a plain return reason on a settled chat row when new work brings it back", async () => {
+    using stack = new DisposableStack();
+    const { sectionRouter, data, environmentId, projectId } = await setupSectionSearch(stack);
+    data.project = {
+      ...data.project,
+      sections: [{ id: "nws", name: "NWS Northwind Supply", collapsed: false }],
+    };
+    const onboardingId = ThreadId.make("onboarding-chat");
+    const useTestShells = create(() => ({
+      shells: [
+        makeThreadFixture({
+          environmentId,
+          projectId,
+          id: onboardingId,
+          title: "12/16 Pat Morgan onboarding",
+          sectionId: "nws",
+          settledOverride: "active",
+          unsettledAt: "2026-12-17T04:55:00.000Z",
+          unsettledReason: "new email from Acme Vendor",
+        }),
+      ],
+    }));
+    vi.mocked(useQuietThreadShells).mockImplementation(() => useTestShells((s) => s.shells));
+    vi.mocked(useVisibleThreadShells).mockImplementation(() => useTestShells((s) => s.shells));
+
+    const router = sectionRouter("/");
+    await using screen = await render(<RouterProvider router={router} />, { router: false });
+
+    const note = screen.container.querySelector("[data-return-note]");
+    expect(note).not.toBeNull();
+    expect(note?.textContent).toBe("Back: new email from Acme Vendor");
+
+    // Re-settling clears the active return note from the settled row.
+    await act(() => {
+      useTestShells.setState({
+        shells: [
+          {
+            ...useTestShells.getState().shells[0]!,
+            settledOverride: "settled" as const,
+            unsettledReason: null,
+          },
+        ],
+      });
+    });
+    expect(screen.container.querySelector("[data-return-note]")).toBeNull();
   });
 });

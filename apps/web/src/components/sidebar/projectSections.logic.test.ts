@@ -24,7 +24,7 @@ const sections = [
 ];
 
 describe("project sections", () => {
-  it("orders recent sections before inactive alphabetical sections and preserves dragged positions", () => {
+  it("keeps saved section order across agent activity, preserves dragged positions, and supports alphabetical", () => {
     const now = Date.parse("2026-11-12T12:00:00Z");
     const items = [
       { id: "z", name: "Zulu", collapsed: false },
@@ -37,29 +37,37 @@ describe("project sections", () => {
       { sectionId: "c", latestRun: { completedAt: "2026-11-12T10:00:00Z" } },
       { sectionId: "b", latestUserMessageAt: "2026-11-04T12:00:00Z" },
     ];
+    // Neither legacy "recent" nor "manual" re-sorts sections on agent activity.
     const sorted = sortProjectSections(items, threads, "recent", now);
-    expect(sorted.map((s) => s.id)).toEqual(["c", "z", "a", "b"]);
-    const pinned = pinProjectSection(sorted, "b", "z");
+    expect(sorted.map((s) => s.id)).toEqual(["z", "b", "a", "c"]);
+    expect(sortProjectSections(items, threads, "manual", now).map((s) => s.id)).toEqual([
+      "z",
+      "b",
+      "a",
+      "c",
+    ]);
+    const pinned = pinProjectSection(sorted, "c", "b");
     expect(
-      sortProjectSections(JSON.parse(JSON.stringify(pinned)), threads, "recent", now).map(
+      sortProjectSections(JSON.parse(JSON.stringify(pinned)), threads, "manual", now).map(
         (s) => s.id,
       ),
-    ).toEqual(["c", "b", "z", "a"]);
-    const repinned = pinProjectSection(pinned, "b", "c");
-    expect(sortProjectSections(repinned, threads, "recent", now).map((s) => s.id)).toEqual([
-      "b",
+    ).toEqual(["z", "c", "b", "a"]);
+    const movedDown = pinProjectSection(pinned, "z", "b");
+    expect(sortProjectSections(movedDown, threads, "manual", now).map((s) => s.id)).toEqual([
       "c",
+      "b",
       "z",
       "a",
     ]);
+    // New agent activity in another section never moves any section.
     expect(
       sortProjectSections(
         pinned,
-        [...threads, { sectionId: "a", latestUserMessageAt: "2026-11-12T11:59:00Z" }],
+        [...threads, { sectionId: "a", latestRun: { completedAt: "2026-11-12T11:59:00Z" } }],
         "manual",
         now,
       ).map((s) => s.id),
-    ).toEqual(["c", "b", "a", "z"]);
+    ).toEqual(["z", "c", "b", "a"]);
     const nested = [
       ...items,
       { id: "child", name: "Child", collapsed: false, parentSectionId: "z" },
@@ -71,26 +79,20 @@ describe("project sections", () => {
         "recent",
         now,
       ).map((s) => s.id),
-    ).toEqual(["z", "child", "a", "b", "c"]);
+    ).toEqual(["z", "child", "b", "a", "c"]);
     expect(pinProjectSection(nested, "child", "a")).toBe(nested);
     const reset = pinned.map(({ sidebarOrder: _order, ...section }) => section);
-    expect(sortProjectSections(reset, threads, "recent", now).map((s) => s.id)).toEqual([
-      "c",
+    expect(sortProjectSections(reset, threads, "manual", now).map((s) => s.id)).toEqual([
       "z",
-      "a",
+      "c",
       "b",
+      "a",
     ]);
     expect(sortProjectSections(items, threads, "alphabetical", now).map((s) => s.id)).toEqual([
       "a",
       "b",
       "c",
       "z",
-    ]);
-    expect(sortProjectSections(items, threads, "manual", now).map((s) => s.id)).toEqual([
-      "c",
-      "z",
-      "a",
-      "b",
     ]);
   });
 
@@ -131,6 +133,57 @@ describe("project sections", () => {
     expect(isOtisWorkThread(tagged, projects)).toBe(true);
     expect(isOtisWorkThread(legacy, projects)).toBe(true);
     expect(isOtisWorkThread({ ...legacy, sectionId: "client" }, projects)).toBe(false);
+    expect(
+      isOtisWorkThread(
+        {
+          environmentId: "host",
+          projectId: "business-project",
+          sectionId: null,
+          createdBy: "user",
+          creationSource: "server",
+          title: "12/16 Sidebar stays put (Neon)",
+        },
+        projects,
+      ),
+    ).toBe(true);
+    expect(
+      isOtisWorkThread(
+        {
+          id: "connect-job:584",
+          environmentId: "host",
+          projectId: "business-project",
+          sectionId: "client",
+          title: "Background job",
+        },
+        projects,
+      ),
+    ).toBe(true);
+    expect(
+      isOtisWorkThread(
+        {
+          environmentId: "host",
+          projectId: "business-project",
+          sectionId: "client",
+          createdBy: "agent",
+          creationSource: "server",
+          title: "12/16 Background job (Otis)",
+        },
+        projects,
+      ),
+    ).toBe(true);
+    expect(
+      isOtisWorkThread(
+        {
+          environmentId: "host",
+          projectId: "business-project",
+          sectionId: null,
+          createdBy: "user",
+          creationSource: "web",
+          title: "12/16 Northwind quarterly quote response (Neon)",
+        },
+        projects,
+      ),
+    ).toBe(false);
     expect(tagged.worktreePath).toBe("/infrastructure");
     expect(legacy.projectId).toBe("business-project");
   });
@@ -201,7 +254,7 @@ describe("project sections", () => {
       { id: "business", sectionId: "a", title: "Keep me" },
     ];
     const grouped = groupThreadsIntoSections(sourceSections, threads, false, true);
-    expect(grouped[1]?.threads).toEqual(threads);
+    expect(grouped[1]?.threads).toEqual([threads[1], threads[0]]);
     expect(groupThreadsIntoSections(sourceSections, threads)[1]?.threads).toEqual(
       grouped[1]?.threads,
     );
@@ -300,7 +353,17 @@ describe("project sections", () => {
     ).toEqual(order(rows));
     expect(
       order([...after, { ...rows[0]!, id: "new", createdAt: "2026-11-09T00:00:00Z" }]),
-    ).toEqual(["third", "first", "second", "new"]);
+    ).toEqual(["new", "third", "first", "second"]);
+    // In sections without a manual threadOrder, newest chats appear at the top and stay put on updates.
+    const unorderedSection = { id: "prospects", name: "Acme Prospects", collapsed: false };
+    const prospectRows = [
+      { id: "older", sectionId: "prospects", createdAt: "2026-12-16T05:40:00Z" },
+      { id: "middle", sectionId: "prospects", createdAt: "2026-12-16T06:54:00Z" },
+      { id: "newest", sectionId: "prospects", createdAt: "2026-12-17T03:19:52Z" },
+    ];
+    expect(
+      groupThreadsIntoSections([unorderedSection], prospectRows)[1]!.threads.map((t) => t.id),
+    ).toEqual(["newest", "middle", "older"]);
   });
 
   it("accepts moves only within the same project and environment, including Unsorted", () => {

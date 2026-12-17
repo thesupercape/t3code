@@ -5683,7 +5683,6 @@
   "1f05d83c5885d069": "选择文件",
   "5a8b7ed8982653e0": "忽略",
   "94097f426322e936": "接受",
-  "ac3fff08b014545c": "接管控制后才能回应。",
   "be1da3273ffdb5bd": "重试",
   "4a29bb29589a92c0": "浏览器连接被拒绝。",
   "0f8bee1d8602ddf7": "重新连接",
@@ -6012,6 +6011,7 @@
       }
     ]
   ],
+  "35ce79a90e2c6309": "By client",
   "e45dcf348dd8213e": "此连接无法修改会话。",
   "4cf9f622f256004d": "找不到工作区文件夹",
   "4a57287a5c4bd4c6": "正在准备机器",
@@ -7272,6 +7272,9 @@
   "985e9f1dac7c604e": "搜索项目",
   "c5411f9b4e5753a8": "搜索项目…",
   "a39800db88f2d5c6": [["project"], " 的项目设置"],
+  "2214216c366ba87a": "Expand Unsorted section",
+  "b2c09a13433fed2f": "Collapse Unsorted section",
+  "eede950568cad6d0": "Unsorted",
   "67869bdb794465ef": "会话搜索结果",
   "234faf7d865dd9e7": "无法搜索会话消息",
   "783b07af89f80cc1": "未找到会话",
@@ -7649,7 +7652,11 @@
           [
             "term",
             "select",
-            { "cr": "change request", "mr": "merge request", "other": "pull request" }
+            {
+              "cr": "change request",
+              "mr": "merge request",
+              "other": "pull request"
+            }
           ]
         ]
       }
@@ -8322,9 +8329,6 @@
   "32f0bf2767460473": "重新加载应用",
   "636ff2633ab8e813": "使用内置前端",
   "e1ee7933d7e81c9e": "错误报告",
-  "dc51ec5b41e61ba0": "首页",
-  "a1c2e064ead9e88d": "无法新建会话",
-  "c9f0735ef91f895b": "项目仍然可用，请再次尝试打开草稿。",
   "b3036052b23a9f21": "无法打开链接",
   "967eb96bfc72256f": ["请重新连接 ", ["label"], " 以设置其提供方。"],
   "e005ab50ede7a5e6": "连接一个环境以设置其提供方。",
@@ -9179,7 +9183,6 @@
   "1b701d046029f013": "无法在浏览器中打开文件",
   "e302f2ff8b95e12b": "复制相对路径失败",
   "62464c2e857ca14f": "复制完整路径失败",
-  "b0f0eb1ac68d5dc8": "剪贴板 API 不可用。",
   "c0da2587fc795ced": "预览媒体",
   "ca22903258f8a238": "在内置浏览器中打开",
   "46377bad527326ed": "下载",
@@ -9470,10 +9473,8 @@
   "4a14ba73f6dafbae": "安装并登录，大约需要一分钟。",
   "dee784c753004b05": "登录后即可在此使用。",
   "c363944848453019": ["关闭 ", ["provider"], " 设置"],
-  "dce129cd3f56619c": [["provider"], " 未登录"],
   "cb0e108b39b89905": [["provider"], " ", ["version"], " 已知存在问题"],
   "a7c80eb2a41fc8e0": [["provider"], " ", ["version"], " 不受支持"],
-  "c92235c56e643800": ["提供方 ", ["provider"], " 状态"],
   "05815aeb9e23e98e": ["刷新提供方 ", ["provider"], " 的状态"],
   "c275e5918cdc607e": "正在刷新…",
   "91d4bb5c268624f3": "刷新",
@@ -9576,7 +9577,6 @@
   "ec4a8e73f4673cde": "关闭分支变更提示",
   "c186a804cc67f057": "打开审批",
   "f7a70ef48552c98f": "打开问题",
-  "9ac6bebc42b426de": "继续",
   "426354e32729bb5a": "清除",
   "0e3886b02fb92ae3": "智能体对“停止”没有响应",
   "a9586d74868273b7": "正在停止",
@@ -10050,7 +10050,6 @@
   "afe99176d9110617": "从这条回复分叉",
   "11fc20f20336b19a": "回复这条回答",
   "f6958f38dc87c712": "从这条回复分叉",
-  "72f8e14b1246d224": "回复这条回答",
   "b4d65967585aebbc": ["跳转到消息：", ["text"]],
   "2e428efbedf8ca48": "上一轮",
   "97997b64983b4f64": "下一轮",
@@ -10421,8 +10420,6 @@
   "cc6576da11011395": "请先加载更早的轮次，再点击引用重试。已保存的引用内容不变。",
   "19eaab0f8c742cb5": "引用的回复不可用",
   "908cb49cd4195300": "它可能已被删除。选中的文字仍保存在你的引用中。",
-  "93df0db4a795b0c2": "这个引用指向的不是助手回复",
-  "8b12cec191057d09": "选中的文字仍保存在你的引用中。",
   "0114626b2f60c7b9": ["大约 ", ["tokens"], " token 时会自动压缩。"],
   "6aa6204471bcf63b": "上下文会在需要时自动压缩。",
   "599230b637e5b1a8": "正在等待服务器，之后才能发送文件附件",
@@ -10749,8 +10746,6 @@
   "b83f5703f97a76a1": "服务器",
   "d64269d2c1506700": "隐藏这个服务器的会话。可在“环境”设置中重新开启。",
   "b06850d51cab5711": [["environment"], " 正在等待批准此设备"],
-  "a6528cf818473317": [["environment"], " 正在重新连接"],
-  "03f60bfa49fac05f": [["environment"], " 已离线"],
   "231ebd12f91c2ba1": "立即重试",
   "79be67c8885af022": "重新连接",
   "48ce6c77a1a4c1a7": ["无法更新 ", ["environment"], " 服务器"],
@@ -12025,7 +12020,6 @@
   "1049e069e412a33c": "无法访问 T3 Connect。",
   "78a3e2dfa09aa9e0": "此媒体不可用，请尝试重新打开预览。",
   "8d312dd412580772": "请重新连接此环境后重试。",
-  "8a46b319e4725444": "无法复制图片。请使用安全的浏览器连接，或改为保存图片。",
   "312240945c4480cd": "无法打开媒体菜单",
   "e3c66e03f487e479": "复制 URL",
   "dc739255cb39d311": "在文件查看器中打开",
@@ -12582,7 +12576,17 @@
   "ec4bf0bce12d6b9c": "正在关联…",
   "3e42814d5a07cf27": "关联",
   "2fa87a620c5db1e0": "关联 PR",
-  "d623762e04508b76": [{ "i": 1, "v": "v" }, " 想要合并到 ", { "i": 2, "v": "v" }],
+  "d623762e04508b76": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " 想要合并到 ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "0c29d9cc83d6b7a4": "无法保存维护者权限",
   "0132728080519974": [
     "复制 ",
@@ -14130,7 +14134,14 @@
   "90084d8fffa782d8": "由你关联",
   "d7ed527e069220cf": "从本会话创建",
   "8f6d43742110dd63": "由智能体关联",
-  "a3d03da7c8b9912e": ["关联于", " ", { "i": 1, "v": "v" }],
+  "a3d03da7c8b9912e": [
+    "关联于",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3b86a20ad2f01d95": "在堆叠中发现",
   "edd5611a96a67013": "已忽略",
   "3d6039f3e56f6448": "等待托管平台状态",
@@ -14156,8 +14167,24 @@
   "4b45e056cfaefaf6": "从会话中忽略",
   "5f029a6440de2840": "已关联项不可用",
   "f4c3f09d10b451b3": "此会话的环境不可用。",
-  "d2645d42c8609ac7": [["count", "plural", { "other": ["已关联 ", ["count"], " 个"] }]],
-  "5b244ccb8a5d771e": [["count", "plural", { "other": [["count"], " 个开放"] }]],
+  "d2645d42c8609ac7": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["已关联 ", ["count"], " 个"]
+      }
+    ]
+  ],
+  "5b244ccb8a5d771e": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["count"], " 个开放"]
+      }
+    ]
+  ],
   "106c1bf3308a8c33": "关注中：检查完成、有人评论或分支出现冲突时，智能体会被唤醒",
   "15a560968264b0ed": "打开",
   "a4e0e1e0bad3dcd8": "没有已关联的 PR",
@@ -14797,7 +14824,15 @@
   "e05df18a60c4310e": "共享策略",
   "1a242d5421628927": "控制后台任务达到设定间隔后是否允许运行。",
   "77fdf9a4e5c0285d": "在后台刷新远程分支状态。",
-  "f611fca39aa67e8f": [["count", "plural", { "other": "秒" }]],
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "other": "秒"
+      }
+    ]
+  ],
   "ec045fc4902f8611": "提供方状态检查间隔",
   "bae66b38e31db722": "刷新提供方的可用状态、版本和认证状态。模型目录是否更新取决于“提供方更新检查”设置。",
   "4105164e21ea3baf": "主机电源监测",
@@ -19672,11 +19707,8 @@
   "2b216db27a077978": ["一次，", ["time"]],
   "40373ae98a848e74": ["每 ", ["minutes"], " 分钟"],
   "e072db7a156409f6": ["每 ", ["seconds"], " 秒"],
-  "6b3d4217064fa954": ["每天 ", ["time"]],
   "362df710a2391084": ["每天 ", ["time"], " ", ["zone"]],
-  "9b383f94f8f2773c": ["工作日 ", ["time"]],
   "6a23854e82737236": ["工作日 ", ["time"], " ", ["zone"]],
-  "d233ff3336e524e0": [["days"], " 的 ", ["time"]],
   "40a6e4f62efd2581": [["days"], " 的 ", ["time"], " ", ["zone"]],
   "cfc0a563a750ab00": "运行时间无效",
   "8717a38de691b3cc": "请选择日期和时间。",
@@ -20041,6 +20073,7 @@
   "ed6d7d499e49f776": "，运行中",
   "e2d530b6975f1016": "忽略提供方更新提示",
   "3cef7762c22f5fb1": "忽略直到提供方状态变化",
+  "5eb415026abffd9a": ["Changes (", ["count"], ")"],
   "0d3c18666db35887": ["分组「", ["name"], "」的操作"],
   "e63f39d2dec63ede": "取消置顶分组",
   "9f574222c0dc9b59": "置顶分组",
@@ -20180,6 +20213,32 @@
       }
     ]
   ],
+  "48b69105734eb42f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Settled 1 chat.",
+        "other": ["Settled ", ["count"], " chats."]
+      }
+    ]
+  ],
+  "95f181c76e422bda": "Dismiss settled notice",
+  "d0cdfe9802dfbb7f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "This chat looks finished:",
+        "other": ["These ", ["count"], " chats look finished:"]
+      }
+    ]
+  ],
+  "f510356291976f4f": "Undo",
+  "3966d953ff44e0c4": "Settling…",
+  "9ef56e58fc40c4ca": "Settle them",
+  "d95c0ec500affcbd": "Hide",
+  "ae3086d4ac2c391d": "See which ones",
   "74285ef9addd8e87": [["seconds"], " 秒后重启"],
   "c277f3ed47d88909": "正在重启",
   "5d4ce58a69bafd3b": "正在下载",
@@ -20297,6 +20356,27 @@
   "3d9a2f6b9c114039": "智能体提供方",
   "f4baf8deafbb227d": "已跳过",
   "f938bb483eb3d189": "最后重启",
+  "3e549220acbfed45": ["Your “", ["title"], "” chat moved to Settled."],
+  "db55829c28cb6b7e": "your list",
+  "20a3396be154246d": [
+    "Your “",
+    ["title"],
+    "” chat came back to ",
+    ["section"],
+    " (",
+    ["reason"],
+    ")."
+  ],
+  "9257bc30a14454a8": ["Your “", ["title"], "” chat returned to ", ["section"], "."],
+  "94e1b59d62817038": ["Your “", ["title"], "” chat moved to Snoozed."],
+  "2f6da8d57f38e2fc": ["Your “", ["title"], "” chat woke back up."],
+  "82be37d5705151d4": ["Your “", ["title"], "” chat moved to Archived."],
+  "a3104697abec6234": ["Your “", ["title"], "” chat returned from Archived."],
+  "9ac767e62c4b5424": ["Your “", ["title"], "” chat moved from ", ["from"], " to ", ["to"], "."],
+  "4db42c5ead5a6919": ["Your chat “", ["from"], "” was renamed to “", ["to"], "”."],
+  "715795882962d7ce": "By you",
+  "d4c092f5183d4db2": "By T3",
+  "b8f234d2d278258c": ["By ", ["actor"]],
   "c7a96a282279387e": "请在该机器上更新 T3 Code",
   "4a537961b4c9ed6d": "未连接",
   "b65827a0bb2842d9": "需要手动更新",
@@ -21919,8 +21999,24 @@
   "f98a3eced4876b0c": "娱乐与生活",
   "99787fcc8906b220": "表情",
   "9f218771174cc38d": "字母图标",
-  "d181b3bad4079daa": [["count", "plural", { "other": ["已撰写 ", ["count"], " 份 T3 反馈"] }]],
-  "e7c9da1231bedb7a": [["count", "plural", { "other": ["尝试撰写 ", ["count"], " 份 T3 反馈"] }]],
+  "d181b3bad4079daa": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["已撰写 ", ["count"], " 份 T3 反馈"]
+      }
+    ]
+  ],
+  "e7c9da1231bedb7a": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["尝试撰写 ", ["count"], " 份 T3 反馈"]
+      }
+    ]
+  ],
   "99d5c1ebf7b55fa5": [
     [
       "status",
@@ -21935,8 +22031,24 @@
       }
     ]
   ],
-  "7691b8f075264bbf": [["count", "plural", { "other": ["已搜索 T3 工具 ", ["count"], " 次"] }]],
-  "8da6d26f2524bdc3": [["count", "plural", { "other": ["尝试搜索 T3 工具 ", ["count"], " 次"] }]],
+  "7691b8f075264bbf": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["已搜索 T3 工具 ", ["count"], " 次"]
+      }
+    ]
+  ],
+  "8da6d26f2524bdc3": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["尝试搜索 T3 工具 ", ["count"], " 次"]
+      }
+    ]
+  ],
   "0bbbf11cb77ddc50": [
     [
       "status",
@@ -22014,7 +22126,19 @@
   "e2e7e49070cb192f": "彩屑和轻点效果",
   "8612bf0ee959343e": "启用减少动态效果后将关闭动画。生日日期仅私密保存在已连接的 T3 服务器上，并与配对的客户端共享。日期不会写入代码仓库，也不会保存出生年份。",
   "22d8249d5317d0dd": "个人生日备注",
-  "a975e5635a069112": ["每行一条备注，最多 ", {"i": 1, "v": "v"}, " 条，每条最多 ", {"i": 2, "v": "v"}, " 个字符。备注与生日一起私密保存，不会写入 Git。它们将替代内置备注，显示在「用量」和「限制」中。留空即可恢复内置备注。打开备注不会读取聊天或调用模型。"],
+  "a975e5635a069112": [
+    "每行一条备注，最多 ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " 条，每条最多 ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " 个字符。备注与生日一起私密保存，不会写入 Git。它们将替代内置备注，显示在「用量」和「限制」中。留空即可恢复内置备注。打开备注不会读取聊天或调用模型。"
+  ],
   "1e368be3477515e8": "保存生日",
   "f88b155625e7e8e8": "移除生日",
   "91a3d2a095091f15": "计算机名称",
@@ -22046,17 +22170,63 @@
   "f28e08c50042f22b": "生日庆祝",
   "03811e94ffb05e33": "生日 庆祝 派对 彩屑 备注",
   "c28214a35d4b493d": "搜索会话和分区",
-  "89c3b91206385cb8": [["count", "plural", {"one": ["折叠「", ["title"], "」的 ", ["count"], " 个子聊天"], "other": ["折叠「", ["title"], "」的 ", ["count"], " 个子聊天"]}]],
-  "352214bc8e8be506": [["count", "plural", {"one": ["展开「", ["title"], "」的 ", ["count"], " 个子聊天"], "other": ["展开「", ["title"], "」的 ", ["count"], " 个子聊天"]}]],
+  "89c3b91206385cb8": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["折叠「", ["title"], "」的 ", ["count"], " 个子聊天"],
+        "other": ["折叠「", ["title"], "」的 ", ["count"], " 个子聊天"]
+      }
+    ]
+  ],
+  "352214bc8e8be506": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["展开「", ["title"], "」的 ", ["count"], " 个子聊天"],
+        "other": ["展开「", ["title"], "」的 ", ["count"], " 个子聊天"]
+      }
+    ]
+  ],
   "583f915e1d1cc98d": "请求你批准",
   "9f7112bc45024f69": "提问",
   "4e6eeb790936d49e": "向你提问",
   "fea2a68eac99c4b7": "Codex 快速模式用量统计",
   "8c546aba5b424328": "限制和重置",
   "70d91358ed51a1d8": "Codex 快速模式",
-  "9e8213ee68006225": [{"i": 2, "v": "v"}, " 条回复合计 ", {"i": 1, "v": "v"}],
-  "a872226b023b9676": [{"i": 1, "v": "v"}, " 条回复采用用户报告的时间窗口。", {"i": 2, "v": "v"}, " 条回复没有速度元数据。"],
-  "8becfac237b0d65c": ["此范围内已结束窗口的 Codex 重置值合计为 ", {"i": 1, "v": "v"}, "。下方的对话记录仍在统计中。"],
+  "9e8213ee68006225": [
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " 条回复合计 ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "a872226b023b9676": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " 条回复采用用户报告的时间窗口。",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " 条回复没有速度元数据。"
+  ],
+  "8becfac237b0d65c": [
+    "此范围内已结束窗口的 Codex 重置值合计为 ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "。下方的对话记录仍在统计中。"
+  ],
   "f81ff09cfd61f32f": "Gemini",
   "c64bb46aeb118fd2": "ChatGPT 归档",
   "f550d5c3d58b7e9a": "AI Studio 归档",
@@ -22074,9 +22244,14 @@
   "11bfdfe91f5b3b7e": "所有未完成的聊天",
   "9c998ab344a3c3b5": ["Follow-up (", ["count"], ")"],
   "eaf782a43e86a473": "Recent chat filters",
-  "09a67dc0433ff745": "Recent",
+  "459c5abadde5132f": "Just opened",
+  "fb2b68b3628dd85f": [["actor"], " · ", ["when"], " CT"],
+  "57f2aa7db0330556": "Recent chats",
   "dbb729c061777ecf": "Show settled",
+  "2185bdee82bd8b00": "Just opened",
+  "54fedd346ab27240": "No sidebar changes recorded yet.",
   "cfd227dea396eab4": "Marked for follow-up",
+  "b9708ec561a84866": ["Back: ", ["reason"]],
   "dba65b0858322329": "Loading archived threads",
   "bb307f4432c5d1bf": "Go to section",
   "49bbd13c6979012e": "Loading emoji…",
@@ -22118,7 +22293,13 @@
   "989025857802911b": "Couldn't check this client yet. Press refresh to try again.",
   "6285413ac9ab8df1": "Checking for changes…",
   "604b316fe77f1241": ["Updated ", ["when"]],
-  "67c5a1cf9cbf95a6": ["What’s needed for ", {"i": 1, "v": "v"}],
+  "67c5a1cf9cbf95a6": [
+    "What’s needed for ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "2b42871519319cb6": "Couldn’t refresh just now",
   "2d76a590ef19f7be": [["_gt_1"], " could not be opened."],
   "dfd4eca51087ffb5": [["_gt_1"], " is unavailable."],
@@ -22155,6 +22336,9 @@
   "44f42ee76896fc00": "This question changed. Read it again.",
   "da9d5ea82799e310": "Open the chat to answer this one.",
   "13bf9789a6242ea3": "Sent",
+  "b428d9b149f29536": "Dismiss chat moved notice",
+  "c83f1ad21b3a50d4": "Putting back…",
+  "8f2b3152cd1a0a98": "Put it back",
   "534cf1494fc4e8bd": "此分区中还没有聊天",
   "a959d634705a5dc5": "New chat",
   "f60c1e3872705016": "Starting chat",
@@ -22168,7 +22352,15 @@
   "cf6d8977457c10eb": "Read all",
   "637efa4c1656c700": [["count"], " earlier today"],
   "f15afdad06612958": [["count"], " earlier"],
-  "45114bebfbfe35a3": ["Asked for your answer.", " ", {"t": "span", "i": 1, "c": "You answered it."}],
+  "45114bebfbfe35a3": [
+    "Asked for your answer.",
+    " ",
+    {
+      "t": "span",
+      "i": 1,
+      "c": "You answered it."
+    }
+  ],
   "f360c833275f1c59": "Open chat ›",
   "ef824e36d45e2266": "All saved",
   "95469993147612d4": "Speaking on",
@@ -22194,24 +22386,73 @@
   "7eb620a251c341a1": "Usage by client",
   "233679f0857c57b8": "Find client",
   "5995a614086f3551": "1 chat",
-  "35de54f43fe453f8": [{"i": 1, "v": "v"}, " chats"],
-  "89e4f55f2e81f88a": [{"i": 1, "v": "v"}, " tokens"],
+  "35de54f43fe453f8": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " chats"
+  ],
+  "89e4f55f2e81f88a": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " tokens"
+  ],
   "600433e7972a7e75": "Billing",
   "8c832a04815bdfdd": "Chats",
   "3d7f8cf8e0db3ec9": "Est. USD",
   "064a7f21d3f7c68d": "No recorded turns in this range.",
-  "50d0c0ad92c44cdd": [{"i": 1, "v": "v"}, " turns have partial or missing counts."],
-  "db1bee4e0fe024b2": ["* ", {"i": 1, "v": "v"}, " tokens excluded from cost."],
+  "50d0c0ad92c44cdd": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " turns have partial or missing counts."
+  ],
+  "db1bee4e0fe024b2": [
+    "* ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " tokens excluded from cost."
+  ],
   "a7b12320e9946368": "Select a full month to export.",
-  "afbd9ab97937063f": ["Export CSV · ", {"i": 1, "v": "v"}],
+  "afbd9ab97937063f": [
+    "Export CSV · ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "88eab9c34d41426d": "Could not read client usage. Check the connection and server version.",
   "f70506a78eed5543": "Loading client usage…",
-  "99e64c02730cd985": ["Estimated API value at ", {"i": 1, "v": "v"}, " standard rates, including plan usage. Actual charges may differ. Billing uses the current provider login. Unknown means no verified match."],
+  "99e64c02730cd985": [
+    "Estimated API value at ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " standard rates, including plan usage. Actual charges may differ. Billing uses the current provider login. Unknown means no verified match."
+  ],
   "94f1e4fb5c2a2b13": "No matching client.",
   "223b4418d53b0177": "All clients",
   "7a67e61edaf6c666": "From",
   "a386c0c0e4833403": "Through",
-  "4ac4bfc3df6aed65": [{"i": 1, "v": "v"}, " through ", {"i": 2, "v": "v"}, " · Central time · Includes child and helper chats"],
+  "4ac4bfc3df6aed65": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " through ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " · Central time · Includes child and helper chats"
+  ],
   "4100acc16b9c3590": "Connect to this environment to read usage.",
   "6d00f2f104428c05": "Enter a valid start and end date.",
   "6ea852b194bfa3b4": "已保存的位置",
@@ -22227,5 +22468,16 @@
   "9de73f1739560f7a": "清除阅读书签",
   "f370724d9843cb0f": ["从这里开始未读 · ", ["count"], " 条新消息"],
   "661d217e254bf7b9": "标为已读",
-  "6d92b479022389de": "跳到第一条未读消息"
+  "6d92b479022389de": "跳到第一条未读消息",
+  "f0ede725cea62602": ["Back to ", ["label"]],
+  "5f136b8de22c11aa": "Dismiss back button",
+  "e5232ded70d33379": "new chat",
+  "e871c4cc070e5f29": "section list",
+  "ff0f05746abb646c": "previous chat",
+  "cce3560e875895cd": "previous page",
+  "355312158e333106": "Contains open chat",
+  "2c7fe65395ed2094": ["Return to ", ["label"]],
+  "fb10ea5b37a38b6b": "Triage",
+  "1c44be977596a065": "Spoken",
+  "d943400ad6c62785": "Show in sidebar"
 }

@@ -6,14 +6,28 @@ import {
   trackLocalActivity,
   type ActivitySource,
 } from "../lib/usageActivityTracker";
+import { useComposerDraftStore } from "../composerDraftStore";
 import { readThreadShell } from "../state/entities";
 
 let pending: { key: string; source: ActivitySource } | undefined;
 let historyNavigation = false;
 
 function sectionOf(thread: ScopedThreadRef) {
-  const sectionId = readThreadShell(thread)?.sectionId;
-  return sectionId ? { sectionId } : {};
+  const shellSectionId = readThreadShell(thread)?.sectionId;
+  if (shellSectionId) return { sectionId: shellSectionId };
+  // A draft promoted on its first send can open before the server shell arrives; read its saved sectionId.
+  const drafts = useComposerDraftStore.getState().draftThreadsByThreadKey;
+  for (const draft of Object.values(drafts)) {
+    const matchesDirect =
+      draft.environmentId === thread.environmentId && draft.threadId === thread.threadId;
+    const matchesPromoted =
+      draft.promotedTo?.environmentId === thread.environmentId &&
+      draft.promotedTo?.threadId === thread.threadId;
+    if ((matchesDirect || matchesPromoted) && draft.sectionId) {
+      return { sectionId: draft.sectionId };
+    }
+  }
+  return {};
 }
 
 export function recordLocalActivityNavigation(

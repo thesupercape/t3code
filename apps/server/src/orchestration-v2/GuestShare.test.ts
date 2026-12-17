@@ -7,6 +7,7 @@ import {
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  ScheduledTaskId,
   ThreadId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
@@ -14,6 +15,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Layer from "effect/Layer";
+import * as TestClock from "effect/testing/TestClock";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -207,5 +209,75 @@ it.effect("brings a settled thread back when its guest sends a request", () =>
     const { thread } = yield* projections.getThreadProjection(threadId);
     assert.isNull(thread.settledOverride);
     assert.isNull(thread.settledAt);
+    assert.equal(thread.unsettledReason, "new guest message");
   }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect(
+  "records and clears a plain return reason, ignores stale wakes after a newer settle, and prioritizes scheduledTaskId over user authorship",
+  () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* setup;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      yield* orchestrator.dispatch({
+        type: "thread.settle",
+        commandId: CommandId.make("settle-1"),
+        threadId,
+      });
+      const firstSettled = yield* projections.getThreadShell(threadId);
+      assert.isNotNull(firstSettled?.settledAt);
+
+      yield* orchestrator.dispatch({
+        type: "thread.unsettle",
+        commandId: CommandId.make("connect-wake-1"),
+        threadId,
+        reason: "new_work",
+        returnNote: "new email from Acme Vendor",
+        ...(firstSettled?.settledAt ? { expectedSettledAt: firstSettled.settledAt } : {}),
+      });
+      const afterConnect = yield* projections.getThreadShell(threadId);
+      assert.equal(afterConnect?.settledOverride, "active");
+      assert.equal(afterConnect?.unsettledReason, "new email from Acme Vendor");
+
+      yield* TestClock.adjust("5 seconds");
+      yield* orchestrator.dispatch({
+        type: "thread.settle",
+        commandId: CommandId.make("settle-2"),
+        threadId,
+      });
+      const reSettled = yield* projections.getThreadShell(threadId);
+      assert.equal(reSettled?.settledOverride, "settled");
+      assert.isNull(reSettled?.unsettledReason ?? null);
+
+      // A stale wake targeting the older settlement timestamp must not undo the newer manual re-settle
+      // and must not emit a false thread.unsettled event.
+      const staleResult = yield* orchestrator.dispatch({
+        type: "thread.unsettle",
+        commandId: CommandId.make("connect-wake-stale"),
+        threadId,
+        reason: "new_work",
+        returnNote: "stale update",
+        ...(firstSettled?.settledAt ? { expectedSettledAt: firstSettled.settledAt } : {}),
+      });
+      assert.equal(staleResult.storedEvents.length, 0);
+      const stillSettled = yield* projections.getThreadShell(threadId);
+      assert.equal(stillSettled?.settledOverride, "settled");
+
+      // A user-owned scheduled task run records "scheduled check ran", not "you sent a message".
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("scheduled-task:fire-1"),
+        threadId,
+        messageId: MessageId.make("msg-sched-1"),
+        scheduledTaskId: ScheduledTaskId.make("sched-1"),
+        text: "Run scheduled check",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "user",
+        creationSource: "server",
+      });
+      const afterScheduled = yield* projections.getThreadShell(threadId);
+      assert.isNull(afterScheduled?.settledOverride);
+      assert.equal(afterScheduled?.unsettledReason, "scheduled check ran");
+    }).pipe(Effect.provide(layerTest)),
 );

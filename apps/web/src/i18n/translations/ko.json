@@ -5838,7 +5838,6 @@
   "1f05d83c5885d069": "파일 선택",
   "5a8b7ed8982653e0": "닫기",
   "94097f426322e936": "수락",
-  "ac3fff08b014545c": "응답하려면 제어하세요.",
   "be1da3273ffdb5bd": "다시 시도",
   "4a29bb29589a92c0": "브라우저 연결이 거부되었습니다.",
   "0f8bee1d8602ddf7": "다시 연결",
@@ -6176,6 +6175,7 @@
       }
     ]
   ],
+  "35ce79a90e2c6309": "By client",
   "e45dcf348dd8213e": "이 연결로는 스레드를 변경할 수 없습니다.",
   "4cf9f622f256004d": "작업 폴더를 찾을 수 없음",
   "4a57287a5c4bd4c6": "머신 준비 중",
@@ -7446,6 +7446,9 @@
   "985e9f1dac7c604e": "프로젝트 검색",
   "c5411f9b4e5753a8": "프로젝트 검색...",
   "a39800db88f2d5c6": [["project"], " 프로젝트 설정"],
+  "2214216c366ba87a": "Expand Unsorted section",
+  "b2c09a13433fed2f": "Collapse Unsorted section",
+  "eede950568cad6d0": "Unsorted",
   "67869bdb794465ef": "스레드 검색 결과",
   "234faf7d865dd9e7": "스레드 메시지를 검색할 수 없습니다",
   "783b07af89f80cc1": "스레드를 찾을 수 없음",
@@ -7818,7 +7821,15 @@
       "plural",
       {
         "other": [
-          ["term", "select", { "cr": "변경 요청", "mr": "병합 요청", "other": "풀 리퀘스트" }],
+          [
+            "term",
+            "select",
+            {
+              "cr": "변경 요청",
+              "mr": "병합 요청",
+              "other": "풀 리퀘스트"
+            }
+          ],
           " ",
           ["count"],
           "개"
@@ -8512,9 +8523,6 @@
   "32f0bf2767460473": "앱 새로 고침",
   "636ff2633ab8e813": "기본 제공 프런트엔드 사용",
   "e1ee7933d7e81c9e": "오류 보고서",
-  "dc51ec5b41e61ba0": "홈",
-  "a1c2e064ead9e88d": "새 스레드를 시작할 수 없습니다",
-  "c9f0735ef91f895b": "프로젝트는 아직 사용할 수 있습니다. 초안을 다시 열어 보세요.",
   "b3036052b23a9f21": "링크를 열 수 없습니다",
   "967eb96bfc72256f": ["제공자를 설정하려면 ", ["label"], "을(를) 다시 연결하세요."],
   "e005ab50ede7a5e6": "제공자를 설정하려면 환경을 연결하세요.",
@@ -9390,7 +9398,6 @@
   "1b701d046029f013": "브라우저에서 파일을 열 수 없습니다",
   "e302f2ff8b95e12b": "상대 경로를 복사하지 못했습니다",
   "62464c2e857ca14f": "전체 경로를 복사하지 못했습니다",
-  "b0f0eb1ac68d5dc8": "클립보드 API를 사용할 수 없습니다.",
   "c0da2587fc795ced": "미디어 미리 보기",
   "ca22903258f8a238": "통합 브라우저에서 열기",
   "46377bad527326ed": "다운로드",
@@ -9678,10 +9685,8 @@
   "4a14ba73f6dafbae": "설치하고 로그인하세요. 1분 정도 걸립니다.",
   "dee784c753004b05": "여기서 사용하려면 로그인하세요.",
   "c363944848453019": [["provider"], " 설정 닫기"],
-  "dce129cd3f56619c": [["provider"], " 인증되지 않음"],
   "cb0e108b39b89905": [["provider"], " ", ["version"], "은(는) 문제가 있는 것으로 알려져 있습니다"],
   "a7c80eb2a41fc8e0": [["provider"], " ", ["version"], "은(는) 지원되지 않습니다"],
-  "c92235c56e643800": [["provider"], " 제공자 상태"],
   "05815aeb9e23e98e": [["provider"], " 제공자 상태 새로 고침"],
   "c275e5918cdc607e": "새로 고치는 중...",
   "91d4bb5c268624f3": "새로 고침",
@@ -9788,7 +9793,6 @@
   "ec4a8e73f4673cde": "브랜치 변경 알림 닫기",
   "c186a804cc67f057": "승인 열기",
   "f7a70ef48552c98f": "질문 열기",
-  "9ac6bebc42b426de": "재개",
   "426354e32729bb5a": "지우기",
   "0e3886b02fb92ae3": "에이전트가 중지에 응답하지 않음",
   "a9586d74868273b7": "중지하는 중",
@@ -10259,7 +10263,6 @@
   "afe99176d9110617": "이 응답에서 포크",
   "11fc20f20336b19a": "이 응답에 답장",
   "f6958f38dc87c712": "이 응답에서 포크",
-  "72f8e14b1246d224": "이 응답에 답장",
   "b4d65967585aebbc": ["메시지로 이동: ", ["text"]],
   "2e428efbedf8ca48": "이전 턴",
   "97997b64983b4f64": "다음 턴",
@@ -10637,8 +10640,6 @@
   "cc6576da11011395": "이전 턴을 불러온 다음 인용을 클릭하여 다시 시도하세요. 저장된 인용은 변경되지 않습니다.",
   "19eaab0f8c742cb5": "인용된 응답을 사용할 수 없습니다",
   "908cb49cd4195300": "삭제되었을 수 있습니다. 선택한 텍스트는 인용에 그대로 저장되어 있습니다.",
-  "93df0db4a795b0c2": "인용이 어시스턴트 응답을 가리키지 않습니다",
-  "8b12cec191057d09": "선택한 텍스트는 인용에 그대로 저장되어 있습니다.",
   "0114626b2f60c7b9": ["약 ", ["tokens"], "토큰에서 자동으로 압축합니다."],
   "6aa6204471bcf63b": "필요할 때 컨텍스트를 자동으로 압축합니다.",
   "599230b637e5b1a8": "파일 첨부를 보내기 전에 서버를 기다리는 중",
@@ -10986,8 +10987,6 @@
   "b83f5703f97a76a1": "서버",
   "d64269d2c1506700": "이 서버의 스레드를 숨깁니다. 환경에서 다시 켤 수 있습니다.",
   "b06850d51cab5711": [["environment"], "에서 이 기기의 승인을 기다리는 중입니다"],
-  "a6528cf818473317": [["environment"], "에 다시 연결하는 중입니다"],
-  "03f60bfa49fac05f": [["environment"], "이(가) 오프라인입니다"],
   "231ebd12f91c2ba1": "지금 다시 시도",
   "79be67c8885af022": "다시 연결",
   "48ce6c77a1a4c1a7": [["environment"], " 서버를 업데이트할 수 없습니다"],
@@ -12285,7 +12284,6 @@
   "1049e069e412a33c": "T3 Connect에 연결할 수 없습니다.",
   "78a3e2dfa09aa9e0": "이 미디어를 사용할 수 없습니다. 미리 보기를 다시 열어 보세요.",
   "8d312dd412580772": "이 환경에 다시 연결한 후 다시 시도하세요.",
-  "8a46b319e4725444": "이미지를 복사할 수 없습니다. 보안 브라우저 연결을 사용하거나 이미지를 저장하세요.",
   "312240945c4480cd": "미디어 메뉴를 열 수 없습니다",
   "e3c66e03f487e479": "URL 복사",
   "dc739255cb39d311": "파일 뷰어에서 열기",
@@ -12852,9 +12850,15 @@
   "3e42814d5a07cf27": "연결",
   "2fa87a620c5db1e0": "풀 리퀘스트 연결",
   "d623762e04508b76": [
-    { "i": 1, "v": "v" },
+    {
+      "i": 1,
+      "v": "v"
+    },
     " 님이 ",
-    { "i": 2, "v": "v" },
+    {
+      "i": 2,
+      "v": "v"
+    },
     "(으)로 병합하려고 합니다"
   ],
   "0c29d9cc83d6b7a4": "관리자 액세스를 저장할 수 없습니다",
@@ -14396,7 +14400,14 @@
   "90084d8fffa782d8": "내가 연결함",
   "d7ed527e069220cf": "이 스레드에서 생성됨",
   "8f6d43742110dd63": "에이전트가 연결함",
-  "a3d03da7c8b9912e": [{ "i": 1, "v": "v" }, " ", "연결됨"],
+  "a3d03da7c8b9912e": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ",
+    "연결됨"
+  ],
   "3b86a20ad2f01d95": "스택에서 발견됨",
   "edd5611a96a67013": "무시됨",
   "3d6039f3e56f6448": "호스트 상태 대기 중",
@@ -14428,8 +14439,24 @@
   "4b45e056cfaefaf6": "스레드에서 제외",
   "5f029a6440de2840": "연결된 항목을 사용할 수 없음",
   "f4c3f09d10b451b3": "스레드의 환경을 사용할 수 없습니다.",
-  "d2645d42c8609ac7": [["count", "plural", { "other": [["count"], "개 연결됨"] }]],
-  "5b244ccb8a5d771e": [["count", "plural", { "other": [["count"], "개 열림"] }]],
+  "d2645d42c8609ac7": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["count"], "개 연결됨"]
+      }
+    ]
+  ],
+  "5b244ccb8a5d771e": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["count"], "개 열림"]
+      }
+    ]
+  ],
   "106c1bf3308a8c33": "지켜보는 중: 검사가 끝나거나, 누군가 댓글을 달거나, 브랜치가 충돌하면 에이전트가 깨어납니다",
   "15a560968264b0ed": "열기",
   "a4e0e1e0bad3dcd8": "연결된 풀 리퀘스트 없음",
@@ -15072,7 +15099,15 @@
   "e05df18a60c4310e": "공유 정책",
   "1a242d5421628927": "구독한 간격이 도래한 후 백그라운드 작업 실행 여부를 제어합니다.",
   "77fdf9a4e5c0285d": "백그라운드에서 원격 브랜치 상태를 새로 고칩니다.",
-  "f611fca39aa67e8f": [["count", "plural", { "other": "초" }]],
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "other": "초"
+      }
+    ]
+  ],
   "ec045fc4902f8611": "제공자 상태 확인 간격",
   "bae66b38e31db722": "제공자 사용 가능 여부, 버전, 인증 상태를 새로 고칩니다. 모델 카탈로그 업데이트는 제공자 업데이트 확인을 따릅니다.",
   "4105164e21ea3baf": "호스트 전원 모니터",
@@ -20012,11 +20047,8 @@
   "2b216db27a077978": ["한 번, ", ["time"]],
   "40373ae98a848e74": [["minutes"], "분마다"],
   "e072db7a156409f6": [["seconds"], "초마다"],
-  "6b3d4217064fa954": ["매일 ", ["time"]],
   "362df710a2391084": ["매일 ", ["time"], " ", ["zone"]],
-  "9b383f94f8f2773c": ["평일 ", ["time"]],
   "6a23854e82737236": ["평일 ", ["time"], " ", ["zone"]],
-  "d233ff3336e524e0": [["days"], " ", ["time"]],
   "40a6e4f62efd2581": [["days"], " ", ["time"], " ", ["zone"]],
   "cfc0a563a750ab00": "잘못된 실행 시간",
   "8717a38de691b3cc": "날짜와 시간을 선택하세요.",
@@ -20391,6 +20423,7 @@
   "ed6d7d499e49f776": ", 작업 중",
   "e2d530b6975f1016": "제공자 업데이트 알림 닫기",
   "3cef7762c22f5fb1": "제공자 상태가 바뀔 때까지 닫기",
+  "5eb415026abffd9a": ["Changes (", ["count"], ")"],
   "0d3c18666db35887": [["name"], " 그룹 작업"],
   "e63f39d2dec63ede": "그룹 고정 해제",
   "9f574222c0dc9b59": "그룹 고정",
@@ -20533,6 +20566,32 @@
       }
     ]
   ],
+  "48b69105734eb42f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Settled 1 chat.",
+        "other": ["Settled ", ["count"], " chats."]
+      }
+    ]
+  ],
+  "95f181c76e422bda": "Dismiss settled notice",
+  "d0cdfe9802dfbb7f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "This chat looks finished:",
+        "other": ["These ", ["count"], " chats look finished:"]
+      }
+    ]
+  ],
+  "f510356291976f4f": "Undo",
+  "3966d953ff44e0c4": "Settling…",
+  "9ef56e58fc40c4ca": "Settle them",
+  "d95c0ec500affcbd": "Hide",
+  "ae3086d4ac2c391d": "See which ones",
   "74285ef9addd8e87": [["seconds"], "초 후 다시 시작"],
   "c277f3ed47d88909": "다시 시작 중",
   "5d4ce58a69bafd3b": "다운로드 중",
@@ -20651,6 +20710,27 @@
   "3d9a2f6b9c114039": "제공자",
   "f4baf8deafbb227d": "건너뜀",
   "f938bb483eb3d189": "마지막에 다시 시작",
+  "3e549220acbfed45": ["Your “", ["title"], "” chat moved to Settled."],
+  "db55829c28cb6b7e": "your list",
+  "20a3396be154246d": [
+    "Your “",
+    ["title"],
+    "” chat came back to ",
+    ["section"],
+    " (",
+    ["reason"],
+    ")."
+  ],
+  "9257bc30a14454a8": ["Your “", ["title"], "” chat returned to ", ["section"], "."],
+  "94e1b59d62817038": ["Your “", ["title"], "” chat moved to Snoozed."],
+  "2f6da8d57f38e2fc": ["Your “", ["title"], "” chat woke back up."],
+  "82be37d5705151d4": ["Your “", ["title"], "” chat moved to Archived."],
+  "a3104697abec6234": ["Your “", ["title"], "” chat returned from Archived."],
+  "9ac767e62c4b5424": ["Your “", ["title"], "” chat moved from ", ["from"], " to ", ["to"], "."],
+  "4db42c5ead5a6919": ["Your chat “", ["from"], "” was renamed to “", ["to"], "”."],
+  "715795882962d7ce": "By you",
+  "d4c092f5183d4db2": "By T3",
+  "b8f234d2d278258c": ["By ", ["actor"]],
   "c7a96a282279387e": "해당 기기에서 T3 Code를 업데이트하세요",
   "4a537961b4c9ed6d": "연결되지 않음",
   "b65827a0bb2842d9": "수동 업데이트 필요",
@@ -22296,8 +22376,24 @@
   "f98a3eced4876b0c": "취미와 생활",
   "99787fcc8906b220": "이모지",
   "9f218771174cc38d": "모노그램",
-  "d181b3bad4079daa": [["count", "plural", { "other": ["T3 피드백 ", ["count"], "건을 작성함"] }]],
-  "e7c9da1231bedb7a": [["count", "plural", { "other": ["T3 피드백 ", ["count"], "건 작성 시도"] }]],
+  "d181b3bad4079daa": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["T3 피드백 ", ["count"], "건을 작성함"]
+      }
+    ]
+  ],
+  "e7c9da1231bedb7a": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["T3 피드백 ", ["count"], "건 작성 시도"]
+      }
+    ]
+  ],
   "99d5c1ebf7b55fa5": [
     [
       "status",
@@ -22312,8 +22408,24 @@
       }
     ]
   ],
-  "7691b8f075264bbf": [["count", "plural", { "other": ["T3 도구 ", ["count"], "회 검색함"] }]],
-  "8da6d26f2524bdc3": [["count", "plural", { "other": ["T3 도구 검색 ", ["count"], "회 시도"] }]],
+  "7691b8f075264bbf": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["T3 도구 ", ["count"], "회 검색함"]
+      }
+    ]
+  ],
+  "8da6d26f2524bdc3": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["T3 도구 검색 ", ["count"], "회 시도"]
+      }
+    ]
+  ],
   "0bbbf11cb77ddc50": [
     [
       "status",
@@ -22379,7 +22491,13 @@
   "f03e8cc5b9869a42": "받아쓰기 완료",
   "9cb896e806674032": "메시지 음성 입력",
   "5ba14b9a1c4157e5": "음성 입력에 실패했습니다.",
-  "0db5c4c2c0b5c63b": ["메모는 최대 ", ["count"], "개까지 입력할 수 있으며, 각 메모는 ", ["length"], "자 이하여야 합니다."],
+  "0db5c4c2c0b5c63b": [
+    "메모는 최대 ",
+    ["count"],
+    "개까지 입력할 수 있으며, 각 메모는 ",
+    ["length"],
+    "자 이하여야 합니다."
+  ],
   "900e3a6e71e3246c": "올바른 월과 일을 선택하세요.",
   "f83af216a8f3c1d2": "태어난 달",
   "eb84d67bdfb8e354": "태어난 날짜",
@@ -22391,7 +22509,19 @@
   "e2e7e49070cb192f": "색종이 및 탭 효과",
   "8612bf0ee959343e": "동작 줄이기를 켜면 애니메이션이 꺼집니다. 생일은 연결된 T3 서버에 비공개로 저장되고 페어링된 클라이언트와 공유됩니다. 코드 저장소에 추가되지 않으며 출생 연도는 저장하지 않습니다.",
   "22d8249d5317d0dd": "개인 생일 메모",
-  "a975e5635a069112": ["한 줄에 메모 하나씩 최대 ", {"i": 1, "v": "v"}, "개까지 입력하세요. 각 메모는 ", {"i": 2, "v": "v"}, "자까지 가능합니다. 메모는 생일과 함께 비공개로 저장되며 Git에는 저장되지 않습니다. 기본 메모를 대신해 사용량 및 한도 화면에 표시됩니다. 비워 두면 기본 메모를 다시 사용합니다. 메모를 열어도 채팅을 읽거나 모델을 호출하지 않습니다."],
+  "a975e5635a069112": [
+    "한 줄에 메모 하나씩 최대 ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "개까지 입력하세요. 각 메모는 ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    "자까지 가능합니다. 메모는 생일과 함께 비공개로 저장되며 Git에는 저장되지 않습니다. 기본 메모를 대신해 사용량 및 한도 화면에 표시됩니다. 비워 두면 기본 메모를 다시 사용합니다. 메모를 열어도 채팅을 읽거나 모델을 호출하지 않습니다."
+  ],
   "1e368be3477515e8": "생일 저장",
   "f88b155625e7e8e8": "생일 삭제",
   "91a3d2a095091f15": "컴퓨터 이름",
@@ -22423,17 +22553,65 @@
   "f28e08c50042f22b": "생일 축하",
   "03811e94ffb05e33": "생일 축하 파티 색종이 메모",
   "c28214a35d4b493d": "스레드 및 섹션 검색",
-  "89c3b91206385cb8": [["count", "plural", {"one": [["title"], "의 하위 채팅 ", ["count"], "개 접기"], "other": [["title"], "의 하위 채팅 ", ["count"], "개 접기"]}]],
-  "352214bc8e8be506": [["count", "plural", {"one": [["title"], "의 하위 채팅 ", ["count"], "개 펼치기"], "other": [["title"], "의 하위 채팅 ", ["count"], "개 펼치기"]}]],
+  "89c3b91206385cb8": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["title"], "의 하위 채팅 ", ["count"], "개 접기"],
+        "other": [["title"], "의 하위 채팅 ", ["count"], "개 접기"]
+      }
+    ]
+  ],
+  "352214bc8e8be506": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["title"], "의 하위 채팅 ", ["count"], "개 펼치기"],
+        "other": [["title"], "의 하위 채팅 ", ["count"], "개 펼치기"]
+      }
+    ]
+  ],
   "583f915e1d1cc98d": "승인을 요청합니다",
   "9f7112bc45024f69": "질문",
   "4e6eeb790936d49e": "질문이 있습니다",
   "fea2a68eac99c4b7": "Codex 빠른 모드 사용량 집계",
   "8c546aba5b424328": "한도 및 재설정",
   "70d91358ed51a1d8": "Codex 빠른 모드",
-  "9e8213ee68006225": ["응답 ", {"i": 2, "v": "v"}, "개 합계: ", {"i": 1, "v": "v"}],
-  "a872226b023b9676": ["응답 ", {"i": 1, "v": "v"}, "개에는 사용자가 보고한 기간이 적용되었습니다. 응답 ", {"i": 2, "v": "v"}, "개에는 속도 메타데이터가 없습니다."],
-  "8becfac237b0d65c": ["이 범위에서 종료된 기간의 저장된 Codex 재설정 값은 총 ", {"i": 1, "v": "v"}, "입니다. 아래 대화 기록은 아직 집계 중입니다."],
+  "9e8213ee68006225": [
+    "응답 ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    "개 합계: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "a872226b023b9676": [
+    "응답 ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "개에는 사용자가 보고한 기간이 적용되었습니다. 응답 ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    "개에는 속도 메타데이터가 없습니다."
+  ],
+  "8becfac237b0d65c": [
+    "이 범위에서 종료된 기간의 저장된 Codex 재설정 값은 총 ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "입니다. 아래 대화 기록은 아직 집계 중입니다."
+  ],
   "f81ff09cfd61f32f": "Gemini",
   "c64bb46aeb118fd2": "ChatGPT 보관함",
   "f550d5c3d58b7e9a": "AI Studio 보관함",
@@ -22451,9 +22629,14 @@
   "11bfdfe91f5b3b7e": "미완료 채팅 전체",
   "9c998ab344a3c3b5": ["Follow-up (", ["count"], ")"],
   "eaf782a43e86a473": "Recent chat filters",
-  "09a67dc0433ff745": "Recent",
+  "459c5abadde5132f": "Just opened",
+  "fb2b68b3628dd85f": [["actor"], " · ", ["when"], " CT"],
+  "57f2aa7db0330556": "Recent chats",
   "dbb729c061777ecf": "Show settled",
+  "2185bdee82bd8b00": "Just opened",
+  "54fedd346ab27240": "No sidebar changes recorded yet.",
   "cfd227dea396eab4": "Marked for follow-up",
+  "b9708ec561a84866": ["Back: ", ["reason"]],
   "dba65b0858322329": "Loading archived threads",
   "bb307f4432c5d1bf": "Go to section",
   "49bbd13c6979012e": "Loading emoji…",
@@ -22495,7 +22678,13 @@
   "989025857802911b": "Couldn't check this client yet. Press refresh to try again.",
   "6285413ac9ab8df1": "Checking for changes…",
   "604b316fe77f1241": ["Updated ", ["when"]],
-  "67c5a1cf9cbf95a6": ["What’s needed for ", {"i": 1, "v": "v"}],
+  "67c5a1cf9cbf95a6": [
+    "What’s needed for ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "2b42871519319cb6": "Couldn’t refresh just now",
   "2d76a590ef19f7be": [["_gt_1"], " could not be opened."],
   "dfd4eca51087ffb5": [["_gt_1"], " is unavailable."],
@@ -22532,6 +22721,9 @@
   "44f42ee76896fc00": "This question changed. Read it again.",
   "da9d5ea82799e310": "Open the chat to answer this one.",
   "13bf9789a6242ea3": "Sent",
+  "b428d9b149f29536": "Dismiss chat moved notice",
+  "c83f1ad21b3a50d4": "Putting back…",
+  "8f2b3152cd1a0a98": "Put it back",
   "534cf1494fc4e8bd": "이 섹션에는 아직 채팅이 없습니다",
   "a959d634705a5dc5": "New chat",
   "f60c1e3872705016": "Starting chat",
@@ -22545,7 +22737,15 @@
   "cf6d8977457c10eb": "Read all",
   "637efa4c1656c700": [["count"], " earlier today"],
   "f15afdad06612958": [["count"], " earlier"],
-  "45114bebfbfe35a3": ["Asked for your answer.", " ", {"t": "span", "i": 1, "c": "You answered it."}],
+  "45114bebfbfe35a3": [
+    "Asked for your answer.",
+    " ",
+    {
+      "t": "span",
+      "i": 1,
+      "c": "You answered it."
+    }
+  ],
   "f360c833275f1c59": "Open chat ›",
   "ef824e36d45e2266": "All saved",
   "95469993147612d4": "Speaking on",
@@ -22571,24 +22771,73 @@
   "7eb620a251c341a1": "Usage by client",
   "233679f0857c57b8": "Find client",
   "5995a614086f3551": "1 chat",
-  "35de54f43fe453f8": [{"i": 1, "v": "v"}, " chats"],
-  "89e4f55f2e81f88a": [{"i": 1, "v": "v"}, " tokens"],
+  "35de54f43fe453f8": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " chats"
+  ],
+  "89e4f55f2e81f88a": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " tokens"
+  ],
   "600433e7972a7e75": "Billing",
   "8c832a04815bdfdd": "Chats",
   "3d7f8cf8e0db3ec9": "Est. USD",
   "064a7f21d3f7c68d": "No recorded turns in this range.",
-  "50d0c0ad92c44cdd": [{"i": 1, "v": "v"}, " turns have partial or missing counts."],
-  "db1bee4e0fe024b2": ["* ", {"i": 1, "v": "v"}, " tokens excluded from cost."],
+  "50d0c0ad92c44cdd": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " turns have partial or missing counts."
+  ],
+  "db1bee4e0fe024b2": [
+    "* ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " tokens excluded from cost."
+  ],
   "a7b12320e9946368": "Select a full month to export.",
-  "afbd9ab97937063f": ["Export CSV · ", {"i": 1, "v": "v"}],
+  "afbd9ab97937063f": [
+    "Export CSV · ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "88eab9c34d41426d": "Could not read client usage. Check the connection and server version.",
   "f70506a78eed5543": "Loading client usage…",
-  "99e64c02730cd985": ["Estimated API value at ", {"i": 1, "v": "v"}, " standard rates, including plan usage. Actual charges may differ. Billing uses the current provider login. Unknown means no verified match."],
+  "99e64c02730cd985": [
+    "Estimated API value at ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " standard rates, including plan usage. Actual charges may differ. Billing uses the current provider login. Unknown means no verified match."
+  ],
   "94f1e4fb5c2a2b13": "No matching client.",
   "223b4418d53b0177": "All clients",
   "7a67e61edaf6c666": "From",
   "a386c0c0e4833403": "Through",
-  "4ac4bfc3df6aed65": [{"i": 1, "v": "v"}, " through ", {"i": 2, "v": "v"}, " · Central time · Includes child and helper chats"],
+  "4ac4bfc3df6aed65": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " through ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " · Central time · Includes child and helper chats"
+  ],
   "4100acc16b9c3590": "Connect to this environment to read usage.",
   "6d00f2f104428c05": "Enter a valid start and end date.",
   "6ea852b194bfa3b4": "저장한 위치",
@@ -22604,5 +22853,16 @@
   "9de73f1739560f7a": "읽기 북마크 지우기",
   "f370724d9843cb0f": ["여기부터 읽지 않음 · 새 메시지 ", ["count"], "개"],
   "661d217e254bf7b9": "읽음으로 표시",
-  "6d92b479022389de": "첫 번째 읽지 않은 메시지로 이동"
+  "6d92b479022389de": "첫 번째 읽지 않은 메시지로 이동",
+  "f0ede725cea62602": ["Back to ", ["label"]],
+  "5f136b8de22c11aa": "Dismiss back button",
+  "e5232ded70d33379": "new chat",
+  "e871c4cc070e5f29": "section list",
+  "ff0f05746abb646c": "previous chat",
+  "cce3560e875895cd": "previous page",
+  "355312158e333106": "Contains open chat",
+  "2c7fe65395ed2094": ["Return to ", ["label"]],
+  "fb10ea5b37a38b6b": "Triage",
+  "1c44be977596a065": "Spoken",
+  "d943400ad6c62785": "Show in sidebar"
 }

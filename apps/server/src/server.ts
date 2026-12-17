@@ -17,6 +17,7 @@ import * as DatabaseStorage from "./persistence/DatabaseStorage.ts";
 import * as StorageCleanup from "./storageCleanup.ts";
 import * as PullRequestSyncReactor from "./orchestration-v2/PullRequestSyncReactor.ts";
 import * as PullRequestWatchReactor from "./orchestration-v2/PullRequestWatchReactor.ts";
+import * as SettledThreadWakeService from "./orchestration-v2/SettledThreadWakeService.ts";
 import * as DelegatedTaskQuestionReactor from "./orchestration-v2/DelegatedTaskQuestionReactor.ts";
 import * as MilestoneHub from "./milestones/MilestoneHub.ts";
 import * as OrchestrationMilestones from "./milestones/OrchestrationMilestones.ts";
@@ -90,6 +91,7 @@ import * as PullRequestReviewGuideService from "./pullRequest/PullRequestReviewG
 import * as ServerLifecycleEvents from "./serverLifecycleEvents.ts";
 import * as AnalyticsService from "./telemetry/AnalyticsService.ts";
 import * as DelegatedTaskAnalytics from "./telemetry/DelegatedTaskAnalytics.ts";
+import * as LocalActivityLog from "./telemetry/LocalActivityLog.ts";
 import * as ProviderUsageAnalytics from "./telemetry/ProviderUsageAnalytics.ts";
 import * as ModelManifest from "./provider/ModelManifest.ts";
 import * as ResetCreditCoordinator from "./provider/resetCreditCoordinator.ts";
@@ -837,6 +839,12 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   ),
   Layer.effectDiscard(
     Effect.gen(function* () {
+      const service = yield* SettledThreadWakeService.SettledThreadWakeService;
+      yield* service.start();
+    }),
+  ).pipe(Layer.provide(SettledThreadWakeService.layer), Layer.provide(ProjectionStoreV2.layer)),
+  Layer.effectDiscard(
+    Effect.gen(function* () {
       const service = yield* DelegatedTaskQuestionReactor.DelegatedTaskQuestionReactor;
       yield* service.start();
     }),
@@ -990,6 +998,8 @@ const layerRuntimeDependencies = VoiceRuntime.layer.pipe(
   Layer.provideMerge(layerAuxiliarySessions),
   Layer.provideMerge(ClientUsage.layer),
   Layer.provideMerge(layerRuntimeCoreDependencies),
+  // Shared by ThreadManagementService (committed chat_change trail) and /api/local-activity.
+  Layer.provideMerge(LocalActivityLog.layer),
   Layer.provideMerge(PreviewAutomationBroker.layer),
   Layer.provideMerge(layerUsage),
   Layer.provideMerge(layerBackground),

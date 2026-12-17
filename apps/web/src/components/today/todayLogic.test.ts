@@ -43,10 +43,8 @@ describe("Today links and times", () => {
     messageId: "last:message/19",
     webOrigin: "https://example.invalid",
   };
-  it("opens the same message on desktop and web", () => {
-    expect(chatHref(chat, true, true)).toBe(
-      "t3code://thread/mcp%3Achat-1?message=last%3Amessage%2F19",
-    );
+  it("opens the same message in-app on desktop and web when connected", () => {
+    expect(chatHref(chat, true, true)).toBe("/elora/mcp%3Achat-1?message=last%3Amessage%2F19");
     expect(chatHref(chat, false, true)).toBe("/elora/mcp%3Achat-1?message=last%3Amessage%2F19");
     expect(chatHref(chat, false, false)).toBe(
       "https://example.invalid/elora/mcp%3Achat-1?message=last%3Amessage%2F19",

@@ -17,6 +17,7 @@ import {
 } from "@t3tools/shared/orchestrationV2ThreadError";
 import {
   ASSISTANT_CITATION_MAX_ID_LENGTH,
+  ORLA_THREAD_ID,
   readingBookmarkLabel,
   sameThreadGroup,
   threadIssueKeysEqual,
@@ -118,6 +119,11 @@ import { combinePullRequestWatchWakes, type PullRequestWatchWake } from "./pullR
 import { outputRequestProblem } from "./runOutput.ts";
 import { userFacingDispatchErrorMessage } from "./UserFacingErrors.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
+import {
+  classifyCommandActor,
+  isAgentInternalThread,
+  isProtectedUserSectionThread,
+} from "../mcp/threadSectionGuards.ts";
 import { withoutParentSpan } from "../serverActivation.ts";
 import { recordThreadOpen } from "@t3tools/shared/paletteSearch";
 import { isSlashCommand } from "@t3tools/shared/composerTrigger";
@@ -4987,6 +4993,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
     }
     if (decided.success === thread) return;
+    const guestReturnedPayload =
+      command.type === "thread.guest-message.submit" && thread.settledOverride === "settled"
+        ? {
+            ...decided.success,
+            unsettledReason: "new guest message",
+            lastSidebarChangeActor: { kind: "app" as const, label: "T3" },
+          }
+        : decided.success;
     yield* emit(
       events,
       command,
@@ -4995,7 +5009,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       threadId: command.threadId,
       providerInstanceId: thread.providerInstanceId,
       occurredAt: now,
-      payload: decided.success,
+      payload: guestReturnedPayload,
     });
     yield* releaseGuestAttachments(command, thread.guestShare, decided.success.guestShare, effects);
   });
@@ -5922,6 +5936,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               : thread.limitRecovery,
             pullRequests: thread.pullRequests?.map((link) => withPullRequestWatch(link, undefined)),
             unsettledAt: null,
+            unsettledReason: null,
             pinnedAt: null,
             pinOrderKey: null,
             activeOrderKey: null,
@@ -5935,16 +5950,31 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           };
         }
         case "thread.unsettle": {
-          const alreadyPinnedActive = thread.settledOverride === "active";
+          const isNewWork = command.reason === "new_work";
+          if (isNewWork && command.expectedSettledAt !== undefined) {
+            if (
+              thread.settledOverride !== "settled" ||
+              thread.settledAt === null ||
+              DateTime.toEpochMillis(thread.settledAt) >
+                DateTime.toEpochMillis(command.expectedSettledAt)
+            ) {
+              return thread;
+            }
+          }
+          const nextReason = isNewWork ? (command.returnNote ?? "new work logged") : null;
+          const alreadyPinnedActive =
+            thread.settledOverride === "active" && (thread.unsettledReason ?? null) === nextReason;
           return {
             ...thread,
             settledOverride: "active",
             settledAt: null,
-            unsettledAt: alreadyPinnedActive
-              ? (thread.unsettledAt ?? null)
-              : restoredUnsettledAt === undefined
-                ? now
-                : restoredUnsettledAt,
+            unsettledAt:
+              thread.settledOverride === "active"
+                ? (thread.unsettledAt ?? null)
+                : restoredUnsettledAt === undefined
+                  ? now
+                  : restoredUnsettledAt,
+            unsettledReason: nextReason,
             updatedAt: alreadyPinnedActive ? thread.updatedAt : now,
           };
         }
@@ -5993,7 +6023,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             settledOverride:
               thread.settledOverride === "settled" ? "active" : thread.settledOverride,
             settledAt: thread.settledOverride === "settled" ? null : thread.settledAt,
-            ...(thread.settledOverride === "settled" ? { unsettledAt: now } : {}),
+            ...(thread.settledOverride === "settled"
+              ? { unsettledAt: now, unsettledReason: null }
+              : {}),
             snoozedUntil: null,
             snoozedAt: null,
             lastSnoozeWakeAt: thread.snoozedUntil == null ? thread.lastSnoozeWakeAt : now,
@@ -6649,15 +6681,27 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           return "thread.provider-switched" as const;
       }
     })();
+    if (command.type === "thread.unsettle" && updatedThread === thread) {
+      return;
+    }
+    const sidebarFieldsChanged =
+      updatedThread.sectionId !== thread.sectionId ||
+      updatedThread.settledOverride !== thread.settledOverride ||
+      updatedThread.snoozedUntil !== thread.snoozedUntil ||
+      updatedThread.archivedAt !== thread.archivedAt ||
+      updatedThread.title !== thread.title;
+    const emittedThread = sidebarFieldsChanged
+      ? { ...updatedThread, lastSidebarChangeActor: classifyCommandActor(command.commandId) }
+      : updatedThread;
     yield* emit(
       events,
       command,
     )({
       type: eventType,
       threadId: command.threadId,
-      providerInstanceId: updatedThread.providerInstanceId,
+      providerInstanceId: emittedThread.providerInstanceId,
       occurredAt: now,
-      payload: updatedThread,
+      payload: emittedThread,
     });
     // Archiving ends the guest share, so its waiting files go too.
     yield* releaseGuestAttachments(command, thread.guestShare, updatedThread.guestShare, effects);
@@ -8760,6 +8804,24 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
     if (projection.thread.settledOverride !== null) {
       const now = yield* DateTime.now;
+      const wasSettled = projection.thread.settledOverride === "settled";
+      const returnNote = wasSettled
+        ? command.scheduledTaskId !== undefined
+          ? "scheduled check ran"
+          : command.delegatedCompletion !== undefined
+            ? "agent work finished"
+            : command.notification !== undefined
+              ? "new agent update"
+              : command.createdBy === "user"
+                ? "you sent a message"
+                : command.senderThreadId === ORLA_THREAD_ID
+                  ? "new message from Orla"
+                  : command.createdBy === "agent"
+                    ? "new message from an agent"
+                    : "new activity"
+        : command.createdBy === "user"
+          ? null
+          : (projection.thread.unsettledReason ?? null);
       const thread: OrchestrationV2AppThread = {
         ...projection.thread,
         settledOverride: null,
@@ -8768,6 +8830,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           projection.thread.settledOverride === "active"
             ? (projection.thread.unsettledAt ?? null)
             : now,
+        unsettledReason: returnNote,
+        lastSidebarChangeActor: classifyCommandActor(command.commandId),
         updatedAt: now,
       };
       const event = yield* emit(
@@ -8779,6 +8843,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         providerInstanceId: thread.providerInstanceId,
         occurredAt: now,
         payload: thread,
+      });
+      projection = applyToProjection(projection, event);
+    } else if (
+      projection.thread.unsettledReason != null &&
+      command.createdBy === "user" &&
+      command.scheduledTaskId === undefined
+    ) {
+      const now = yield* DateTime.now;
+      const event = yield* emit(
+        events,
+        command,
+      )({
+        type: "thread.metadata-updated",
+        threadId: command.threadId,
+        providerInstanceId: projection.thread.providerInstanceId,
+        occurredAt: now,
+        payload: {
+          ...projection.thread,
+          unsettledReason: null,
+        },
       });
       projection = applyToProjection(projection, event);
     }
@@ -8794,6 +8878,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...projection.thread,
         snoozedUntil: null,
         snoozedAt: null,
+        lastSidebarChangeActor: classifyCommandActor(command.commandId),
         updatedAt: now,
       };
       const event = yield* emit(
@@ -12899,7 +12984,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           threadId: command.threadId,
           providerInstanceId: projection.thread.providerInstanceId,
           occurredAt: now,
-          payload: { ...projection.thread, snoozedUntil: null, snoozedAt: null, updatedAt: now },
+          payload: {
+            ...projection.thread,
+            snoozedUntil: null,
+            snoozedAt: null,
+            lastSidebarChangeActor: classifyCommandActor(command.commandId),
+            updatedAt: now,
+          },
         });
       }
       yield* emit(
@@ -13224,7 +13315,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           threadId: command.threadId,
           providerInstanceId: projection.thread.providerInstanceId,
           occurredAt: now,
-          payload: { ...projection.thread, snoozedUntil: null, snoozedAt: null, updatedAt: now },
+          payload: {
+            ...projection.thread,
+            snoozedUntil: null,
+            snoozedAt: null,
+            lastSidebarChangeActor: classifyCommandActor(command.commandId),
+            updatedAt: now,
+          },
         });
       }
       yield* emit(
@@ -13969,7 +14066,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             threadId: command.threadId,
             providerInstanceId: thread.providerInstanceId,
             occurredAt: now,
-            payload: { ...thread, snoozedUntil: null, snoozedAt: null, updatedAt: now },
+            payload: {
+              ...thread,
+              snoozedUntil: null,
+              snoozedAt: null,
+              lastSidebarChangeActor: classifyCommandActor(command.commandId),
+              updatedAt: now,
+            },
           });
         }
       }
@@ -14967,6 +15070,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         });
       }
       const now = yield* DateTime.now;
+      if (projection.thread.settledOverride === "settled") {
+        yield* emit(
+          events,
+          command,
+        )({
+          type: "thread.unsettled",
+          threadId: command.threadId,
+          providerInstanceId: projection.thread.providerInstanceId,
+          occurredAt: now,
+          payload: {
+            ...projection.thread,
+            settledOverride: null,
+            settledAt: null,
+            unsettledAt: now,
+            unsettledReason: "new agent run",
+            lastSidebarChangeActor: classifyCommandActor(command.commandId),
+            updatedAt: now,
+          },
+        });
+      }
       const resolvedRuntimePolicy = yield* runtimePolicy
         .resolve({ thread: projection.thread, modelSelection: state.run.modelSelection })
         .pipe(mapDispatchError(command));
@@ -15201,6 +15324,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
     const now = yield* DateTime.now;
     const emitEvent = emit(events, command);
+    if (projection.thread.settledOverride === "settled") {
+      yield* emitEvent({
+        type: "thread.unsettled",
+        threadId: command.threadId,
+        providerInstanceId: projection.thread.providerInstanceId,
+        occurredAt: now,
+        payload: {
+          ...projection.thread,
+          settledOverride: null,
+          settledAt: null,
+          unsettledAt: now,
+          unsettledReason: "new agent run",
+          lastSidebarChangeActor: classifyCommandActor(command.commandId),
+          updatedAt: now,
+        },
+      });
+    }
     const scope = {
       threadId: command.threadId,
       runId: state.run.id,
@@ -18715,8 +18855,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
             ),
           );
+        const project = yield* projects.get(thread.projectId).pipe(mapDispatchError(command));
+        const projectHasSections =
+          Option.isSome(project) && (project.value.sections?.length ?? 0) > 0;
         if (
-          (thread.sectionId != null && !isDelegatedAppThread(thread)) ||
+          ((thread.sectionId != null || projectHasSections) &&
+            !isDelegatedAppThread(thread) &&
+            !isAgentInternalThread(thread)) ||
+          (command.settledAt === undefined &&
+            !isDelegatedAppThread(thread) &&
+            isProtectedUserSectionThread(thread)) ||
           thread.settledOverride !== null ||
           DateTime.toEpochMillis(thread.updatedAt) > DateTime.toEpochMillis(command.snapshotAt)
         ) {
@@ -19195,6 +19343,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           });
         }
         const now = yield* DateTime.now;
+        if (thread.settledOverride === "settled") {
+          yield* emit(
+            events,
+            command,
+          )({
+            type: "thread.unsettled",
+            threadId: command.threadId,
+            providerInstanceId: thread.providerInstanceId,
+            occurredAt: now,
+            payload: {
+              ...thread,
+              settledOverride: null,
+              settledAt: null,
+              unsettledAt: now,
+              unsettledReason: "new agent run",
+              lastSidebarChangeActor: classifyCommandActor(command.commandId),
+              updatedAt: now,
+            },
+          });
+        }
         // A turn-end capture can defer the start; the selected message stays next in line.
         const messageOrder =
           selectedRun === undefined
@@ -19532,7 +19700,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           command.type === "queued-run.reorder" ||
           // A group the thread already has changes nothing; a launch claims its command id this way.
           command.type === "thread.group.set" ||
-          (command.type === "thread.delete" && command.onlyIfUnused === true),
+          (command.type === "thread.delete" && command.onlyIfUnused === true) ||
+          // A stale new-work wake after a newer manual re-settle is a safe no-op.
+          (command.type === "thread.unsettle" &&
+            command.reason === "new_work" &&
+            command.expectedSettledAt !== undefined),
         (_planned) =>
           new OrchestratorDispatchError({
             commandId: command.commandId,

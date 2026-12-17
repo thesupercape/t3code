@@ -1106,6 +1106,10 @@ export function shellStreamItemFromThreadShell(input: {
         sequence: input.stored.sequence,
         location: "active",
         threadId: input.shell.id,
+        reason: "archived",
+        ...(input.shell.lastSidebarChangeActor
+          ? { actor: input.shell.lastSidebarChangeActor }
+          : {}),
       };
     }
     return {
@@ -1122,6 +1126,7 @@ export function shellStreamItemFromThreadShell(input: {
     sequence: input.stored.sequence,
     location: "active",
     threadId: input.stored.event.threadId,
+    reason: "deleted",
   };
 }
 

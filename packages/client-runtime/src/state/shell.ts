@@ -8,6 +8,7 @@ import {
   type OrchestrationV2ShellStreamItem,
   type OrchestrationV2ThreadShell,
   type ServerConfig,
+  type SidebarChangeActor,
   type ThreadId,
   type ThreadPullRequestLink,
 } from "@t3tools/contracts";
@@ -75,6 +76,8 @@ export interface EnvironmentShellState {
   };
   /** Sequences of the thread removals applied since the latest authoritative snapshot. */
   readonly removedAt: ReadonlyMap<ThreadId, number>;
+  /** Threads removed from the active shell stream because they were archived, with optional server actor. */
+  readonly archivedRemovals: ReadonlyMap<ThreadId, SidebarChangeActor | null>;
 }
 
 /** The event sequence an environment's shell has applied through; undefined before its snapshot. */
@@ -109,6 +112,7 @@ export function shellCommandHistoryInvalidated(
 }
 
 const EMPTY_REMOVALS: ReadonlyMap<ThreadId, number> = new Map();
+const EMPTY_ARCHIVED_REMOVALS: ReadonlyMap<ThreadId, SidebarChangeActor | null> = new Map();
 // Shared by every shell state, so a rebuilt one never reuses a generation another already used.
 let lastShellGeneration = 0;
 
@@ -118,6 +122,7 @@ export const EMPTY_SHELL_STATE: EnvironmentShellState = {
   error: Option.none(),
   generation: 0,
   removedAt: EMPTY_REMOVALS,
+  archivedRemovals: EMPTY_ARCHIVED_REMOVALS,
 };
 
 function shellStatusForSnapshot(
@@ -549,14 +554,32 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
         const appliedSequence = applied.snapshot.snapshotSequence;
         let sequence = next.snapshot.value.snapshotSequence;
         let removedAt: Map<ThreadId, number> | undefined;
+        let archivedRemovals: Map<ThreadId, SidebarChangeActor | null> | undefined;
         for (const delta of deltas) {
           if (delta.sequence <= sequence || delta.sequence > appliedSequence) continue;
           switch (delta.kind) {
             case "thread.removed":
               removedAt ??= new Map(next.removedAt);
               removedAt.set(delta.threadId, delta.sequence);
+              if (delta.reason === "archived") {
+                archivedRemovals ??= new Map(next.archivedRemovals);
+                archivedRemovals.set(delta.threadId, delta.actor ?? null);
+              } else if (
+                next.archivedRemovals.has(delta.threadId) ||
+                archivedRemovals?.has(delta.threadId)
+              ) {
+                archivedRemovals ??= new Map(next.archivedRemovals);
+                archivedRemovals.delete(delta.threadId);
+              }
               break;
             case "thread.updated":
+              if (
+                next.archivedRemovals.has(delta.thread.id) ||
+                archivedRemovals?.has(delta.thread.id)
+              ) {
+                archivedRemovals ??= new Map(next.archivedRemovals);
+                archivedRemovals.delete(delta.thread.id);
+              }
               // Replayed catch-up deltas may predate a backward host clock correction.
               if (!waiting) {
                 observeServerTime(
@@ -587,6 +610,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
         next = {
           ...next,
           removedAt: removedAt ?? next.removedAt,
+          archivedRemovals: archivedRemovals ?? next.archivedRemovals,
           snapshot: Option.some(applied.snapshot),
           status: waiting ? "synchronizing" : "live",
           error: Option.none(),
@@ -699,6 +723,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
         error: Option.none(),
         generation,
         removedAt: authoritative ? EMPTY_REMOVALS : next.removedAt,
+        archivedRemovals: authoritative ? EMPTY_ARCHIVED_REMOVALS : next.archivedRemovals,
       };
     }
     flushDeltas();

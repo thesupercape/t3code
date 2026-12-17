@@ -878,6 +878,28 @@ it.layer(Layer.provideMerge(layerTools, layerOrchestration))("work a link starts
         const changed = yield* call(trusted, name, args);
         assert.equal(changed.isError, false, `${name}: ${JSON.stringify(changed.content)}`);
       }
+      for (const args of [
+        { projectId, sections: [{ id: "sec-1", name: "Prospects", collapsed: false }] },
+        { projectId, sectionSortOrder: "recent" },
+        { projectId, unsortedSectionCollapsed: true },
+      ] as const) {
+        const refused = yield* call(trusted, "t3_project_update", args);
+        assert.equal(failureCode(refused), "capability_denied");
+      }
+      const refusedMove = yield* call(
+        {
+          ...trusted,
+          thread: {
+            threadId: users,
+            providerSessionId: "session:trusted-move",
+            providerInstanceId: instanceId,
+            runtimeMode: "full-access",
+          },
+        },
+        "t3_thread_update",
+        { action: "move_section", sectionId: "sec-1" },
+      );
+      assert.equal(failureCode(refusedMove), "capability_denied");
     }),
   );
 

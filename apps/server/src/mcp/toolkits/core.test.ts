@@ -1126,3 +1126,82 @@ it.effect("only the caller that prepared a pending upload can discard it", () =>
     ),
   ),
 );
+
+it.effect(
+  "refuses MCP settle, archive, and snooze on a user client-section or Unsorted chat",
+  () => {
+    const dispatched: Array<string> = [];
+    const sectionedId = ThreadId.make("client-section-thread");
+    const unsortedId = ThreadId.make("unsorted-user-thread");
+    return Effect.gen(function* () {
+      const server = yield* McpServer.McpServer;
+      const call = (args: Record<string, unknown>) =>
+        server
+          .callTool({ name: "t3_thread_organize", arguments: args })
+          .pipe(
+            Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
+            Effect.provideService(McpSchema.McpServerClient, client),
+          );
+
+      for (const targetId of [sectionedId, unsortedId]) {
+        for (const action of ["settle", "archive", "snooze"] as const) {
+          const refused = yield* call({ threadId: targetId, action });
+          expect(declaredFailure(refused)).toMatchObject({ code: "capability_denied" });
+        }
+        const refusedRun = yield* call({
+          threadId: targetId,
+          action: "settle_completed_run",
+          runId: "run-1",
+        });
+        expect(declaredFailure(refusedRun)).toMatchObject({ code: "capability_denied" });
+      }
+      expect(dispatched).toEqual([]);
+
+      const pinned = yield* call({ threadId: sectionedId, action: "pin" });
+      expect(pinned.isError).toBe(false);
+      expect(dispatched).toEqual(["thread.pin"]);
+    }).pipe(
+      Effect.provide(
+        layerThreadToolkit.pipe(
+          Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+          Layer.provide(NodeCrypto.layer),
+          Layer.provide(
+            Layer.mock(ThreadManagement.ThreadManagementService)({
+              getThreadShell: (id) =>
+                Effect.succeed(McpToolAccessTestkit.liveThreadShell(id, { runtimeMode: "auto" })),
+              getProjectThreadRecords: (input) =>
+                Effect.succeed({
+                  thread: {
+                    id: input.threadId,
+                    projectId: "workroom",
+                    title:
+                      input.threadId === sectionedId
+                        ? "12/16 Northwind quarterly quote"
+                        : "12/16 Unsorted user chat (Neon)",
+                    sectionId: input.threadId === sectionedId ? "demo-prospects" : null,
+                    sectionManualOverride: input.threadId === sectionedId,
+                    createdBy: "user",
+                    creationSource: "web",
+                    runtimeMode: "auto",
+                    interactionMode: "default",
+                    deletedAt: null,
+                  },
+                } as never),
+              listActiveShellIndex: () => Effect.succeed([]),
+              settleThread: () =>
+                Effect.sync(() => {
+                  dispatched.push("thread.settle");
+                  return { sequence: 1 };
+                }),
+              dispatch: (command) =>
+                Effect.sync(() => {
+                  dispatched.push(command.type);
+                  return { sequence: 2, storedEvents: [] };
+                }),
+            }),
+          ),
+        ),
+      ),
+    );
+  },
+);
