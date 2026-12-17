@@ -1043,13 +1043,15 @@
 }
 @media (pointer: coarse), (max-width: 42rem) {
   .triage-search :is(input, button, select),
-  [data-live-triage] :is(button, input, select) {
-    min-height: 44px;
+  [data-live-triage] :is(button:not([data-inline-link]), select) {
+    min-height: 40px;
+  }
+  [data-live-triage] label:has(input[type="checkbox"]) {
+    min-height: 40px;
   }
   [data-live-triage] input[type="checkbox"] {
-    width: 44px;
-    height: 44px;
-    clip-path: inset(0);
+    width: 1.125rem;
+    height: 1.125rem;
     padding: 0;
   }
 }

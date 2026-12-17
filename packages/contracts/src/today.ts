@@ -30,15 +30,46 @@ const TodayReview = Schema.Struct({
 
 export const TriageChange = Schema.Union([
   Schema.Struct({ action: Schema.Literal("undo"), token: Text }),
-  Schema.Struct({ action: Schema.Literals(["settle", "return"]), keys: Schema.Array(Text) }),
+  Schema.Struct({
+    action: Schema.Literals(["settle", "return", "unsnooze"]),
+    keys: Schema.Array(Text),
+  }),
   Schema.Struct({
     action: Schema.Literal("wait"),
     keys: Schema.Array(Text),
     who: Schema.Literals(["Client", "Vendor"]),
     date: Text,
   }),
+  Schema.Struct({
+    action: Schema.Literal("answer"),
+    keys: Schema.Array(Text),
+    reply: Text,
+    note: Schema.optionalKey(Text),
+    routeTo: Schema.optionalKey(Text),
+  }),
+  Schema.Struct({
+    action: Schema.Literal("defer"),
+    keys: Schema.Array(Text),
+    until: Text,
+    note: Schema.optionalKey(Text),
+  }),
+  Schema.Struct({
+    action: Schema.Literal("ask"),
+    keys: Schema.Array(Text),
+    note: Text,
+    routeTo: Schema.optionalKey(Text),
+  }),
 ]);
 export type TriageChange = typeof TriageChange.Type;
+
+export const TriageHeldBack = Schema.Struct({
+  id: Text,
+  client: Text,
+  owner: Text,
+  reason: Text,
+  detail: Text,
+});
+export type TriageHeldBack = typeof TriageHeldBack.Type;
 
 export const TodayEntry = Schema.Struct({
   id: Text,
@@ -61,7 +92,25 @@ export const TodayEntry = Schema.Struct({
     Schema.Struct({
       outcome: Schema.optionalKey(Schema.Literals(["proved_done", "not_needed", "answered"])),
       actionKey: Schema.optionalKey(Text),
+      answerKey: Schema.optionalKey(Text),
+      actionTitle: Schema.optionalKey(Text),
+      question: Schema.optionalKey(Text),
+      workKind: Schema.optionalKey(Text),
+      choices: Schema.optionalKey(Schema.Array(Text)),
+      sourceLabel: Schema.optionalKey(Text),
+      sourceAt: Schema.optionalKey(Text),
       owner: Schema.optionalKey(Text),
+      actingOwner: Schema.optionalKey(Text),
+      yesEffect: Schema.optionalKey(Text),
+      noEffect: Schema.optionalKey(Text),
+      snoozedUntil: Schema.optionalKey(Text),
+      askedSummary: Schema.optionalKey(Text),
+      askedOwner: Schema.optionalKey(Text),
+      askedAt: Schema.optionalKey(Text),
+      replyText: Schema.optionalKey(Text),
+      answeredText: Schema.optionalKey(Text),
+      answeredOwner: Schema.optionalKey(Text),
+      answeredAt: Schema.optionalKey(Text),
       waitingOn: Schema.optionalKey(Text),
       remind: Schema.optionalKey(Text),
       assignedElsewhere: Schema.optionalKey(Schema.Boolean),
@@ -164,6 +213,7 @@ export type TriageAnswer = typeof TriageAnswer.Type;
 export const TodaySnapshot = Schema.Struct({
   connectAt: Schema.optionalKey(Schema.Number),
   triageAnswers: Schema.optionalKey(Schema.Array(TriageAnswer)),
+  heldBack: Schema.optionalKey(Schema.Array(TriageHeldBack)),
   entries: Schema.Array(TodayEntry),
   unavailable: Schema.Array(Text),
   clients: Schema.optionalKey(Schema.Array(TodayClient)),

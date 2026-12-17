@@ -356,13 +356,13 @@ it("keeps the exact live chat, queues the reply and promotes it above urgent ite
   const first = screen.getByRole("article").first();
   await expect.element(first).toHaveAccessibleName("HT DRL DeepRed");
   const ally = screen.getByRole("article", { name: "HT ITA IT Ally" });
-  await ally.getByRole("button", { name: "Check missing pay" }).click();
+  await ally.getByRole("button", { name: "Check missing pay?" }).click();
   await expect.element(ally.getByText("Missing hours")).toBeVisible();
   await expect.element(ally.getByText("Not checked yet")).not.toBeInTheDocument();
   await expect
     .element(ally.getByRole("button", { name: /Working now · Open in chat/ }))
     .toBeVisible();
-  await ally.getByRole("button", { name: "Start chat for Check missing pay" }).click();
+  await ally.getByRole("button", { name: "Start chat for Check missing pay?" }).click();
   await expect.element(ally.getByRole("button", { name: "Start a new chat" })).toBeVisible();
   await ally.getByRole("button", { name: "Message existing chat" }).click();
   await ally.getByRole("textbox", { name: "Message agent" }).fill("Have you confirmed the hours?");
@@ -444,7 +444,8 @@ it("separates Waiting, wakes on a revised Connect item, surfaces the next point 
   const { view, row } = liveFixture(stack);
   await using screen = await render(view());
   const ally = screen.getByRole("article", { name: "HT ITA IT Ally" });
-  await ally.getByRole("button", { name: "Waiting · Check missing pay" }).click();
+  await ally.getByRole("button", { name: "Check missing pay?" }).click();
+  await ally.getByRole("button", { name: "Waiting · Check missing pay?" }).click();
   await ally.getByLabelText("Remind me").fill("2099-12-15");
   await ally.getByRole("button", { name: "Save waiting" }).click();
   await screen.rerender(
@@ -463,14 +464,13 @@ it("separates Waiting, wakes on a revised Connect item, surfaces the next point 
   await screen.rerender(
     view({ status: "Client replied", triage: { ...row.triage!, revision: "2" } }),
   );
-  await expect.element(ally.getByRole("checkbox").nth(1)).toHaveAccessibleName("Check missing pay");
+  await expect.element(ally.getByRole("checkbox", { name: "Check missing pay?" })).toBeVisible();
   await expect.element(screen.getByText("Waiting on client or vendor · 1")).not.toBeInTheDocument();
   await screen.rerender(
     view({ area: "done", status: "Completed", triage: { ...row.triage!, outcome: "proved_done" } }),
   );
   await screen.getByRole("search").getByRole("button", { name: "Done" }).click();
   await expect.element(ally.getByRole("checkbox", { name: "Check missing pay" })).toBeDisabled();
-  await ally.getByRole("button", { name: "Check missing pay" }).click();
   await expect.element(ally.getByText("Proved / FYI")).toBeVisible();
   for (const [outcome, label] of [
     ["not_needed", "Closed / Not needed"],
@@ -490,7 +490,8 @@ it("links a unique same-day title in the right section before starting a chat", 
     view({ title: "Missing payroll", triage: { ...row.triage!, threadId: "" } }),
   );
   const ally = screen.getByRole("article", { name: "HT ITA IT Ally" });
-  const buttons = ally.getByRole("button", { name: "Start chat for Missing payroll" });
+  await ally.getByRole("button", { name: "Missing payroll?" }).click();
+  const buttons = ally.getByRole("button", { name: "Start chat for Missing payroll?" });
   expect(buttons.all()).toHaveLength(1);
   using navigate = vi.spyOn(screen.router!, "navigate").mockResolvedValue(undefined);
   await ally.getByRole("button", { name: /Working now · Open in chat/ }).click();
@@ -504,7 +505,7 @@ it("links a unique same-day title in the right section before starting a chat", 
   await userEvent.keyboard("{Enter}");
   expect(send.mock.calls[0]![0].input.threadId).toBe("pay");
   await expect
-    .element(ally.getByRole("button", { name: "Message agent about Missing payroll" }))
+    .element(ally.getByRole("button", { name: "Message agent about Missing payroll?" }))
     .toBeVisible();
   expect(buttons.all()).toHaveLength(1);
 });
@@ -515,7 +516,8 @@ it("keeps Message agent on the original thread after launching a chat in another
   const { view, send, key, threads, row } = liveFixture(stack);
   await using screen = await render(view());
   const ally = screen.getByRole("article", { name: "HT ITA IT Ally" });
-  await ally.getByRole("button", { name: "Start chat for Check missing pay" }).click();
+  await ally.getByRole("button", { name: "Check missing pay?" }).click();
+  await ally.getByRole("button", { name: "Start chat for Check missing pay?" }).click();
   await ally.getByRole("combobox").selectOptions("HT DRL DeepRed");
   await ally.getByRole("button", { name: "Start a new chat" }).click();
   const launch = send.mock.calls[0]![0].input;
@@ -533,7 +535,7 @@ it("keeps Message agent on the original thread after launching a chat in another
   };
   localStorage.setItem(key, JSON.stringify(stored));
   await screen.rerender(view());
-  const message = ally.getByRole("button", { name: "Message agent about Check missing pay" });
+  const message = ally.getByRole("button", { name: "Message agent about Check missing pay?" });
   await message.click();
   await ally.getByRole("textbox").fill("Please check payroll");
   await ally.getByRole("button", { name: "Send message" }).click();
@@ -604,7 +606,8 @@ it("keeps the verified owner after Central midnight and drops an archived chat",
   };
   await using screen = await render(view());
   const ally = screen.getByRole("article", { name: "HT ITA IT Ally" });
-  const message = ally.getByRole("button", { name: "Message agent about Check missing pay" });
+  await ally.getByRole("button", { name: "Check missing pay?" }).click();
+  const message = ally.getByRole("button", { name: "Message agent about Check missing pay?" });
   await expect.element(message).toBeVisible();
   threads[1] = { ...threads[1]!, archivedAt: "2026-12-16T15:10:00Z" };
   await screen.rerender(view());
@@ -614,16 +617,19 @@ it("keeps the verified owner after Central midnight and drops an archived chat",
 it("confirms a client check, saves Waiting and undoes both on Connect", async () => {
   using stack = new DisposableStack();
   const { view, changeTriage } = liveFixture(stack);
+  // Overdue item surfaces in Do first without a Needs-you bulk close box.
   await using screen = await render(view({ nextAt: "2026-12-15" }));
   const ally = screen.getByRole("article", { name: "HT ITA IT Ally" });
-  await expect.element(ally.getByText("Due Dec 15", { exact: true })).toBeVisible();
-  await ally.getByRole("checkbox", { name: /Close Connect/ }).click();
-  expect(changeTriage).not.toHaveBeenCalled();
-  await ally.getByRole("button", { name: "Confirm close" }).click();
+  await expect.element(ally.getByText("Due Tue Dec 15", { exact: true })).toBeVisible();
+  await expect
+    .element(ally.getByRole("checkbox", { name: /Close Connect/ }))
+    .not.toBeInTheDocument();
+  await ally.getByRole("button", { name: "Check missing pay?" }).click();
+  await ally.getByRole("checkbox", { name: /Check missing pay/ }).click();
   expect(changeTriage).toHaveBeenCalledWith({ action: "settle", keys: ["payroll"] });
   await userEvent.keyboard("{Meta>}z{/Meta}");
   expect(changeTriage).toHaveBeenLastCalledWith({ action: "undo", token: "receipt" });
-  await ally.getByRole("button", { name: "Waiting · Check missing pay" }).click();
+  await ally.getByRole("button", { name: "Waiting · Check missing pay?" }).click();
   await ally.getByRole("combobox").selectOptions("Vendor");
   await ally.getByLabelText("Remind me").fill("2099-01-08");
   await ally.getByRole("button", { name: "Save waiting" }).click();
@@ -677,7 +683,7 @@ it("returns from a linked chat to the same scroll position and open details", as
   );
   await using screen = await render(board());
   using navigate = vi.spyOn(screen.router!, "navigate").mockResolvedValue(undefined);
-  await screen.getByRole("button", { name: "Check missing pay" }).click();
+  await screen.getByRole("button", { name: "Check missing pay?" }).click();
   const open = screen.getByRole("button", { name: /Working now · Open in chat/ });
   open.element().scrollIntoView({ block: "center" });
   const top = screen.container.firstElementChild!.scrollTop;
@@ -700,7 +706,8 @@ it("undoes a newer check on an unmounted board before the visible board", async 
   await using screen = await render(original.view);
   await screen.getByRole("checkbox", { name: /Steve/ }).click();
   await screen.rerender(live.view());
-  await screen.getByRole("checkbox", { name: "Check missing pay" }).click();
+  await screen.getByRole("button", { name: "Check missing pay?" }).click();
+  await screen.getByRole("checkbox", { name: "Check missing pay?" }).click();
   await screen.rerender(original.view);
   await userEvent.keyboard("{Meta>}z{/Meta}");
   await expect.element(screen.getByText("1/2 settled")).toBeVisible();
@@ -771,7 +778,11 @@ it("keeps the chat launched for a loop after a rename even if a different chat t
     view({ title: "Missing payroll", triage: { ...row.triage!, threadId: "" } }),
   );
   using navigate = vi.spyOn(screen.router!, "navigate").mockResolvedValue(undefined);
-  await screen.getByRole("button", { name: "Message agent about Missing payroll" }).first().click();
+  await screen.getByRole("button", { name: "Missing payroll?" }).click();
+  await screen
+    .getByRole("button", { name: "Message agent about Missing payroll?" })
+    .first()
+    .click();
   await expect.element(screen.getByText("Message agent · Updated title")).toBeVisible();
   expect(navigate).not.toHaveBeenCalled();
 });
@@ -905,6 +916,7 @@ it("keeps an open task out of Done when an agent finishes", async () => {
   await screen.getByRole("search").getByRole("button", { name: "Done" }).click();
   await expect.element(screen.getByText("No matching items.")).toBeVisible();
   await screen.getByRole("search").getByRole("button", { name: "Open" }).click();
+  await screen.getByRole("article").getByRole("button", { name: "Background" }).click();
   await expect.element(screen.getByRole("article").getByRole("checkbox")).not.toBeChecked();
 });
 
@@ -1045,7 +1057,7 @@ it("shows a real chat update when the report is blank and ignores completion che
       { ...handoff, think: "", changed: "", fix: "", unchecked: "Report saved and verified" },
     ]),
   );
-  await screen.getByRole("button", { name: "Check missing pay" }).click();
+  await screen.getByRole("button", { name: "Check missing pay?" }).click();
   await expect.element(screen.getByText("Latest update")).toBeVisible();
   await expect.element(screen.getByText(/The corrected report is ready/)).toBeVisible();
   await expect.element(screen.getByText("Not checked yet")).not.toBeInTheDocument();
@@ -1060,7 +1072,7 @@ it("keeps the first task in reach with large text on a phone", async () => {
   try {
     root.style.fontSize = "21px";
     await using screen = await render(view());
-    const first = screen.getByRole("button", { name: "Invoice 413" });
+    const first = screen.getByRole("button", { name: "Invoice 413?" });
     expect(first.element().getBoundingClientRect().bottom).toBeLessThan(innerHeight);
     await screen.getByRole("button", { name: "Filters" }).click();
     await expect.element(screen.getByRole("button", { name: "Due date" })).toBeVisible();
@@ -1072,4 +1084,298 @@ it("keeps the first task in reach with large text on a phone", async () => {
     root.style.fontSize = size;
     await page.viewport(1000, 900);
   }
+});
+
+it("shows urgent Do first, question-matched buttons, live agent wake-up with Undo, Snoozed drawer, held-back strip, and proved-only digest", async () => {
+  await page.viewport(1000, 900);
+  using minute = vi.spyOn(minuteTick, "getSnapshot").mockReturnValue("2026-12-16T18:00");
+  using stack = new DisposableStack();
+  const { send, project, row, changeTriage } = liveFixture(stack);
+  const orlaThread = makeThreadFixture({
+    id: ThreadId.make(ORLA_THREAD_ID),
+    projectId: project.id,
+    title: "Orla",
+  });
+  const rows: TodayEntry[] = [
+    {
+      ...row,
+      id: "connect:urgent-signin",
+      client: "IT Ally, LLC",
+      title: "Verify sign-in alert",
+      detail: "Unusual sign-in reported.",
+      area: "needs",
+      triage: {
+        ...row.triage!,
+        actionKey: "k-signin",
+        answerKey: "k-signin",
+        question: "Was the Dec 14 sign-in from Eagan on a Mac at 1:46 PM Central yours?",
+        priority: "urgent",
+        workKind: "access_alert",
+        owner: "Christine",
+        actingOwner: "Millie",
+        threadId: "",
+      },
+    },
+    {
+      ...row,
+      id: "connect:approve-draft",
+      client: "IT Ally, LLC",
+      title: "May we send the AR draft about $34,772.76?",
+      detail: "A Dec 16 draft covers three invoices.",
+      area: "needs",
+      nextAt: "2026-12-23",
+      triage: {
+        ...row.triage!,
+        actionKey: "k-ar",
+        answerKey: "k-ar",
+        actionTitle: "Approve sending AR follow-up draft",
+        question: "May we send the AR draft about $34,772.76?",
+        owner: "Christine",
+        actingOwner: "Millie",
+        yesEffect: "Millie releases the AR draft.",
+        noEffect: "Stays in Drafts on hold.",
+        threadId: "",
+        sourceLabel: "Outlook email",
+        sourceAt: "2026-12-16T14:35:00Z",
+      },
+    },
+    {
+      ...row,
+      id: "connect:self-task",
+      client: "IT Ally, LLC",
+      title: "Can you renew the QuickBooks connection for Nov sales tax due Dec 23?",
+      detail: "Disconnected feed.",
+      area: "needs",
+      nextAt: "2026-12-23",
+      triage: {
+        ...row.triage!,
+        actionKey: "k-qbo",
+        answerKey: "k-qbo",
+        question: "Can you renew the QuickBooks connection for Nov sales tax due Dec 23?",
+        workKind: "tax_access",
+        owner: "Christine",
+        threadId: "",
+      },
+    },
+    {
+      ...row,
+      id: "connect:two-part",
+      client: "IT Ally, LLC",
+      title:
+        "Should we pay $660 on invoices 2021213 and 2021214, and what payment date can we send them?",
+      detail: "Two open invoices.",
+      area: "needs",
+      triage: {
+        ...row.triage!,
+        actionKey: "k-twopart",
+        answerKey: "k-twopart",
+        question:
+          "Should we pay $660 on invoices 2021213 and 2021214, and what payment date can we send them?",
+        owner: "Christine",
+        actingOwner: "Millie",
+        threadId: "",
+      },
+    },
+    {
+      ...row,
+      id: "connect:snoozed-item",
+      client: "IT Ally, LLC",
+      title: "Should we confirm the deferred vendor note?",
+      detail: "Deferred until tomorrow morning.",
+      area: "needs",
+      triage: {
+        ...row.triage!,
+        actionKey: "k-snooze",
+        answerKey: "k-snooze",
+        question: "Should we confirm the deferred vendor note?",
+        snoozedUntil: "2026-12-18T14:00:00Z",
+        owner: "Christine",
+        threadId: "",
+      },
+    },
+    {
+      ...row,
+      id: "connect:done-today",
+      client: "DeepRed",
+      title: "Filed November Ohio sales tax return",
+      area: "done",
+      lastAt: "2026-12-16T15:00:00Z",
+      triage: {
+        ...row.triage!,
+        clientCode: "DRL",
+        outcome: "proved_done",
+        threadId: "",
+      },
+    },
+    {
+      ...row,
+      id: "connect:dismissed-today",
+      client: "DeepRed",
+      title: "Dismissed old follow-up",
+      area: "done",
+      lastAt: "2026-12-16T15:30:00Z",
+      triage: {
+        ...row.triage!,
+        clientCode: "DRL",
+        outcome: "not_needed",
+        threadId: "",
+      },
+    },
+  ];
+  const board = liveTriageBoard({
+    primary: environmentId,
+    projects: [project],
+    threads: [orlaThread],
+    rows,
+    visits: {},
+    now: Date.parse("2026-12-16T18:00:00Z"),
+  });
+  await using screen = await render(
+    <ToastProvider>
+      <OrlaTriageCard
+        live
+        board={board}
+        host={{
+          environmentId,
+          project,
+          threads: [orlaThread],
+          heldBack: [
+            {
+              id: "connect:held-1",
+              client: "IT Ally, LLC",
+              owner: "Orla",
+              reason: "Needs plain wording",
+              detail: "Rewrite without an email address.",
+            },
+          ],
+          changeTriage,
+          activeModel: shell.modelSelection,
+          settings: DEFAULT_SERVER_SETTINGS,
+          available: true,
+          startTurn: send,
+        }}
+      />
+    </ToastProvider>,
+  );
+
+  // Top summary shows Needs you, Snoozed, Waiting, Agents, and Held for cleanup
+  await expect.element(screen.getByText(/4 need you/)).toBeVisible();
+  await expect.element(screen.getByText(/1 snoozed/)).toBeVisible();
+  await expect.element(screen.getByText(/1 held for cleanup/)).toBeVisible();
+
+  // Evening digest counts ONLY proved_done (ignores not_needed dismissal)
+  await expect.element(screen.getByText(/1 item across 1 client/)).toBeVisible();
+
+  // Visible held-back cleanup strip
+  await expect
+    .element(screen.getByText(/1 item held for cleanup · Orla is fixing it/))
+    .toBeVisible();
+
+  // Do first puts the urgent sign-in check first with Yes + No and NO Not now button
+  await expect.element(screen.getByText("Do first · 1")).toBeVisible();
+  const doFirst = screen.getByRole("article", { name: "HT ITA IT Ally" }).first();
+  await expect.element(doFirst.getByText("Urgent", { exact: true })).toBeVisible();
+  await expect.element(doFirst.getByRole("button", { name: "Yes", exact: true })).toBeVisible();
+  await expect.element(doFirst.getByRole("button", { name: "No", exact: true })).toBeVisible();
+  await expect.element(doFirst.getByRole("button", { name: "Not now" })).not.toBeInTheDocument();
+
+  // Click No with an optional reason -> saves to Connect AND wakes Orla thread AND shows Sent to your team
+  await doFirst.getByRole("button", { name: "No", exact: true }).click();
+  await doFirst
+    .getByRole("textbox", { name: /Optional reason for saying No/ })
+    .fill("Not mine, lock card");
+  await doFirst.getByRole("button", { name: "Send No" }).click();
+  expect(changeTriage).toHaveBeenCalledWith({
+    action: "answer",
+    keys: ["k-signin"],
+    reply: "No",
+    note: "Not mine, lock card",
+    routeTo: "Millie",
+  });
+  expect(send).toHaveBeenCalled();
+  await expect.element(screen.getByText(/Sent to your team · 1/)).toBeVisible();
+
+  // Undo restores Connect AND sends stand-down to the woken thread
+  await page.getByRole("button", { name: "Undo" }).click();
+  expect(changeTriage).toHaveBeenLastCalledWith({ action: "undo", token: "receipt" });
+  expect(send).toHaveBeenCalledTimes(2);
+
+  // Regular client card has NO bulk close, shows self-task Done button and two-part Yes + payment date
+  const ally = screen.getByRole("article", { name: "HT ITA IT Ally" }).nth(1);
+  await expect
+    .element(ally.getByRole("checkbox", { name: /Close Connect/ }))
+    .not.toBeInTheDocument();
+  await expect.element(ally.getByRole("button", { name: "Done, I did it" })).toBeVisible();
+  await expect.element(ally.getByRole("button", { name: "Yes + payment date" })).toBeVisible();
+  // Unclear owner defaults to Orla with honest default text
+  await expect
+    .element(ally.getByText(/Goes to Orla\. Nothing moves money or emails a client on its own\./))
+    .toBeVisible();
+  // Explicit yesEffect renders when stored on the item
+  await expect.element(ally.getByText(/Millie releases the AR draft\./)).toBeVisible();
+
+  // Expanding Background has NO "Stored task:" and NO "Open Dragon Review"
+  await ally.getByRole("button", { name: "Background" }).first().click();
+  await expect.element(ally.getByText(/Stored task:/)).not.toBeInTheDocument();
+  await expect
+    .element(ally.getByRole("button", { name: /Open Dragon Review/ }))
+    .not.toBeInTheDocument();
+
+  // Two-part question submits both Yes and payment date
+  await ally.getByRole("button", { name: "Yes + payment date" }).click();
+  await ally.getByLabelText("Payment date").fill("2026-12-22");
+  await ally.getByRole("button", { name: "Send answer" }).click();
+  expect(changeTriage).toHaveBeenLastCalledWith({
+    action: "answer",
+    keys: ["k-twopart"],
+    reply: "Yes, payment date Tue Dec 22",
+    routeTo: "Millie",
+  });
+
+  // Ask a question keeps item on Needs you and shows "You asked ... waiting for a reply"
+  await ally.getByRole("button", { name: "Ask a question" }).first().click();
+  await ally
+    .getByRole("textbox", { name: "Ask a question for Millie" })
+    .fill("Is the dispute still open?");
+  await ally.getByRole("button", { name: "Send question" }).click();
+  expect(changeTriage).toHaveBeenLastCalledWith({
+    action: "ask",
+    keys: ["k-ar"],
+    note: "Is the dispute still open?",
+    routeTo: "Millie",
+  });
+  await expect.element(ally.getByText(/You asked Millie at .*waiting for a reply/)).toBeVisible();
+
+  // Snoozed drawer shows return time and Bring back now button
+  await screen.getByRole("button", { name: "Snoozed · 1" }).click();
+  await expect.element(screen.getByText(/Back on your list Fri 8 AM/)).toBeVisible();
+  await screen.getByRole("button", { name: "Bring back now" }).click();
+  expect(changeTriage).toHaveBeenLastCalledWith({
+    action: "unsnooze",
+    keys: ["k-snooze"],
+  });
+
+  // After Central midnight (12:40 AM Dec 17), Dec 16 completed work does not show as "Done today"
+  await screen.unmount();
+  minute.mockReturnValue("2026-12-17T06:40");
+  await using afterMidnight = await render(
+    <ToastProvider>
+      <OrlaTriageCard
+        live
+        board={board}
+        host={{
+          environmentId,
+          project,
+          threads: [orlaThread],
+          heldBack: [],
+          changeTriage,
+          activeModel: shell.modelSelection,
+          settings: DEFAULT_SERVER_SETTINGS,
+          available: true,
+          startTurn: send,
+        }}
+      />
+    </ToastProvider>,
+  );
+  await expect.element(afterMidnight.getByText(/Done today:/)).not.toBeInTheDocument();
 });

@@ -51,9 +51,14 @@ function dueAt(value: string | undefined) {
 }
 
 function statedDeadline(text: string, at: number) {
+  // Ignore parenthetical invoice terms like "($555, due Dec 11)" or past invoice payment due dates.
+  const cleaned = text
+    .replace(/\([^)]*\bdue\b[^)]*\)/gi, " ")
+    .replace(/\bhad\s+a\s+[a-z]{3,9}\.?\s+\d{1,2}\s+payment\s+due\s+date\b/gi, " ")
+    .replace(/\breply\s+by\s+[a-z]{3,9}\.?\s+\d{1,2}\b/gi, " ");
   const match =
     /\b(?:due(?: date)?|deadline|cutoff|file by|submit by|cancel by|notice by|close by|payroll by|no later than)\s*(?:is |on |: *)?(?:(20\d\d-\d\d-\d\d)|([a-z]{3,9})\.?\s+(\d{1,2})(?:st|nd|rd|th)?(?:,?\s+(20\d\d))?)\b/i.exec(
-      text,
+      cleaned,
     );
   if (!match) return undefined;
   if (match[1]) return match[1];
@@ -478,7 +483,25 @@ export function liveTriageBoard(input: {
       id: row.id,
       source: true,
       actionKey: row.triage?.actionKey,
+      answerKey: row.triage?.answerKey,
+      actionTitle: row.triage?.actionTitle,
+      question: row.triage?.question,
+      workKind: row.triage?.workKind,
+      choices: row.triage?.choices,
+      sourceLabel: row.triage?.sourceLabel,
+      sourceAt: row.triage?.sourceAt,
       owner: row.triage?.owner,
+      actingOwner: row.triage?.actingOwner,
+      yesEffect: row.triage?.yesEffect,
+      noEffect: row.triage?.noEffect,
+      snoozedUntil: row.triage?.snoozedUntil,
+      askedSummary: row.triage?.askedSummary,
+      askedOwner: row.triage?.askedOwner,
+      askedAt: row.triage?.askedAt,
+      replyText: row.triage?.replyText,
+      answeredText: row.triage?.answeredText,
+      answeredOwner: row.triage?.answeredOwner,
+      answeredAt: row.triage?.answeredAt,
       waitingOn: row.triage?.waitingOn,
       remind: row.triage?.remind,
       threadId: chat?.threadId || rawThread,
@@ -509,7 +532,7 @@ export function liveTriageBoard(input: {
       settledAt: row.lastAt ?? undefined,
       revision:
         row.triage?.revision ?? row.review?.version ?? row.requestId ?? row.nextAt ?? undefined,
-      review: Boolean(row.review || row.triage?.fix),
+      review: Boolean(row.review),
       ...(linked ? reference(linked, visits) : {}),
     });
   }
@@ -558,6 +581,7 @@ export function liveTriageBoard(input: {
       id: "review:" + item.id,
       text: "Review answer saved",
       detail: company,
+      outcome: "answered",
       done: true,
       settledAt: item.at,
     });

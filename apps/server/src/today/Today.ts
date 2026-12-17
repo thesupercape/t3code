@@ -13,6 +13,7 @@ import {
   type TodayPreferencesChange,
   type TodayPreferencesResult,
   type TodaySnapshot,
+  type TriageHeldBack,
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
@@ -35,7 +36,7 @@ import {
   type DragonWork,
 } from "./TodayDragonCollection.ts";
 import { readDragonDesk, type DragonReceipt } from "./TodayDragonWork.ts";
-import { writeTriage } from "./TodayTriageWrite.ts";
+import { syncHeldBackQueues, writeTriage } from "./TodayTriageWrite.ts";
 import { readConnectTriage } from "./TodayConnect.ts";
 import { readReview } from "./TodayReview.ts";
 import { centralDay, execute, readT3, todayQuery } from "./TodayT3.ts";
@@ -71,6 +72,7 @@ function serializeSourceSlice(source: EntrySource): TodaySnapshot {
   return {
     entries: source.entries,
     ...(source.triageAnswers ? { triageAnswers: source.triageAnswers } : {}),
+    ...(source.heldBack ? { heldBack: source.heldBack } : {}),
     unavailable: source.unavailable,
     ...(source.clients ? { clients: source.clients } : {}),
     ...(source.reviewProgress ? { reviewProgress: source.reviewProgress } : {}),
@@ -87,6 +89,10 @@ interface TodayHomeStore {
   updatedAt: number | null;
   lastEmittedSignature: string | null;
   lastPersistedSignature: string | null;
+  lastHeldBackSignature: string | null;
+  desiredHeldBack: { sig: string; items: readonly TriageHeldBack[] } | null;
+  heldBackSyncing: boolean;
+  liveConnectLoaded: boolean;
   inFlight: Set<AllSourceKey>;
   listeners: Set<(snapshot: TodaySnapshot) => void>;
   sources: Record<EntrySourceKey, SourceSlot<EntrySource>>;
@@ -117,6 +123,10 @@ function createStore(day: string): TodayHomeStore {
     updatedAt: null,
     lastEmittedSignature: null,
     lastPersistedSignature: null,
+    lastHeldBackSignature: null,
+    desiredHeldBack: null,
+    heldBackSyncing: false,
+    liveConnectLoaded: false,
     inFlight: new Set(),
     listeners: new Set(),
     sources: emptyEntrySources(),
@@ -387,6 +397,38 @@ function buildComposedSnapshot(
     const effectiveReviewCompletions =
       reviewCompletions ?? (anyPendingEntrySource ? store.snapshot?.reviewCompletions : undefined);
 
+    const heldBack = store.sources.connect.value?.heldBack;
+    if (
+      mac === "Mavis" &&
+      liveHome &&
+      store.liveConnectLoaded &&
+      !store.sources.connect.failed &&
+      store.sources.connect.value !== null
+    ) {
+      const items = heldBack ?? [];
+      const sig = JSON.stringify(items);
+      store.desiredHeldBack = { sig, items };
+      if (!store.heldBackSyncing && sig !== store.lastHeldBackSignature) {
+        store.heldBackSyncing = true;
+        void (async () => {
+          try {
+            while (
+              store.desiredHeldBack &&
+              store.desiredHeldBack.sig !== store.lastHeldBackSignature
+            ) {
+              const target = store.desiredHeldBack;
+              await syncHeldBackQueues(target.items);
+              store.lastHeldBackSignature = target.sig;
+            }
+          } catch {
+            // Leave lastHeldBackSignature untouched so the next refresh retries routing to owners.
+          } finally {
+            store.heldBackSyncing = false;
+          }
+        })();
+      }
+    }
+
     const snapshot: TodaySnapshot = {
       entries:
         anyPendingEntrySource && store.snapshot !== null && entries.length === 0
@@ -398,6 +440,7 @@ function buildComposedSnapshot(
         : {}),
       clients: mergedClients,
       ...(triageAnswers ? { triageAnswers } : {}),
+      ...(heldBack?.length ? { heldBack } : {}),
       ...(preferences ? { preferences } : {}),
       ...(collection ? { collection } : {}),
       ...(effectiveReviewProgress ? { reviewProgress: effectiveReviewProgress } : {}),
@@ -460,6 +503,7 @@ function launchSource<T>(
         slot.value = value;
         slot.failed = false;
         slot.at = wallClockNow();
+        if (key === "connect") store.liveConnectLoaded = true;
       },
       () => {
         if (generation !== slot.generation) return;
@@ -589,7 +633,14 @@ export function changeTodayTriage(
     const store = getStore(config.dbPath, wallClockNow());
     const slot = store.sources.connect;
     if (change.action !== "undo") {
-      const current = new Set(slot.value?.entries.map((row) => row.triage?.actionKey));
+      const answerOnly =
+        change.action === "answer" ||
+        change.action === "defer" ||
+        change.action === "ask" ||
+        change.action === "unsnooze";
+      const keyOf = (row: TodaySnapshot["entries"][number]) =>
+        answerOnly ? row.triage?.answerKey : row.triage?.actionKey;
+      const current = new Set(slot.value?.entries.map(keyOf));
       if (
         slot.failed ||
         !slot.at ||
@@ -603,8 +654,17 @@ export function changeTodayTriage(
       if (change.action !== "undo") {
         // A reply can change outside the loop database without advancing updated_at.
         // Re-read the visible decision and reply before the writer locks the loop version.
+        const answerOnly =
+          change.action === "answer" ||
+          change.action === "defer" ||
+          change.action === "ask" ||
+          change.action === "unsnooze";
         const fresh = await readConnectTriage();
-        const allowed = new Set(fresh.entries.map((entry) => entry.triage?.actionKey));
+        const allowed = new Set(
+          fresh.entries.map((entry) =>
+            answerOnly ? entry.triage?.answerKey : entry.triage?.actionKey,
+          ),
+        );
         if (change.keys.some((key) => !allowed.has(key))) return null;
       }
       return await writeTriage(change);
