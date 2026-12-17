@@ -80,11 +80,12 @@ it("finds the client a chat names and files unnamed firm-section work under the 
   });
   expect(ops.find((op) => op.threadId === "t-3")).toMatchObject({
     op: "create",
-    clientCode: "RSQ",
+    clientCode: "",
+    clientName: "Right Hand",
   });
 });
 
-it("files chats by Connect's client names, the firm, or as system work", () => {
+it("files chats by Connect's client names, else by topic section, and leaves app work out", () => {
   const book = {
     clients: [
       { id: 161, codes: ["CSTD"], names: ["CST Development LLC"] },
@@ -106,6 +107,7 @@ it("files chats by Connect's client names, the firm, or as system work", () => {
     named("MG QBO Migration Review"),
     named("December HTA T&M invoices"),
     named("Timesheet catch-up"),
+    named("Suspicious bookkeeping referral"),
     named("T3 bookmark overlaps text"),
     named("Quote for a new prospect", "s-prospects"),
   ];
@@ -118,9 +120,17 @@ it("files chats by Connect's client names, the firm, or as system work", () => {
   });
   const codeOf = (title: string) => {
     const op = ops.find((o) => o.threadId === title);
-    return op?.op === "create" ? op.clientCode : undefined;
+    return op?.op === "create" ? op.clientCode || "@" + op.clientName : undefined;
   };
-  expect(chats.map((c) => codeOf(c.id))).toEqual(["TADAH", "MG", "HTA", "RSQ", "SYS", ""]);
+  expect(chats.map((c) => codeOf(c.id))).toEqual([
+    "TADAH",
+    "MG",
+    "HTA",
+    "@Right Hand",
+    "@HTA Prospects",
+    undefined,
+    "@HTA Prospects",
+  ]);
 });
 
 it("links a chat started from a triage item to that item instead of adding one", () => {
