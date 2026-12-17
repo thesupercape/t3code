@@ -8,7 +8,7 @@ import { TodaySnapshot, type TriageChange } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { readConnectTriage } from "./TodayConnect.ts";
 import { execute } from "./TodayT3.ts";
-import { writeTriage } from "./TodayTriageWrite.ts";
+import { syncHeldBackQueues, writeTriage } from "./TodayTriageWrite.ts";
 
 const decodeSnapshot = Schema.decodeSync(TodaySnapshot);
 const base = {
@@ -194,7 +194,7 @@ it("retains parked dismissed loops as not_needed in the Connect projection scrip
     return JSON.stringify({ loops: [], decisions: [], resolved: [] });
   });
   expect(script).toContain("dismissed = r.get('decision') in ('not_needed', 'dismissed')");
-  expect(script).toContain("if (r['status'] == 'parked' and not dismissed)");
+  expect(script).toContain("if r['status'] == 'parked' and not dismissed:");
 });
 
 it("limits handoffs to plain answers on matching Connect items, allows partial and unlinked item-bound answers, and rejects broken dollar amounts", async () => {
@@ -425,5 +425,435 @@ orla_loops.initialize(sqlite3.connect(root / "var/frontdesk.db"))
     const changed = read();
     await expect(write({ action: "undo", token: next! })).rejects.toThrow();
     expect(read()).toEqual(changed);
+
+    // Exercise answer, defer (Not now), and ask with atomic Undo on the open payroll loop.
+    db.exec(
+      "UPDATE orla_loops SET status='ready_for_signoff', decision='', owner='Christine', owner_thread_id='Christine', decision_prompt='Approve payroll?', summary='Hours checked', proof_text='', snooze_until='', updated_at='2026-12-17T04:00:00Z' WHERE id='payroll'",
+    );
+    const beforeAnswer = read()[0]!;
+    const payrollKey = async () => {
+      const row = read()[0]!;
+      const { entries } = await readConnectTriage(async () =>
+        JSON.stringify({
+          loops: [
+            { ...base, id: "loop:payroll", at: row.updated_at, owner: "Christine", needs: true },
+          ],
+          decisions: [],
+          resolved: [],
+        }),
+      );
+      return entries[0]!.triage!.answerKey!;
+    };
+    const answerToken = await write({
+      action: "answer",
+      keys: [await payrollKey()],
+      reply: "Yes",
+      routeTo: "Millie",
+    });
+    const readRow = (id: string) =>
+      db.prepare("select * from orla_loops where id=?").get(id) as
+        | Record<string, unknown>
+        | undefined;
+    expect(readRow("payroll")).toMatchObject({
+      status: "watching",
+      owner: "Millie",
+      owner_thread_id: "Millie",
+      decision_prompt: "",
+      needs_clarification: 0,
+    });
+    expect(String(readRow("payroll")!.summary)).toContain("Triage answer");
+    expect(String(readRow("payroll")!.summary)).toContain("sent to Millie");
+    expect(String(readRow("payroll")!.proof_text)).toContain("Christine (answer for Millie)");
+    const readByWorkKind = (kind: string) =>
+      db.prepare("select * from orla_loops where work_kind=?").all(kind) as Record<
+        string,
+        unknown
+      >[];
+    // Per-item owner Connect handoff row received the answer atomically
+    expect(readByWorkKind("triage_answer_queue")).toHaveLength(1);
+    expect(readByWorkKind("triage_answer_queue")[0]).toMatchObject({
+      owner: "Millie",
+      work_kind: "triage_answer_queue",
+      status: "watching",
+    });
+    expect(String(readByWorkKind("triage_answer_queue")[0]!.summary)).toContain("Yes");
+    expect(await write({ action: "undo", token: answerToken! })).toBe("restored");
+    expect(readRow("payroll")).toMatchObject({
+      status: beforeAnswer.status,
+      owner: beforeAnswer.owner,
+      decision_prompt: beforeAnswer.decision_prompt,
+      summary: beforeAnswer.summary,
+      proof_text: beforeAnswer.proof_text,
+    });
+    // Undo removed the newly created per-item owner handoff atomically
+    expect(readByWorkKind("triage_answer_queue")).toHaveLength(0);
+
+    // Defer works for normal non-urgent items, and unsnooze brings them back atomically
+    const deferToken = await write({
+      action: "defer",
+      keys: [await payrollKey()],
+      until: "2099-12-20",
+    });
+    expect(readRow("payroll")).toMatchObject({
+      status: "ready_for_signoff",
+      owner: "Christine",
+    });
+    expect(String(readRow("payroll")!.snooze_until)).toContain("2099-12-20");
+    expect(String(readRow("payroll")!.summary)).toContain(
+      "Triage: On hold (Not now) until 2099-12-20",
+    );
+    const unsnoozeToken = await write({
+      action: "unsnooze",
+      keys: [await payrollKey()],
+    });
+    expect(readRow("payroll")!.snooze_until).toBe("");
+    expect(await write({ action: "undo", token: unsnoozeToken! })).toBe("restored");
+    expect(String(readRow("payroll")!.snooze_until)).toContain("2099-12-20");
+    // Now reset snooze via clean unsnooze before testing ask
+    await write({ action: "unsnooze", keys: [await payrollKey()] });
+    expect(readRow("payroll")!.snooze_until).toBe("");
+    expect(deferToken).toBeTruthy();
+
+    // Asking Millie and then asking Tricia on the same loop preserves BOTH pending handoffs
+    // AND strips any older Triage reply so Millie's old reply cannot be mislabeled as Tricia's!
+    const askMillieToken = await write({
+      action: "ask",
+      keys: [await payrollKey()],
+      note: "Confirm AP invoice count",
+      routeTo: "Millie",
+    });
+    db.prepare(
+      "update orla_loops set summary = 'Triage reply (Millie at Dec 16, 9:00 PM CT): 3 invoices confirmed.\n' || summary where id='payroll'",
+    ).run();
+    const askToken = await write({
+      action: "ask",
+      keys: [await payrollKey()],
+      note: "Check Friday overtime before posting",
+      routeTo: "Tricia",
+    });
+    expect(readRow("payroll")).toMatchObject({
+      status: "ready_for_signoff",
+      owner: "Christine",
+      decision_prompt: beforeAnswer.decision_prompt,
+    });
+    expect(String(readRow("payroll")!.summary)).toContain("Triage question (asked Tricia at ");
+    expect(String(readRow("payroll")!.summary)).toContain("Check Friday overtime before posting");
+    expect(String(readRow("payroll")!.summary)).not.toMatch(/^Triage reply \(Millie/m);
+    expect(String(readRow("payroll")!.summary)).toContain(
+      "Previous Triage reply (Millie at Dec 16, 9:00 PM CT): 3 invoices confirmed.",
+    );
+    expect(readByWorkKind("triage_answer_queue")).toHaveLength(2);
+    expect(
+      readByWorkKind("triage_answer_queue")
+        .map((r) => r.owner)
+        .sort(),
+    ).toEqual(["Millie", "Tricia"]);
+    expect(await write({ action: "undo", token: askToken! })).toBe("restored");
+    expect(readByWorkKind("triage_answer_queue")).toHaveLength(1);
+    expect(readByWorkKind("triage_answer_queue")[0]).toMatchObject({ owner: "Millie" });
+    // Older ask token is now stale because a newer write + undo updated the row version
+    await expect(write({ action: "undo", token: askMillieToken! })).rejects.toThrow();
+    expect(readRow("payroll")!.owner).toBe("Christine");
+
+    // Refuse Not now (defer) on urgent items AND on normal-priority items due within 2 days
+    db.prepare("update orla_loops set priority='urgent' where id='payroll'").run();
+    await expect(
+      write({ action: "defer", keys: [await payrollKey()], until: "2099-12-20" }),
+    ).rejects.toThrow();
+    db.prepare(
+      "update orla_loops set priority='normal', due_at='2020-01-01' where id='payroll'",
+    ).run();
+    await expect(
+      write({ action: "defer", keys: [await payrollKey()], until: "2099-12-20" }),
+    ).rejects.toThrow();
+    db.prepare("update orla_loops set due_at='' where id='payroll'").run();
+
+    // Refuse unsnooze on an item assigned to another owner
+    db.prepare(
+      "update orla_loops set status='watching', owner='Millie', snooze_until='2099-12-20T14:00:00Z' where id='tax'",
+    ).run();
+    const taxRow = readRow("tax")!;
+    const { entries: taxEntries } = await readConnectTriage(async () =>
+      JSON.stringify({
+        loops: [
+          {
+            ...base,
+            id: "loop:tax",
+            at: taxRow.updated_at,
+            owner: "Millie",
+            assignedElsewhere: true,
+            snoozedUntil: "2099-12-20T14:00:00Z",
+          },
+        ],
+        decisions: [],
+        resolved: [],
+      }),
+    );
+    expect(taxEntries[0]!.triage!.answerKey).toBeUndefined();
+    await expect(
+      write({ action: "unsnooze", keys: [taxEntries[0]!.triage!.actionKey!] }),
+    ).rejects.toThrow();
+
+    // Reject damaged dollar amount in answer text.
+    await expect(
+      write({
+        action: "ask",
+        keys: [await payrollKey()],
+        note: "Verify ,870 first",
+        routeTo: "Millie",
+      }),
+    ).rejects.toThrow();
+
+    // Sync held-back items to per-item Connect cleanup rows and park when clear
+    await syncHeldBackQueues(
+      [
+        {
+          id: "connect:held-1",
+          client: "Sample Client",
+          owner: "Orla",
+          reason: "Needs plain wording",
+          detail: "Rewrite without an email address.",
+        },
+      ],
+      run,
+    );
+    expect(readByWorkKind("triage_cleanup_queue")).toHaveLength(1);
+    expect(readByWorkKind("triage_cleanup_queue")[0]).toMatchObject({
+      owner: "Orla",
+      action_owner: "Orla",
+      work_kind: "triage_cleanup_queue",
+      status: "watching",
+    });
+    expect(String(readByWorkKind("triage_cleanup_queue")[0]!.summary)).toContain("Sample Client");
+    // Reassigning a cleanup row updates both owner AND action_owner
+    await syncHeldBackQueues(
+      [
+        {
+          id: "connect:held-1",
+          client: "Sample Client",
+          owner: "Millie",
+          reason: "Needs plain wording",
+          detail: "Rewrite without an email address.",
+        },
+      ],
+      run,
+    );
+    expect(readByWorkKind("triage_cleanup_queue")[0]).toMatchObject({
+      owner: "Millie",
+      action_owner: "Millie",
+      status: "watching",
+    });
+    await syncHeldBackQueues([], run);
+    expect(readByWorkKind("triage_cleanup_queue")[0]).toMatchObject({
+      status: "parked",
+      decision: "not_needed",
+    });
   },
 );
+
+it("holds back damaged amounts, conflicting invoice numbers, repeated answered questions and unreadable questions while expanding shorthand dollars, hiding system tasks, and blocking read-only answerKeys", async () => {
+  const result = await readConnectTriage(async () =>
+    JSON.stringify({
+      loops: [
+        {
+          ...base,
+          id: "loop:clean-shorthand",
+          client: "New Hope, LLC",
+          title: "Reconcile $30k AP Other balance",
+          detail: "Confirm $1.5k adjustment.",
+          owner: "Wanda",
+        },
+        {
+          ...base,
+          id: "loop:readonly-item",
+          client: "Sample Client",
+          title: "Confirm read-only notice",
+          question: "Should we confirm this?",
+          readOnly: true,
+          owner: "Christine",
+          needs: true,
+        },
+        {
+          ...base,
+          id: "loop:damaged",
+          client: "Client A, LLC",
+          title: "Verify payroll ,870 Bill Pay",
+          detail: "Missing digits.",
+          owner: "Millie",
+          needs: false,
+        },
+        {
+          ...base,
+          id: "loop:inv-mismatch",
+          client: "Client A, LLC",
+          title: "Approve invoice 2021081 reply",
+          question: "Should we pay invoice 2021214?",
+          detail: "Source email cites invoice 2021213 only.",
+          owner: "Christine",
+          needs: true,
+        },
+        {
+          ...base,
+          id: "loop:inv-source-conflict",
+          client: "Client A, LLC",
+          title: "Approve invoice 2021081 reply",
+          question: "Should we pay invoice 2021081?",
+          rawSummary: "Summary repeats invoice 2021081.",
+          sourceExcerpts: ["Vendor email: please pay invoice 2021214."],
+          owner: "Christine",
+          needs: true,
+        },
+        {
+          ...base,
+          id: "loop:inv-explained",
+          client: "Client A, LLC",
+          title: "Approve $660 reply (2021213, 2021214)",
+          question: "Should we pay $660 on invoices 2021213 and 2021214?",
+          detail:
+            "Vendor reused an old email subject (2021081) to ask about invoices 2021213 and 2021214.",
+          owner: "Christine",
+          needs: true,
+        },
+        {
+          ...base,
+          id: "loop:repeat",
+          client: "Client B, Inc.",
+          title: "Confirm Dec 11 transfer",
+          question: "Should we post the $60,000 transfer?",
+          detail: "Already answered earlier.",
+          owner: "Christine",
+          needs: true,
+        },
+        {
+          ...base,
+          id: "loop:masked-question-good-title",
+          client: "Client C, LLC",
+          title: "Follow up on $15 check",
+          rawQuestion: "How should we email vendor@example.com?",
+          question: "How should we email vendor@example.com?",
+          detail: "Check detail.",
+          owner: "Christine",
+          needs: true,
+        },
+        {
+          ...base,
+          id: "loop:work-watch-123",
+          client: "SYS",
+          clientCode: "SYS",
+          title: "Mavis · Check com.otis.fix-review-tunnel",
+          detail: "Internal tunnel watch",
+          owner: "Orla",
+          needs: false,
+        },
+        {
+          ...base,
+          id: "loop:done-t3-build",
+          client: "RSQ Internal",
+          title: "Build & review T3 Code release",
+          detail: "Done build",
+          owner: "Orla",
+          needs: false,
+          outcome: "proved_done",
+        },
+        {
+          ...base,
+          id: "loop:inv-with-amounts",
+          client: "Client A, LLC",
+          title: "Approve $660 reply (3011, 3012)",
+          question: "Should we pay $660 on invoices 3011 ($440) and 3012 ($220)?",
+          sourceExcerpts: ["Vendor email: please pay invoices 3011 and 3012."],
+          owner: "Christine",
+          needs: true,
+        },
+        {
+          ...base,
+          id: "loop:recurring-new-period",
+          client: "Client B, Inc.",
+          title: "Approve monthly close",
+          question: "May we send the monthly close package?",
+          due: "2026-12-23T18:00:00Z",
+          owner: "Christine",
+          needs: true,
+        },
+        {
+          ...base,
+          id: "loop:reconcile-hints-orla",
+          client: "RSQ Internal",
+          title: "Verify open Connect items with proof or reply hints",
+          detail: "Internal reconciler queue",
+          owner: "Orla",
+          needs: false,
+        },
+      ],
+      decisions: [
+        {
+          ...base,
+          id: "decision:raw-email",
+          client: "Client A, LLC",
+          title: "How should we reach out to vendor@example.com?",
+          question: "How should we reach out to vendor@example.com?",
+          rawQuestion: "How should we reach out to vendor@example.com?",
+          detail: "Contact vendor@example.com for $15 check.",
+          needs: true,
+        },
+        {
+          ...base,
+          id: "decision:nov-payroll",
+          client: "Client D, LLC",
+          title: "Confirm monthly payroll run?",
+          question: "Confirm monthly payroll run?",
+          due: "",
+          at: "2026-11-15T14:00:00Z",
+          revision: "v-nov",
+          needs: true,
+        },
+        {
+          ...base,
+          id: "decision:dec-payroll",
+          client: "Client D, LLC",
+          title: "Confirm monthly payroll run?",
+          question: "Confirm monthly payroll run?",
+          due: "",
+          at: "2026-12-15T14:00:00Z",
+          revision: "v-dec",
+          needs: true,
+        },
+      ],
+      resolved: [],
+      answeredHistory: [
+        {
+          client: "Client B",
+          question: "Should we post the $60,000 transfer?",
+          due: "2026-12-23",
+        },
+        {
+          client: "Client B",
+          question: "May we send the monthly close package?",
+          due: "2026-11-23",
+        },
+      ],
+    }),
+  );
+  const decoded = decodeSnapshot(result);
+  expect(decoded.entries.map((e) => e.title)).toEqual([
+    "Confirm monthly payroll run?",
+    "Confirm monthly payroll run?",
+    "Reconcile $30,000 AP Other balance",
+    "Confirm read-only notice",
+    "Approve $660 reply (2021213, 2021214)",
+    "Approve $660 reply (3011, 3012)",
+    "Approve monthly close",
+  ]);
+  expect(decoded.entries[2]!.detail).toBe("Confirm $1,500 adjustment.");
+  // Read-only loop must NOT receive actionKey or answerKey
+  expect(decoded.entries[3]!.triage?.actionKey).toBeUndefined();
+  expect(decoded.entries[3]!.triage?.answerKey).toBeUndefined();
+  expect(decoded.heldBack?.map((h) => [h.client, h.reason])).toEqual([
+    ["Client A, LLC", "Needs plain wording"],
+    ["Client A, LLC", "Damaged dollar amount"],
+    ["Client A, LLC", "Invoice numbers disagree"],
+    ["Client A, LLC", "Invoice numbers disagree"],
+    ["Client B, Inc.", "Already answered"],
+    ["Client C, LLC", "Needs plain wording"],
+  ]);
+});

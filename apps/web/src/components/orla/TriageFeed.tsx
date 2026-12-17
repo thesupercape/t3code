@@ -90,6 +90,7 @@ export function TriageFeed({
             project,
             visits,
             answers: primary ? progress?.triageAnswers : undefined,
+            heldBack: primary ? progress?.heldBack : undefined,
             threads,
             writable,
             available: writable.has(environmentId),

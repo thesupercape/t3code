@@ -17,6 +17,7 @@ import {
   EnvironmentId,
   type TriageChange,
   type TriageAnswer,
+  type TriageHeldBack,
   type MessageId,
   type ModelSelection,
   type ServerSettings,
@@ -86,6 +87,19 @@ import {
   triageDay,
   triageProgress,
 } from "./liveTriage";
+import {
+  cleanClientName,
+  formatApproxMinutes,
+  formatDueDay,
+  formatFullDollars,
+  formatShortClockCentral,
+  formatSnoozeReturnLabel,
+  formatSourceTimestamp,
+  kindOrder,
+  shapeDecisionPoint,
+  type DecisionKind,
+  type ShapedDecision,
+} from "./triageFormat";
 import { classifyOrlaRailThread } from "./orlaClientRail.logic";
 
 const State = Schema.Struct({
@@ -158,6 +172,7 @@ export function OrlaTriageCardGate({
 interface Host {
   changeTriage?: ((change: TriageChange) => Promise<string | null>) | undefined;
   answers?: readonly TriageAnswer[] | undefined;
+  heldBack?: readonly TriageHeldBack[] | undefined;
   visits?: Readonly<Record<string, string>> | undefined;
   environmentId: EnvironmentId;
   project: EnvironmentProject | null;
@@ -210,15 +225,37 @@ type Draft = {
 };
 type RankedPoint = Point & {
   rank: ReturnType<typeof rankPoint>;
+  shaped: ShapedDecision;
   worked: number;
   search: string;
+  snoozed: boolean;
   bucket: "Done" | "Waiting" | "Open";
 };
 type RankedBox = TriageBox & {
   open: RankedPoint[];
   waiting: RankedPoint[];
+  snoozed: RankedPoint[];
   settled: RankedPoint[];
   tone: Tone;
+};
+type ReplyBox = {
+  id: string;
+  key: string;
+  point: RankedPoint;
+  mode: "answer" | "ask" | "no" | "yes_date" | "yes_detail" | "answer_date";
+  routeTo: string;
+  note: string;
+  date: string;
+};
+type SentTriageAction = {
+  kind: "answer" | "ask";
+  text: string;
+  routeTo: string;
+  clientName: string;
+  title: string;
+  at: number;
+  delivered: boolean;
+  threadRef: ScopedThreadRef | null;
 };
 type BoardProps = {
   board: Board;
@@ -416,6 +453,7 @@ function prepareBoard(board: Board, host: Host, state: typeof State.Type, now: n
     for (const box of tier.boxes) {
       const open: RankedPoint[] = [];
       const waiting: RankedPoint[] = [];
+      const snoozed: RankedPoint[] = [];
       const settled: RankedPoint[] = [];
       for (const source of box.points) {
         if (
@@ -433,7 +471,10 @@ function prepareBoard(board: Board, host: Host, state: typeof State.Type, now: n
           state.bumps[point.id] ?? 0,
           now,
         );
-        const bucket = rank.settled ? settled : rank.waiting ? waiting : open;
+        const isSnoozed = Boolean(
+          !rank.settled && point.snoozedUntil && Date.parse(point.snoozedUntil) > now,
+        );
+        const bucket = rank.settled ? settled : isSnoozed ? snoozed : rank.waiting ? waiting : open;
         const thread = point.thread;
         const ref = point.link;
         let answer: TriageAnswer | undefined;
@@ -474,14 +515,43 @@ function prepareBoard(board: Board, host: Host, state: typeof State.Type, now: n
           Date.parse(thread?.lastVisitedAt ?? "") || 0,
           Date.parse(ref ? (host.visits?.[scopedThreadKey(ref)] ?? "") : "") || 0,
         );
+        const needsYouRow =
+          !rank.settled &&
+          !rank.waiting &&
+          !isSnoozed &&
+          !point.id.startsWith("dragon:") &&
+          (rank.followUp ||
+            (point.owner === "Christine" && !point.assignedElsewhere) ||
+            (!point.assignedElsewhere &&
+              (point.needs || triageProgress(point).includes("Ready for your check"))));
+        const shaped = shapeDecisionPoint(
+          { ...point, answer },
+          box.clientLabel ?? box.title,
+          rank.due,
+          needsYouRow || isSnoozed,
+          now,
+          rank.followUp,
+        );
         const search = [
           box.title,
           box.section,
           box.clientLabel,
+          shaped.clientName,
+          shaped.title,
+          shaped.amount,
+          shaped.dueText,
+          shaped.waitingFor,
+          shaped.kindLabel,
+          shaped.change,
           point.clientName,
           point.clientCode,
           point.label,
           point.text,
+          point.actionTitle,
+          point.question,
+          point.askedSummary,
+          point.replyText,
+          point.answeredText,
           thread?.title,
           answer?.think ?? point.detail,
           answer?.fix ?? point.fix,
@@ -495,18 +565,33 @@ function prepareBoard(board: Board, host: Host, state: typeof State.Type, now: n
         bucket.push({
           ...point,
           ...(point.source || point.chatOnly
-            ? { text: displayTitle(point), prompt: point.prompt || point.text }
+            ? {
+                text:
+                  needsYouRow || isSnoozed
+                    ? shaped.title
+                    : displayTitle({ ...point, text: formatFullDollars(point.text) }),
+                prompt: point.prompt || point.question || point.text,
+              }
             : {}),
           rank,
+          shaped,
           worked,
           search,
+          snoozed: isSnoozed,
           answer,
           bucket: rank.waiting ? "Waiting" : rank.settled ? "Done" : "Open",
         });
       }
-      if (!open.length && !waiting.length && !settled.length) continue;
+      if (!open.length && !waiting.length && !snoozed.length && !settled.length) continue;
       open.sort((a, b) => comparePriority(a.rank, b.rank));
-      boxes.push({ ...box, open, waiting, settled, tone: open[0]?.rank.tone ?? tier.tone });
+      boxes.push({
+        ...box,
+        open,
+        waiting,
+        snoozed,
+        settled,
+        tone: open[0]?.rank.tone ?? tier.tone,
+      });
     }
   boxes.sort((a, b) =>
     a.open[0] && b.open[0]
@@ -524,7 +609,7 @@ function filterPoints(
   const terms = filter.query.toLowerCase().trim().split(/\s+/);
   const results = boxes.flatMap((box) => {
     if (filter.company && filter.company !== (box.clientLabel ?? box.title)) return [];
-    return [...box.open, ...box.waiting, ...box.settled]
+    return [...box.open, ...box.snoozed, ...box.waiting, ...box.settled]
       .filter(
         (point) =>
           (filter.status === "All" || filter.status === point.bucket) &&
@@ -662,6 +747,12 @@ function ReviewLink({ host }: { host: Host }) {
   );
 }
 
+const kindTint: Record<DecisionKind, string> = {
+  approve: "border border-emerald-500/35 bg-emerald-500/15 text-emerald-900 dark:text-emerald-200",
+  answer: "border border-sky-500/35 bg-sky-500/15 text-sky-900 dark:text-sky-200",
+  review: "border border-amber-500/40 bg-amber-500/15 text-amber-900 dark:text-amber-200",
+};
+
 function PointReview({
   point,
   host,
@@ -686,33 +777,50 @@ function PointReview({
     point.facts?.map(answerText).find(Boolean) ??
     point.text;
   const when = Date.parse(point.settledAt ?? "");
+  const sourceTime = formatSourceTimestamp(point.sourceAt);
+  const sourceHeader =
+    point.sourceLabel || sourceTime
+      ? [point.sourceLabel || "Source", sourceTime].filter(Boolean).join(" · ")
+      : "";
+  const isDragonReview = point.id.startsWith("dragon:");
   if (!fields.length)
     return (
-      <div className="my-2 grid gap-1 rounded-lg bg-muted/40 p-3">
+      <div className="my-2 grid gap-1.5 rounded-lg bg-muted/40 p-3">
         <strong>
           {boundary}
           {point.done && Number.isFinite(when) ? " · " + dueLabel.format(when) + " CT" : ""}
         </strong>
+        {sourceHeader && <p className="text-xs text-muted-foreground">Source: {sourceHeader}</p>}
         <p>{summary.length > 200 ? summary.slice(0, 196).replace(/\s+\S*$/, "") + "…" : summary}</p>
         {update && update !== summary && (
           <p>
             <strong>Latest update</strong> · {update}
           </p>
         )}
-        {!point.link && point.review && <ReviewLink host={host} />}
+        {!point.link && isDragonReview && <ReviewLink host={host} />}
+        {!point.link &&
+          !isDragonReview &&
+          point.source &&
+          !answerText(point.detail) &&
+          !point.facts?.map(answerText).find(Boolean) && (
+            <ReviewOpenItemsConnectLink variant="rail" />
+          )}
       </div>
     );
   return (
     <div className="my-2 grid min-w-0 gap-3 rounded-lg bg-white p-3 text-sm text-triage-ink dark:bg-triage-ink dark:text-triage-paper">
-      <span
-        className={cn(
-          pill,
-          "w-fit",
-          point.done ? green : boundary === "Ready for your OK" ? tint.amber : tint.blue,
-        )}
-      >
-        {boundary}
-      </span>
+      <div className="flex flex-wrap items-center gap-2">
+        <span
+          className={cn(
+            pill,
+            "w-fit",
+            point.done ? green : boundary === "Ready for your OK" ? tint.amber : tint.blue,
+          )}
+        >
+          {boundary}
+        </span>
+        {sourceHeader && <span className="text-xs opacity-80">Source: {sourceHeader}</span>}
+      </div>
       <dl className="grid min-w-0 gap-3">
         {fields.map(({ label, value, icon: Icon, color, accent }) => (
           <div
@@ -727,21 +835,16 @@ function PointReview({
           </div>
         ))}
       </dl>
-      {point.review && <ReviewLink host={host} />}
-      {(point.review || boundary === "Ready for your OK") && (
+      {isDragonReview && <ReviewLink host={host} />}
+      {(isDragonReview || boundary === "Ready for your OK") && (
         <p className="text-xs">
-          Checking closes the Connect follow-up. Give approval in the original request.
+          Goes to {point.shaped.routeTo}. Nothing moves money or emails a client on its own.
         </p>
       )}
     </div>
   );
 }
 
-const calendarLabel = new Intl.DateTimeFormat("en-US", {
-  timeZone: "America/Chicago",
-  month: "short",
-  day: "numeric",
-});
 const dueLabel = new Intl.DateTimeFormat("en-US", {
   timeZone: "America/Chicago",
   month: "short",
@@ -772,6 +875,7 @@ export function OrlaTriageCard({
     Schema.Boolean,
   );
   const [draft, setDraft] = useState<Draft | null>(null);
+  const [replyBox, setReplyBox] = useState<ReplyBox | null>(null);
   const [changing, setChanging] = useState(false);
   const [hold, setHold] = useState<{ key: string; who: "Client" | "Vendor"; date: string } | null>(
     null,
@@ -782,6 +886,13 @@ export function OrlaTriageCard({
   const scroll = useTriageScroll(live ? viewKey : undefined);
   const [details, setDetails] = useTriageValue<string | null>(viewKey + ":details", null);
   const [cards, setCards] = useTriageValue<Record<string, boolean>>(viewKey + ":cards", {});
+  const [openLanes, setOpenLanes] = useTriageValue<Record<string, boolean>>(viewKey + ":lanes", {});
+  const [digestOpen, setDigestOpen] = useTriageValue<boolean>(viewKey + ":digest", false);
+  const [heldOpen, setHeldOpen] = useTriageValue<boolean>(viewKey + ":held", false);
+  const [sentLog, setSentLog] = useTriageValue<Record<string, SentTriageAction>>(
+    viewKey + ":sent",
+    {},
+  );
   const [more, setMore] = useTriageValue<readonly string[]>(viewKey + ":more", []);
   const { boxes, threads, savedChat } = prepareBoard(board, host, state, now);
   const [filter, updateFilter] = useTriageValue(viewKey + ":search", initialFilter);
@@ -815,10 +926,36 @@ export function OrlaTriageCard({
   const done = boxes.flatMap((b) => b.settled);
   const total = boxes.reduce((n, b) => n + b.open.length + b.waiting.length + b.settled.length, 0);
   const waiting = boxes.reduce((n, b) => n + b.waiting.length, 0);
-  const settledToday = done.filter((p) => {
-    const at = p.done ? Date.parse(p.settledAt ?? "") : state.marks[p.id]?.at;
-    return at && Number.isFinite(at) && triageDay(at) === triageDay(now);
-  }).length;
+  const doneTodayAll = boxes.flatMap((box) =>
+    box.settled
+      .filter((p) => {
+        const at = p.done ? Date.parse(p.settledAt ?? "") : state.marks[p.id]?.at;
+        return at && Number.isFinite(at) && triageDay(at) === triageDay(now);
+      })
+      .map((point) => ({ box, point })),
+  );
+  // Count only verified completed work in the evening digest, never answered decisions, review receipts, or dismissals.
+  const digestItems = doneTodayAll.filter(
+    ({ point }) =>
+      !point.id.startsWith("review:") &&
+      (point.outcome === "proved_done" || (point.done && !point.outcome)),
+  );
+  const digestClients = new Map<
+    string,
+    { name: string; items: { box: RankedBox; point: RankedPoint }[] }
+  >();
+  for (const entry of digestItems) {
+    const label = cleanClientName(
+      entry.point.clientName || entry.box.clientLabel || entry.box.title,
+    );
+    const group = digestClients.get(label) ?? { name: label, items: [] };
+    group.items.push(entry);
+    digestClients.set(label, group);
+  }
+  const digestGroups = [...digestClients.values()].sort(
+    (a, b) => b.items.length - a.items.length || a.name.localeCompare(b.name),
+  );
+  const settledToday = doneTodayAll.length;
   function togglePoint(point: RankedPoint, at: number) {
     const show = details !== point.id;
     setDetails(show ? point.id : null);
@@ -835,8 +972,68 @@ export function OrlaTriageCard({
     if (item && live) setDetails(item.id);
     void navigate({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(ref) });
   }
-  async function changeConnect(change: TriageChange) {
-    if (!host.changeTriage) return;
+  async function dispatchAgentNote(
+    point: RankedPoint,
+    kind: "answer" | "ask" | "undo",
+    text: string,
+    routeTo: string,
+    overrideRef?: ScopedThreadRef | null,
+  ): Promise<{ delivered: boolean; threadRef: ScopedThreadRef | null }> {
+    const linked = overrideRef
+      ? threads.get(scopedThreadKey(overrideRef))
+      : point.link
+        ? (threads.get(scopedThreadKey(point.link)) ?? point.thread)
+        : undefined;
+    const orlaThread =
+      threads.get(
+        scopedThreadKey(scopeThreadRef(host.environmentId, ThreadId.make(ORLA_THREAD_ID))),
+      ) ??
+      host.threads?.find((t) => t.id === ORLA_THREAD_ID && t.environmentId === host.environmentId);
+    const target =
+      linked && canWrite(host, linked.environmentId)
+        ? linked
+        : orlaThread && canWrite(host, orlaThread.environmentId)
+          ? orlaThread
+          : undefined;
+    if (!target) return { delivered: false, threadRef: null };
+    const ref = scopeThreadRef(target.environmentId, target.id);
+    const body =
+      kind === "undo"
+        ? `Undo from Christine (for ${routeTo}): disregard the previous triage update for ${point.shaped.clientName} ("${point.text}"). The item has been restored in Connect.`
+        : kind === "ask"
+          ? `Triage question from Christine (for ${routeTo}) about ${point.shaped.clientName} ("${point.text}"): ${text}\nKeep this item on her Needs you list and reply in Connect with "Triage reply (${routeTo} at <time>): ..." or in this chat.`
+          : `Triage answer from Christine (for ${routeTo}) on ${point.shaped.clientName} ("${point.text}"): ${text}\nSaved in Connect. Act on this and update Connect with proof when done. Never move money or email a client without her explicit approval.`;
+    try {
+      const result = await host.startTurn({
+        environmentId: target.environmentId,
+        input: {
+          threadId: target.id,
+          message: {
+            messageId: newMessageId(),
+            role: "user",
+            text: body,
+            attachments: [],
+          },
+          runtimeMode: target.runtimeMode,
+          interactionMode: target.interactionMode,
+          dispatchMode: target.runtime?.activeRunId ? "queue" : "auto",
+        },
+      });
+      return {
+        delivered: result._tag === "Success",
+        threadRef: result._tag === "Success" ? ref : null,
+      };
+    } catch {
+      return { delivered: false, threadRef: null };
+    }
+  }
+
+  async function changeConnect(
+    change: TriageChange,
+    targetPoint?: RankedPoint,
+    at = now,
+  ): Promise<boolean> {
+    if (!host.changeTriage) return false;
     setChanging(true);
     let token: string | null;
     try {
@@ -844,25 +1041,91 @@ export function OrlaTriageCard({
     } catch {
       token = null;
     }
-    setChanging(false);
     if (!token) {
+      setChanging(false);
       toastManager.add({
         type: "error",
         title: "Couldn’t confirm the change. Refresh and check Connect.",
       });
-      return;
+      return false;
     }
+    let delivery: { delivered: boolean; threadRef: ScopedThreadRef | null } = {
+      delivered: false,
+      threadRef: null,
+    };
+    const routeTo =
+      change.action === "answer" || change.action === "ask"
+        ? change.routeTo || targetPoint?.shaped.routeTo || "Orla"
+        : "Orla";
+    const summaryText =
+      change.action === "answer"
+        ? change.note?.trim()
+          ? `${change.reply}: ${change.note.trim()}`
+          : change.reply
+        : change.action === "ask"
+          ? change.note.trim()
+          : "";
+    if (targetPoint && (change.action === "answer" || change.action === "ask")) {
+      delivery = await dispatchAgentNote(targetPoint, change.action, summaryText, routeTo);
+      setSentLog((prev) => ({
+        ...prev,
+        [targetPoint.id]: {
+          kind: change.action,
+          text: summaryText,
+          routeTo,
+          clientName: targetPoint.shaped.clientName,
+          title: targetPoint.text,
+          at,
+          delivered: delivery.delivered,
+          threadRef: delivery.threadRef,
+        },
+      }));
+    }
+    setChanging(false);
     if (change.action !== "undo") {
       setHold(null);
       setBulk(null);
-      recordCheck(
-        change.action === "settle" ? "Closed in Connect" : "Waiting updated in Connect",
-        () => {
-          void changeConnect({ action: "undo", token });
-          return true;
-        },
-      );
+      setReplyBox(null);
+      const clock = formatShortClockCentral(at);
+      const snoozeReturn = change.action === "defer" ? formatSnoozeReturnLabel(change.until) : "";
+      const label =
+        change.action === "settle"
+          ? "Closed in Connect"
+          : change.action === "answer"
+            ? delivery.delivered
+              ? `Sent to ${routeTo} at ${clock}`
+              : `Queued for ${routeTo} at ${clock}`
+            : change.action === "defer"
+              ? `Snoozed · Back on your list ${snoozeReturn}`
+              : change.action === "unsnooze"
+                ? "Returned to Needs you"
+                : change.action === "ask"
+                  ? delivery.delivered
+                    ? `Asked ${routeTo} at ${clock} · waiting for a reply`
+                    : `Question queued for ${routeTo} at ${clock}`
+                  : "Waiting updated in Connect";
+      const undoPoint = targetPoint;
+      const undoThreadRef = delivery.threadRef;
+      const undoRoute = routeTo;
+      recordCheck(label, () => {
+        void (async () => {
+          const restored = await changeConnect({ action: "undo", token });
+          if (!restored) return;
+          if (undoPoint && (change.action === "answer" || change.action === "ask")) {
+            setSentLog((prev) => {
+              const next = { ...prev };
+              delete next[undoPoint.id];
+              return next;
+            });
+            if (undoThreadRef) {
+              void dispatchAgentNote(undoPoint, "undo", summaryText, undoRoute, undoThreadRef);
+            }
+          }
+        })();
+        return true;
+      });
     }
+    return true;
   }
   function mark(
     points: readonly RankedPoint[],
@@ -1323,12 +1586,575 @@ export function OrlaTriageCard({
     );
   }
 
-  function row(box: RankedBox, point: RankedPoint) {
+  function submitReplyBox() {
+    if (!replyBox || changing || !host.changeTriage) return;
+    const note = replyBox.note.trim();
+    const dateLabel = replyBox.date ? formatDueDay(replyBox.date).replace(/^Due /, "") : "";
+    if (replyBox.mode === "no") {
+      void changeConnect(
+        {
+          action: "answer",
+          keys: [replyBox.key],
+          reply: "No",
+          ...(note ? { note } : {}),
+          routeTo: replyBox.routeTo,
+        },
+        replyBox.point,
+      );
+      return;
+    }
+    if (replyBox.mode === "yes_date") {
+      if (!dateLabel && !note) return;
+      const reply = dateLabel ? `Yes, payment date ${dateLabel}` : "Yes";
+      void changeConnect(
+        {
+          action: "answer",
+          keys: [replyBox.key],
+          reply,
+          ...(note ? { note } : {}),
+          routeTo: replyBox.routeTo,
+        },
+        replyBox.point,
+      );
+      return;
+    }
+    if (replyBox.mode === "yes_detail") {
+      if (!note) return;
+      void changeConnect(
+        {
+          action: "answer",
+          keys: [replyBox.key],
+          reply: "Yes",
+          note,
+          routeTo: replyBox.routeTo,
+        },
+        replyBox.point,
+      );
+      return;
+    }
+    if (replyBox.mode === "answer_date") {
+      if (!dateLabel && !note) return;
+      const reply = dateLabel ? `Payment date ${dateLabel}` : note;
+      void changeConnect(
+        {
+          action: "answer",
+          keys: [replyBox.key],
+          reply,
+          ...(dateLabel && note ? { note } : {}),
+          routeTo: replyBox.routeTo,
+        },
+        replyBox.point,
+      );
+      return;
+    }
+    if (!note) return;
+    if (replyBox.mode === "answer") {
+      void changeConnect(
+        {
+          action: "answer",
+          keys: [replyBox.key],
+          reply: note,
+          routeTo: replyBox.routeTo,
+        },
+        replyBox.point,
+      );
+    } else {
+      void changeConnect(
+        {
+          action: "ask",
+          keys: [replyBox.key],
+          note,
+          routeTo: replyBox.routeTo,
+        },
+        replyBox.point,
+      );
+    }
+  }
+
+  function row(box: RankedBox, point: RankedPoint, lane = "") {
     const expanded = details === point.id;
     const finished = point.bucket === "Done";
     const fields = expanded ? reviewFields(point) : [];
     const askOnly = expanded && !fields.length && point.link && draft?.key !== point.id;
     const name = [point.label, point.text].filter(Boolean).join(" · ");
+    const decisionCard =
+      live &&
+      (lane === "Needs you" || lane === "Do first") &&
+      !finished &&
+      !point.rank.settled &&
+      !point.snoozed &&
+      !point.id.startsWith("dragon:");
+    const { shaped } = point;
+    const writeKey = point.answerKey || point.actionKey;
+    const deferKey = point.actionKey;
+    const canAnswer = Boolean(writeKey && host.changeTriage);
+    const canDefer = Boolean(deferKey && host.changeTriage && shaped.canSnooze);
+    const activeReply = replyBox?.id === point.id ? replyBox : null;
+    const localAction = sentLog[point.id];
+    const askedOwner = point.askedOwner || (localAction?.kind === "ask" ? localAction.routeTo : "");
+    const askedTime =
+      point.askedAt || (localAction?.kind === "ask" ? formatShortClockCentral(localAction.at) : "");
+    const askedText = point.askedSummary || (localAction?.kind === "ask" ? localAction.text : "");
+    const shownReply = point.replyText || "";
+
+    if (decisionCard) {
+      const factParts = [
+        { slot: "client", value: shaped.clientName },
+        { slot: "amount", value: shaped.amount },
+        { slot: "due", value: shaped.dueText },
+        { slot: "waiting", value: shaped.waitingFor },
+      ].filter((part) => Boolean(part.value));
+      const { consequences } = shaped;
+      const dueTint =
+        shaped.dueUrgency === "red"
+          ? tint.red
+          : shaped.dueUrgency === "amber"
+            ? tint.amber
+            : tint.neutral;
+      const replyCanSubmit =
+        activeReply &&
+        (activeReply.mode === "no"
+          ? true
+          : activeReply.mode === "yes_date" || activeReply.mode === "answer_date"
+            ? Boolean(activeReply.date || activeReply.note.trim())
+            : Boolean(activeReply.note.trim()));
+      return (
+        <div
+          key={point.id}
+          data-triage-item={point.id}
+          data-decision-kind={shaped.kind}
+          data-urgent={shaped.urgent ? "true" : undefined}
+          className="min-w-0 border-t border-border/60 py-2.5"
+        >
+          <div className="flex min-w-0 flex-wrap items-start justify-between gap-2">
+            <button
+              type="button"
+              aria-expanded={expanded}
+              onClick={() => togglePoint(point, Date.now())}
+              className="min-w-0 flex-1 basis-56 cursor-pointer text-left font-semibold leading-snug text-foreground hover:underline"
+            >
+              {point.text}
+            </button>
+            <div className="flex shrink-0 items-center gap-1.5">
+              {shaped.urgent && <span className={cn(pill, tint.red)}>Urgent</span>}
+              <span className={cn(pill, kindTint[shaped.kind])}>{shaped.kindLabel}</span>
+              <span className="text-xs font-medium tabular-nums text-muted-foreground">
+                {shaped.minutes} min
+              </span>
+            </div>
+          </div>
+          <div className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-muted-foreground">
+            {factParts.map((part, idx) => (
+              <span key={part.slot} className="inline-flex items-center gap-1.5">
+                {idx > 0 && <span aria-hidden>·</span>}
+                <span
+                  className={cn(
+                    part.slot === "amount" && "font-semibold tabular-nums text-foreground",
+                    part.slot === "due" && cn(pill, dueTint, "px-1.5 py-0 font-semibold"),
+                  )}
+                >
+                  {part.value}
+                </span>
+              </span>
+            ))}
+            {shaped.change && (
+              <span className={cn(pill, "bg-orla/15 text-orla-ink")}>{shaped.change}</span>
+            )}
+          </div>
+          <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+            {consequences.yesEffect ? (
+              <>
+                <strong className="text-foreground">Yes:</strong> {consequences.yesEffect}
+                {consequences.noEffect && (
+                  <>
+                    {" "}
+                    <strong className="text-foreground">No:</strong> {consequences.noEffect}
+                  </>
+                )}
+              </>
+            ) : (
+              consequences.defaultNote
+            )}
+            {consequences.snoozeNote && <> {consequences.snoozeNote}</>}
+          </p>
+          {askedText && (
+            <div className="mt-1.5 rounded-md border border-primary/25 bg-primary/5 px-2.5 py-1.5 text-xs">
+              <div className="font-medium text-foreground">
+                You asked {askedOwner || shaped.routeTo}
+                {askedTime ? ` at ${askedTime}` : ""}, waiting for a reply:{" "}
+                <span className="font-normal text-muted-foreground">{askedText}</span>
+              </div>
+              {shownReply && (
+                <div className="mt-1 font-medium text-success">
+                  {askedOwner || shaped.routeTo} replied:{" "}
+                  <span className="font-normal text-foreground">{shownReply}</span>
+                </div>
+              )}
+            </div>
+          )}
+          <div className="mt-2 flex min-w-0 flex-wrap items-center gap-1.5">
+            {consequences.mode === "yes_no" && (
+              <>
+                <Button
+                  size="xs"
+                  variant="default"
+                  disabled={changing || !canAnswer}
+                  onClick={() =>
+                    writeKey &&
+                    void changeConnect(
+                      {
+                        action: "answer",
+                        keys: [writeKey],
+                        reply: "Yes",
+                        routeTo: shaped.routeTo,
+                      },
+                      point,
+                    )
+                  }
+                >
+                  Yes
+                </Button>
+                <Button
+                  size="xs"
+                  variant="outline"
+                  disabled={changing || !canAnswer}
+                  onClick={() =>
+                    writeKey &&
+                    setReplyBox({
+                      id: point.id,
+                      key: writeKey,
+                      point,
+                      mode: "no",
+                      routeTo: shaped.routeTo,
+                      note: activeReply?.id === point.id ? activeReply.note : "",
+                      date: "",
+                    })
+                  }
+                >
+                  No
+                </Button>
+              </>
+            )}
+            {consequences.mode === "self_task" && (
+              <Button
+                size="xs"
+                variant="default"
+                disabled={changing || !canAnswer}
+                onClick={() =>
+                  writeKey &&
+                  void changeConnect(
+                    {
+                      action: "answer",
+                      keys: [writeKey],
+                      reply: "Done, I did it",
+                      routeTo: shaped.routeTo,
+                    },
+                    point,
+                  )
+                }
+              >
+                Done, I did it
+              </Button>
+            )}
+            {consequences.mode === "yes_no_date" && (
+              <>
+                <Button
+                  size="xs"
+                  variant="default"
+                  disabled={changing || !canAnswer}
+                  onClick={() =>
+                    writeKey &&
+                    setReplyBox({
+                      id: point.id,
+                      key: writeKey,
+                      point,
+                      mode: "yes_date",
+                      routeTo: shaped.routeTo,
+                      note: activeReply?.id === point.id ? activeReply.note : "",
+                      date: activeReply?.id === point.id ? activeReply.date : "",
+                    })
+                  }
+                >
+                  Yes + payment date
+                </Button>
+                <Button
+                  size="xs"
+                  variant="outline"
+                  disabled={changing || !canAnswer}
+                  onClick={() =>
+                    writeKey &&
+                    setReplyBox({
+                      id: point.id,
+                      key: writeKey,
+                      point,
+                      mode: "no",
+                      routeTo: shaped.routeTo,
+                      note: activeReply?.id === point.id ? activeReply.note : "",
+                      date: "",
+                    })
+                  }
+                >
+                  No
+                </Button>
+              </>
+            )}
+            {consequences.mode === "yes_no_detail" && (
+              <>
+                <Button
+                  size="xs"
+                  variant="default"
+                  disabled={changing || !canAnswer}
+                  onClick={() =>
+                    writeKey &&
+                    setReplyBox({
+                      id: point.id,
+                      key: writeKey,
+                      point,
+                      mode: "yes_detail",
+                      routeTo: shaped.routeTo,
+                      note: activeReply?.id === point.id ? activeReply.note : "",
+                      date: "",
+                    })
+                  }
+                >
+                  Yes + details
+                </Button>
+                <Button
+                  size="xs"
+                  variant="outline"
+                  disabled={changing || !canAnswer}
+                  onClick={() =>
+                    writeKey &&
+                    setReplyBox({
+                      id: point.id,
+                      key: writeKey,
+                      point,
+                      mode: "no",
+                      routeTo: shaped.routeTo,
+                      note: activeReply?.id === point.id ? activeReply.note : "",
+                      date: "",
+                    })
+                  }
+                >
+                  No
+                </Button>
+              </>
+            )}
+            {consequences.mode === "choice" &&
+              consequences.choices.map((choice) => (
+                <Button
+                  key={choice}
+                  size="xs"
+                  variant="default"
+                  disabled={changing || !canAnswer}
+                  onClick={() =>
+                    writeKey &&
+                    void changeConnect(
+                      {
+                        action: "answer",
+                        keys: [writeKey],
+                        reply: choice,
+                        routeTo: shaped.routeTo,
+                      },
+                      point,
+                    )
+                  }
+                >
+                  {choice}
+                </Button>
+              ))}
+            {(consequences.mode === "reply" || consequences.mode === "reply_date") && (
+              <Button
+                size="xs"
+                variant="default"
+                disabled={changing || !canAnswer}
+                onClick={() =>
+                  writeKey &&
+                  setReplyBox({
+                    id: point.id,
+                    key: writeKey,
+                    point,
+                    mode: consequences.mode === "reply_date" ? "answer_date" : "answer",
+                    routeTo: shaped.routeTo,
+                    note: activeReply?.id === point.id ? activeReply.note : "",
+                    date: activeReply?.id === point.id ? activeReply.date : "",
+                  })
+                }
+              >
+                Answer
+              </Button>
+            )}
+            {canDefer && (
+              <Button
+                size="xs"
+                variant="outline"
+                title={`Back on your list ${shaped.snoozeReturnLabel}`}
+                disabled={changing}
+                onClick={() =>
+                  deferKey &&
+                  void changeConnect(
+                    {
+                      action: "defer",
+                      keys: [deferKey],
+                      until: shaped.snoozeUntilDate,
+                    },
+                    point,
+                  )
+                }
+              >
+                Not now
+              </Button>
+            )}
+            <Button
+              size="xs"
+              variant="ghost"
+              disabled={changing || (!canAnswer && !point.link && !box.project)}
+              onClick={() => {
+                if (writeKey && host.changeTriage) {
+                  setReplyBox({
+                    id: point.id,
+                    key: writeKey,
+                    point,
+                    mode: "ask",
+                    routeTo: shaped.routeTo,
+                    note: activeReply?.id === point.id ? activeReply.note : "",
+                    date: "",
+                  });
+                } else if (point.link) {
+                  begin(box, point, point.link);
+                } else {
+                  begin(box, point);
+                }
+              }}
+            >
+              Ask a question
+            </Button>
+            <Button
+              size="xs"
+              variant="ghost-muted"
+              className="ml-auto"
+              aria-expanded={expanded}
+              onClick={() => togglePoint(point, Date.now())}
+            >
+              Background
+              <ChevronRightIcon
+                className={cn("size-3.5 text-muted-foreground", expanded && "rotate-90")}
+                aria-hidden
+              />
+            </Button>
+          </div>
+          {activeReply && (
+            <div className="mt-2 grid min-w-0 gap-2 rounded-lg border border-primary/30 bg-background p-2.5">
+              <label className="text-xs font-medium text-foreground">
+                {activeReply.mode === "no"
+                  ? `Say No to ${activeReply.routeTo} (optional reason)`
+                  : activeReply.mode === "yes_date"
+                    ? `Yes + payment date for ${activeReply.routeTo}`
+                    : activeReply.mode === "yes_detail"
+                      ? `Yes + details for ${activeReply.routeTo}`
+                      : activeReply.mode === "answer_date"
+                        ? `Payment date or timing for ${activeReply.routeTo}`
+                        : activeReply.mode === "answer"
+                          ? `Your answer for ${activeReply.routeTo}`
+                          : `Question for ${activeReply.routeTo} (item stays on your list)`}
+              </label>
+              {(activeReply.mode === "yes_date" || activeReply.mode === "answer_date") && (
+                <label className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                  Payment date
+                  <input
+                    type="date"
+                    aria-label="Payment date"
+                    min={triageDay(now)}
+                    value={activeReply.date}
+                    disabled={changing}
+                    className="rounded-md border border-input bg-card px-2 py-1 text-sm text-foreground"
+                    onChange={(e) => setReplyBox({ ...activeReply, date: e.target.value })}
+                  />
+                </label>
+              )}
+              <Textarea
+                autoFocus={activeReply.mode !== "yes_date" && activeReply.mode !== "answer_date"}
+                size="sm"
+                aria-label={
+                  activeReply.mode === "no"
+                    ? `Optional reason for saying No to ${activeReply.routeTo}`
+                    : activeReply.mode === "ask"
+                      ? `Ask a question for ${activeReply.routeTo}`
+                      : `Your answer for ${activeReply.routeTo}`
+                }
+                placeholder={
+                  activeReply.mode === "no"
+                    ? "Optional short reason (or click Send No right away)…"
+                    : activeReply.mode === "yes_date" || activeReply.mode === "answer_date"
+                      ? "Optional note (or type timing if no exact date)…"
+                      : activeReply.mode === "yes_detail"
+                        ? "Add the missing detail…"
+                        : activeReply.mode === "answer"
+                          ? "Type a short answer…"
+                          : "Type a short question…"
+                }
+                value={activeReply.note}
+                disabled={changing}
+                onChange={(e) => setReplyBox({ ...activeReply, note: e.target.value })}
+                onKeyDown={(e) => {
+                  if (e.key === "Escape" && !e.nativeEvent.isComposing) {
+                    e.stopPropagation();
+                    setReplyBox(null);
+                  } else if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    submitReplyBox();
+                  }
+                }}
+              />
+              <div className="flex flex-wrap items-center justify-end gap-1.5">
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  disabled={changing}
+                  onClick={() => setReplyBox(null)}
+                >
+                  Cancel
+                </Button>
+                <Button size="xs" disabled={changing || !replyCanSubmit} onClick={submitReplyBox}>
+                  {activeReply.mode === "no"
+                    ? "Send No"
+                    : activeReply.mode === "ask"
+                      ? "Send question"
+                      : "Send answer"}
+                </Button>
+              </div>
+            </div>
+          )}
+          {expanded && (
+            <div className="mt-2 grid min-w-0 gap-2">
+              <PointReview point={point} host={host} fields={fields} />
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/60 bg-muted/20 px-2.5 py-1.5 text-xs">
+                {point.actionKey && (
+                  <label className="flex cursor-pointer items-center gap-2 font-medium text-muted-foreground">
+                    <input
+                      className="size-4 shrink-0 cursor-pointer accent-success"
+                      type="checkbox"
+                      aria-label={name}
+                      disabled={changing || !host.changeTriage}
+                      checked={point.rank.settled}
+                      onChange={(e) =>
+                        mark([point], e.target.checked ? "settled" : "open", Date.now())
+                      }
+                    />
+                    Not needed
+                  </label>
+                )}
+                {controls(box, point)}
+              </div>
+              {editor(box, point, askOnly && point.link ? point.link : undefined)}
+            </div>
+          )}
+          {!expanded && editor(box, point)}
+        </div>
+      );
+    }
+
     return (
       <div
         key={point.id}
@@ -1385,7 +2211,10 @@ export function OrlaTriageCard({
           )}
         </div>
         {!point.rank.settled && (
-          <div className="flex flex-wrap gap-1 pl-6 text-xs">
+          <div className="flex flex-wrap items-center gap-1.5 pl-6 text-xs text-muted-foreground">
+            {shaped.amount && (
+              <span className="font-semibold tabular-nums text-foreground">{shaped.amount}</span>
+            )}
             {point.thread &&
               !point.chatOnly &&
               !systemNote(point.thread.title) &&
@@ -1398,7 +2227,7 @@ export function OrlaTriageCard({
                 {point.rank.followUp ? "Follow up · " : "Waiting on "}
                 {point.waitingOn || "Client"}
                 {point.remind
-                  ? " · Follow up " + calendarLabel.format(Date.parse(point.remind + "T12:00:00Z"))
+                  ? " · Follow up " + formatDueDay(point.remind).replace(/^Due /, "")
                   : point.due
                     ? ""
                     : " · No reminder set"}
@@ -1408,16 +2237,14 @@ export function OrlaTriageCard({
             {point.owner && point.owner !== "Client contact" && point.owner !== "Christine" && (
               <span>{point.owner}</span>
             )}
+            {shaped.change && (
+              <span className={cn(pill, "bg-orla/15 text-orla-ink")}>{shaped.change}</span>
+            )}
             {Number.isFinite(point.rank.due) && (
               <span className={cn(pill, tint[point.rank.tone])}>
-                {/\bdue\s+(?:on\s+)?(?:\d|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+\d)/i.test(
-                  point.text,
-                )
-                  ? "Task due"
-                  : "Due"}{" "}
                 {point.due?.length === 10
-                  ? calendarLabel.format(point.rank.due)
-                  : dueLabel.format(point.rank.due) + " CT"}
+                  ? formatDueDay(point.due, point.rank.due)
+                  : "Due " + dueLabel.format(point.rank.due) + " CT"}
               </span>
             )}
           </div>
@@ -1451,9 +2278,17 @@ export function OrlaTriageCard({
   function renderBox(box: RankedBox, lane = "", expanded = true) {
     const panel = JSON.stringify([lane, box.id]);
     const show =
-      (cards[panel] ?? expanded) || box.open.some((p) => p.id === details || p.id === draft?.key);
+      (cards[panel] ?? expanded) ||
+      box.open.some((p) => p.id === details || p.id === draft?.key || p.id === replyBox?.id);
     const entire = boxes.find((b) => b.id === box.id) ?? box;
-    const { open: remaining, settled, waiting: held } = box;
+    const isNeedsLane = live && (lane === "Needs you" || lane === "Do first");
+    const compareUrgencyFirst = (a: RankedPoint, b: RankedPoint) =>
+      Number(b.shaped.urgent) - Number(a.shaped.urgent) ||
+      a.rank.due - b.rank.due ||
+      kindOrder(a.shaped.kind) - kindOrder(b.shaped.kind) ||
+      comparePriority(a.rank, b.rank);
+    const remaining = isNeedsLane ? [...box.open].sort(compareUrgencyFirst) : box.open;
+    const { settled, waiting: held } = box;
     const all = [...remaining, ...held, ...settled];
     const keys = [...entire.open, ...entire.waiting]
       .flatMap((p) => (p.actionKey ? [p.actionKey] : []))
@@ -1467,8 +2302,35 @@ export function OrlaTriageCard({
     const visible = showAll
       ? remaining
       : remaining.filter(
-          (p, index) => index < (compact ? 3 : 5) || p.id === draft?.key || p.id === details,
+          (p, index) =>
+            index < (compact ? 3 : 5) ||
+            p.id === draft?.key ||
+            p.id === details ||
+            p.id === replyBox?.id,
         );
+    const clientDisplay = live ? cleanClientName(box.clientLabel ?? box.title) : box.title;
+    const clientMinutes = isNeedsLane ? remaining.reduce((sum, p) => sum + p.shaped.minutes, 0) : 0;
+    const visibleKinds = new Set(visible.map((p) => p.shaped.kind));
+    const hasMixedDue =
+      visible.some((p) => Number.isFinite(p.rank.due)) &&
+      visible.some((p) => !Number.isFinite(p.rank.due));
+    const showKindHeaders =
+      isNeedsLane &&
+      visibleKinds.size > 1 &&
+      !hasMixedDue &&
+      visible.every((p) => !p.shaped.urgent);
+    const cardHasUrgent = remaining.some((p) => p.shaped.urgent);
+    const cardClass = live
+      ? cardHasUrgent
+        ? "border-destructive/50 border-l-4 border-l-destructive bg-destructive/[0.03]"
+        : allDone
+          ? "border-success/40"
+          : "border-border/80"
+      : remaining.length
+        ? cn("border-l-4", border[box.tone])
+        : allDone
+          ? "border-l-4 border-success/40"
+          : "border-l-4 border-muted-foreground/30";
     function tray(id: string, label: string, items: RankedPoint[]) {
       if (!items.length) return null;
       const expanded = state.expanded.includes(id);
@@ -1483,7 +2345,7 @@ export function OrlaTriageCard({
             <ChevronRightIcon className={cn(expanded && "rotate-90")} aria-hidden />
             {label + " (" + items.length + ")"}
           </Button>
-          {expanded && items.map((p) => row(box, p))}
+          {expanded && items.map((p) => row(box, p, lane))}
         </div>
       );
     }
@@ -1495,22 +2357,19 @@ export function OrlaTriageCard({
             ? box.title + " · " + lane
             : box.title
         }
-        className={cn(
-          "min-w-0 rounded-xl border border-l-4 bg-card p-3",
-          remaining.length
-            ? border[box.tone]
-            : allDone
-              ? "border-success/40"
-              : "border-muted-foreground/30",
-        )}
+        className={cn("min-w-0 rounded-xl border bg-card p-3", cardClass)}
       >
         <div className="mb-1 flex min-w-0 flex-wrap items-center gap-1.5">
           <div className="mr-auto flex w-full min-w-0 flex-wrap items-center justify-between gap-2 font-semibold">
-            {(!live || (verified && !!keys.length && remaining.some((p) => p.actionKey))) && (
+            {(!live ||
+              (!isNeedsLane &&
+                verified &&
+                !!keys.length &&
+                remaining.some((p) => p.actionKey))) && (
               <label
                 className={
                   live
-                    ? "order-last flex min-h-11 shrink-0 cursor-pointer items-center gap-1 rounded-lg border px-2 text-xs font-medium"
+                    ? "order-last flex min-h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border px-2 text-xs font-medium max-sm:hidden"
                     : ""
                 }
               >
@@ -1532,7 +2391,7 @@ export function OrlaTriageCard({
             {live ? (
               <button
                 type="button"
-                className="min-h-11 min-w-0 flex-1 basis-32 cursor-pointer text-left"
+                className="min-h-9 min-w-0 flex-1 basis-32 cursor-pointer text-left"
                 aria-expanded={show}
                 onClick={() => {
                   if (show && all.some((p) => p.id === details)) setDetails(null);
@@ -1543,7 +2402,12 @@ export function OrlaTriageCard({
                   aria-hidden
                   className={cn("mr-1 inline size-4", show && "rotate-90")}
                 />
-                {box.title} · {all.length}
+                {clientDisplay} · {all.length}
+                {clientMinutes > 0 && (
+                  <span className="ml-1.5 whitespace-nowrap text-xs font-normal tabular-nums text-muted-foreground">
+                    ({clientMinutes} min)
+                  </span>
+                )}
               </button>
             ) : (
               box.title
@@ -1562,14 +2426,18 @@ export function OrlaTriageCard({
           {!live && controls(box)}
         </div>
         {bulk?.box === panel && (
-          <div role="group" className="flex flex-wrap items-center gap-2 rounded-lg border p-2">
+          <div
+            role="group"
+            className="flex flex-wrap items-center gap-2 rounded-lg border p-2 text-xs"
+          >
             Close {bulk.keys.length} Connect {bulk.keys.length === 1 ? "item" : "items"} for{" "}
-            {box.title} across all lanes?{" "}
+            {clientDisplay} across all lanes?{" "}
             {keys.length - (show ? visible.filter((p) => p.actionKey).length : 0)} outside this
             visible list · {entire.waiting.filter((p) => p.actionKey).length} waiting. This gives no
             approval.
             {JSON.stringify(keys) === JSON.stringify(bulk.keys) ? (
               <Button
+                size="xs"
                 disabled={changing || !host.changeTriage}
                 onClick={() => void changeConnect({ action: "settle", keys })}
               >
@@ -1578,19 +2446,33 @@ export function OrlaTriageCard({
             ) : (
               <span>The list changed. Check again.</span>
             )}
-            <Button variant="ghost" onClick={() => setBulk(null)}>
+            <Button size="xs" variant="ghost" onClick={() => setBulk(null)}>
               Cancel
             </Button>
           </div>
         )}
         {show && (
           <>
-            {" "}
             {!live && editor(box)}
             {box.body && (
               <div className="my-2 whitespace-pre-wrap text-muted-foreground">{box.body}</div>
             )}
-            {visible.map((p) => row(box, p))}
+            {showKindHeaders
+              ? (["approve", "answer", "review"] as const).map((kind) => {
+                  const group = visible.filter((p) => p.shaped.kind === kind);
+                  if (!group.length) return null;
+                  const heading =
+                    kind === "approve" ? "Approve" : kind === "answer" ? "Answer" : "Review";
+                  return (
+                    <div key={kind} className="mt-1">
+                      <div className="py-1 text-2xs font-semibold uppercase tracking-wider text-muted-foreground">
+                        {heading}
+                      </div>
+                      {group.map((p) => row(box, p, lane))}
+                    </div>
+                  );
+                })
+              : visible.map((p) => row(box, p, lane))}
             {visible.length < remaining.length && (
               <Button size="xs" variant="ghost" onClick={() => setMore([...more, panel])}>
                 Show {remaining.length - visible.length} more
@@ -1605,43 +2487,9 @@ export function OrlaTriageCard({
   }
 
   const shown = boxes;
-  const filtered = searching ? (
-    <>
-      <div role="status" className="text-xs font-medium text-muted-foreground">
-        {results.length === 0
-          ? "No matching items."
-          : results.length + (results.length === 1 ? " item" : " items")}
-      </div>
-      {results.slice(0, filter.count).map(({ box, point }) => (
-        <article
-          key={point.id}
-          aria-label={box.title}
-          className="grid min-w-0 gap-1 rounded-xl border bg-card px-3 pt-2"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-            <strong>{box.title}</strong>
-            {filter.recent && (
-              <span className="text-muted-foreground">
-                {point.worked ? dueLabel.format(point.worked) + " CT" : "No visit recorded"}
-              </span>
-            )}
-            {point.rank.waiting && <span className={cn(pill, tint.neutral)}>Waiting</span>}
-          </div>
-          {row(box, point)}
-        </article>
-      ))}
-      {results.length > filter.count && (
-        <Button
-          variant="outline"
-          onClick={() => updateFilter({ ...filter, count: filter.count + 50 })}
-        >
-          Show more items
-        </Button>
-      )}
-    </>
-  ) : null;
   const lanes = ["Needs you", "Waiting on client or vendor", "Agents handling", "Dragon Review"];
   function laneOf(p: RankedPoint) {
+    if (p.snoozed) return -1;
     if (
       p.chatOnly &&
       !p.needs &&
@@ -1659,47 +2507,236 @@ export function OrlaTriageCard({
       return 0;
     return 2;
   }
+  const filtered = searching ? (
+    <>
+      <div role="status" className="text-xs font-medium text-muted-foreground">
+        {results.length === 0
+          ? "No matching items."
+          : results.length + (results.length === 1 ? " item" : " items")}
+      </div>
+      {results.slice(0, filter.count).map(({ box, point }) => (
+        <article
+          key={point.id}
+          aria-label={box.title}
+          className="grid min-w-0 gap-1 rounded-xl border bg-card px-3 pt-2"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <strong>{cleanClientName(box.clientLabel ?? box.title)}</strong>
+            {filter.recent && (
+              <span className="text-muted-foreground">
+                {point.worked ? dueLabel.format(point.worked) + " CT" : "No visit recorded"}
+              </span>
+            )}
+            {point.snoozed && (
+              <span className={cn(pill, tint.neutral)}>
+                Snoozed · Back {formatSnoozeReturnLabel(point.snoozedUntil)}
+              </span>
+            )}
+            {point.rank.waiting && <span className={cn(pill, tint.neutral)}>Waiting</span>}
+          </div>
+          {row(box, point, laneOf(point) === 0 ? "Needs you" : "")}
+        </article>
+      ))}
+      {results.length > filter.count && (
+        <Button
+          variant="outline"
+          onClick={() => updateFilter({ ...filter, count: filter.count + 50 })}
+        >
+          Show more items
+        </Button>
+      )}
+    </>
+  ) : null;
+  const compareUrgency = (a: RankedPoint, b: RankedPoint) =>
+    b.rank.bump - a.rank.bump ||
+    Number(b.shaped.urgent) - Number(a.shaped.urgent) ||
+    Number(b.priority === "urgent") - Number(a.priority === "urgent") ||
+    a.rank.due - b.rank.due ||
+    kindOrder(a.shaped.kind) - kindOrder(b.shaped.kind) ||
+    comparePriority(a.rank, b.rank);
   const groups = lanes.map((label, i) => {
     const clients = boxes
       .flatMap((box) => {
         const open = [...box.open, ...box.waiting].filter((p) => laneOf(p) === i);
         if (!open.length) return [];
-        return [{ ...box, open, waiting: [], settled: [], tone: open[0]!.rank.tone }];
+        const sorted = i === 0 ? [...open].sort(compareUrgency) : open;
+        return [{ ...box, open: sorted, waiting: [], settled: [], tone: sorted[0]!.rank.tone }];
       })
-      .sort((a, b) => comparePriority(a.open[0]!.rank, b.open[0]!.rank));
+      .sort((a, b) =>
+        i === 0
+          ? compareUrgency(a.open[0]!, b.open[0]!)
+          : comparePriority(a.open[0]!.rank, b.open[0]!.rank),
+      );
     return { label, clients, count: clients.reduce((n, b) => n + b.open.length, 0) };
   });
+  const needsGroup = groups[0]!;
+  const waitingGroup = groups[1]!;
+  const agentsGroup = groups[2]!;
+  const bumpedNeedsClients = needsGroup.clients
+    .map((box) => ({ ...box, open: box.open.filter((p) => p.rank.bump > 0) }))
+    .filter((box) => box.open.length > 0);
+  const doFirstBoxes = needsGroup.clients
+    .map((box) => ({ ...box, open: box.open.filter((p) => p.rank.bump === 0 && p.shaped.urgent) }))
+    .filter((box) => box.open.length > 0);
+  const doFirstCount = doFirstBoxes.reduce((sum, box) => sum + box.open.length, 0);
+  const regularNeedsClients = needsGroup.clients
+    .map((box) => ({ ...box, open: box.open.filter((p) => p.rank.bump === 0 && !p.shaped.urgent) }))
+    .filter((box) => box.open.length > 0);
+  const snoozedItems = boxes
+    .flatMap((box) => box.snoozed.map((point) => ({ box, point })))
+    .sort(
+      (a, b) => Date.parse(a.point.snoozedUntil ?? "") - Date.parse(b.point.snoozedUntil ?? ""),
+    );
+  const heldBack = host.heldBack ?? [];
+  const sentProgressItems: {
+    id: string;
+    clientName: string;
+    title: string;
+    answerText: string;
+    owner: string;
+    statusText: string;
+    done: boolean;
+    proof?: string | undefined;
+    threadRef?: ScopedThreadRef | null | undefined;
+  }[] = [];
+  const seenSent = new Set<string>();
+  for (const box of boxes) {
+    for (const point of [...box.open, ...box.settled]) {
+      if (!point.answeredText) continue;
+      if (seenSent.has(point.id)) continue;
+      seenSent.add(point.id);
+      const local = sentLog[point.id];
+      const owner = point.answeredOwner || local?.routeTo || point.shaped.routeTo;
+      const running = point.thread && classifyOrlaRailThread(point.thread).kind === "running";
+      const isDone = point.outcome === "proved_done";
+      const doneClock =
+        isDone && point.settledAt && Number.isFinite(Date.parse(point.settledAt))
+          ? formatShortClockCentral(Date.parse(point.settledAt))
+          : "";
+      const statusText = isDone
+        ? `Done${doneClock ? ` at ${doneClock}` : ""}`
+        : running
+          ? `${owner} working on it`
+          : `Sent to ${owner}${point.answeredAt ? ` · ${point.answeredAt}` : ""}`;
+      sentProgressItems.push({
+        id: point.id,
+        clientName: point.shaped.clientName,
+        title: point.text,
+        answerText: point.answeredText,
+        owner,
+        statusText,
+        done: isDone,
+        proof: isDone ? answerText(point.detail) : undefined,
+        threadRef: point.link ?? local?.threadRef,
+      });
+    }
+  }
+  for (const [id, entry] of Object.entries(sentLog)) {
+    if (entry.kind !== "answer" || seenSent.has(id)) continue;
+    seenSent.add(id);
+    sentProgressItems.push({
+      id,
+      clientName: entry.clientName,
+      title: entry.title,
+      answerText: entry.text,
+      owner: entry.routeTo,
+      statusText: `${entry.delivered ? "Sent" : "Queued"} to ${entry.routeTo} at ${formatShortClockCentral(entry.at)}`,
+      done: false,
+      threadRef: entry.threadRef,
+    });
+  }
+  const needsMinutes = needsGroup.clients.reduce(
+    (totalMin, box) => totalMin + box.open.reduce((m, p) => m + p.shaped.minutes, 0),
+    0,
+  );
   function expandAll(show: boolean) {
     if (!show) setDetails(null);
+    setOpenLanes(Object.fromEntries([...lanes.slice(1), "Snoozed"].map((label) => [label, show])));
     setCards(
-      Object.fromEntries(
-        groups.flatMap((g) => g.clients.map((b) => [JSON.stringify([g.label, b.id]), show])),
-      ),
+      Object.fromEntries([
+        ...doFirstBoxes.map((b) => [JSON.stringify(["Do first", b.id]), show]),
+        ...groups.flatMap((g) => g.clients.map((b) => [JSON.stringify([g.label, b.id]), show])),
+      ]),
     );
   }
   const activeGroups = groups.filter((g) => g.clients.length);
+  const secondaryGroups = activeGroups.filter((g) => g.label !== "Needs you");
+  const visibleBumpedNeeds = bumpedNeedsClients.slice(0, limit);
+  const visibleDoFirstBoxes = doFirstBoxes.slice(
+    0,
+    limit ? Math.max(0, limit - visibleBumpedNeeds.length) : undefined,
+  );
+  const visibleRegularNeeds = regularNeedsClients.slice(
+    0,
+    limit ? Math.max(0, limit - visibleBumpedNeeds.length - visibleDoFirstBoxes.length) : undefined,
+  );
   const liveList = (
     <>
       {!limit && (
-        <>
-          <div className="grid grid-cols-1 gap-1 @xl/triage:grid-cols-3">
-            {groups.slice(0, 3).map(({ label, count }, i) => (
-              <div
-                key={label}
-                className={cn(
-                  "flex items-center justify-between gap-2 rounded-lg border px-2 py-1 text-xs",
-                  i === 0 ? tint.red : i === 1 ? tint.amber : tint.blue,
-                )}
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/70 bg-card/60 px-3 py-2 text-xs">
+          <p className="min-w-0 leading-relaxed" role="status">
+            <strong className="text-foreground tabular-nums">{needsGroup.count} need you</strong>
+            {needsGroup.count > 0 && (
+              <span className="text-muted-foreground"> ({formatApproxMinutes(needsMinutes)})</span>
+            )}
+            <span className="text-muted-foreground">
+              {snoozedItems.length > 0 && (
+                <>
+                  ,{" "}
+                  <button
+                    type="button"
+                    data-inline-link=""
+                    className="cursor-pointer underline-offset-2 hover:underline"
+                    onClick={() => setOpenLanes({ ...openLanes, Snoozed: !openLanes.Snoozed })}
+                  >
+                    {snoozedItems.length} snoozed
+                  </button>
+                </>
+              )}
+              ,{" "}
+              <button
+                type="button"
+                data-inline-link=""
+                className="cursor-pointer underline-offset-2 hover:underline"
+                onClick={() =>
+                  setOpenLanes({
+                    ...openLanes,
+                    "Waiting on client or vendor": !openLanes["Waiting on client or vendor"],
+                  })
+                }
               >
-                {label}
-                <strong className="shrink-0 tabular-nums">
-                  {count} {count === 1 ? "item" : "items"}
-                </strong>
-              </div>
-            ))}
-          </div>
-          <div className="flex flex-wrap items-center gap-1 text-xs">
-            <span className="mr-auto">{settledToday} settled today</span>
+                {waitingGroup.count} waiting on clients
+              </button>
+              ,{" "}
+              <button
+                type="button"
+                data-inline-link=""
+                className="cursor-pointer underline-offset-2 hover:underline"
+                onClick={() =>
+                  setOpenLanes({
+                    ...openLanes,
+                    "Agents handling": !openLanes["Agents handling"],
+                  })
+                }
+              >
+                {agentsGroup.count} agents handling
+              </button>
+              {heldBack.length > 0 && (
+                <>
+                  ,{" "}
+                  <button
+                    type="button"
+                    data-inline-link=""
+                    className="cursor-pointer underline-offset-2 hover:underline"
+                    onClick={() => setHeldOpen(!heldOpen)}
+                  >
+                    {heldBack.length} held for cleanup
+                  </button>
+                </>
+              )}
+            </span>
+          </p>
+          <div className="flex shrink-0 items-center gap-1">
             <Button size="xs" variant="ghost" onClick={() => expandAll(true)}>
               Expand all
             </Button>
@@ -1707,21 +2744,238 @@ export function OrlaTriageCard({
               Collapse all
             </Button>
           </div>
-        </>
-      )}
-      {(limit ? activeGroups.slice(0, 1) : activeGroups).map(({ label, clients, count }) => (
-        <div key={label} className="grid min-w-0 gap-2">
-          <strong>
-            {label} · {count}
-          </strong>
-          {clients
-            .slice(0, limit)
-            .map((box, index) =>
-              renderBox(box, label, !!limit || !!viewId || (label === "Needs you" && index < 3)),
-            )}
         </div>
-      ))}
-      {!activeGroups.length && <p>No open items here.</p>}
+      )}
+      {visibleBumpedNeeds.length > 0 && (
+        <div className="grid min-w-0 gap-2">
+          {visibleBumpedNeeds.map((box) => renderBox(box, "Needs you", true))}
+        </div>
+      )}
+      {visibleDoFirstBoxes.length > 0 && (
+        <div data-do-first="" className="grid min-w-0 gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-xs font-semibold text-destructive">
+            <span>Do first · {doFirstCount}</span>
+            <span className="font-normal text-muted-foreground">
+              Urgent, security, or due within 2 days
+            </span>
+          </div>
+          {visibleDoFirstBoxes.map((box) => renderBox(box, "Do first", true))}
+        </div>
+      )}
+      {visibleRegularNeeds.length > 0 && (
+        <div className="grid min-w-0 gap-2">
+          {visibleRegularNeeds.map((box, index) =>
+            renderBox(box, "Needs you", !!limit || !!viewId || index < 3),
+          )}
+        </div>
+      )}
+      {!needsGroup.clients.length && !secondaryGroups.length && !snoozedItems.length && (
+        <p>No open items here.</p>
+      )}
+      {!needsGroup.clients.length && (secondaryGroups.length > 0 || snoozedItems.length > 0) && (
+        <p className="rounded-lg border border-success/40 bg-success/5 px-3 py-2 text-sm text-foreground">
+          Nothing needs your decision right now.
+          {snoozedItems.length > 0 && (
+            <>
+              {" "}
+              {snoozedItems.length} snoozed{" "}
+              {snoozedItems.length === 1 ? "item comes" : "items come"} back{" "}
+              {formatSnoozeReturnLabel(snoozedItems[0]!.point.snoozedUntil)}.
+            </>
+          )}
+        </p>
+      )}
+      {!limit && sentProgressItems.length > 0 && (
+        <div className="grid min-w-0 gap-1.5 rounded-xl border border-primary/25 bg-primary/[0.03] px-3 py-2 text-xs">
+          <div className="font-semibold text-foreground">
+            Sent to your team · {sentProgressItems.length}
+          </div>
+          {sentProgressItems.slice(0, 6).map((item) => (
+            <div
+              key={item.id}
+              className="flex flex-wrap items-center justify-between gap-2 border-t border-border/50 pt-1.5"
+            >
+              <div className="min-w-0 flex-1">
+                <strong className="text-foreground">{item.clientName}</strong> · {item.title}{" "}
+                <span className="text-muted-foreground">({item.answerText})</span>
+                {item.proof && <div className="text-muted-foreground">{item.proof}</div>}
+              </div>
+              <div className="flex shrink-0 items-center gap-1.5">
+                <span className={cn(pill, item.done ? green : tint.blue)}>{item.statusText}</span>
+                {item.threadRef && (
+                  <Button size="xs-pill" variant="secondary" onClick={() => open(item.threadRef!)}>
+                    Open chat ↗
+                  </Button>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+      {!limit && digestItems.length > 0 && (
+        <div className="grid min-w-0 gap-2 rounded-xl border border-success/35 bg-success/5 px-3 py-2">
+          <button
+            type="button"
+            aria-expanded={digestOpen}
+            className="flex min-w-0 cursor-pointer items-center justify-between gap-2 text-left text-xs font-medium text-foreground"
+            onClick={() => setDigestOpen(!digestOpen)}
+          >
+            <span>
+              <strong>Done today:</strong> {digestItems.length}{" "}
+              {digestItems.length === 1 ? "item" : "items"} across {digestGroups.length}{" "}
+              {digestGroups.length === 1 ? "client" : "clients"}
+            </span>
+            <ChevronRightIcon
+              aria-hidden
+              className={cn("size-4 shrink-0 text-muted-foreground", digestOpen && "rotate-90")}
+            />
+          </button>
+          {digestOpen && (
+            <div className="grid gap-2 border-t border-success/25 pt-2 text-xs">
+              {digestGroups.map((group) => (
+                <div key={group.name} className="grid gap-1">
+                  <strong className="text-foreground">
+                    {group.name} ({group.items.length})
+                  </strong>
+                  <ul className="grid gap-0.5 pl-3 text-muted-foreground">
+                    {group.items.slice(0, 5).map(({ point }) => (
+                      <li key={point.id}>
+                        <button
+                          type="button"
+                          className="cursor-pointer text-left hover:text-foreground hover:underline"
+                          onClick={() => togglePoint(point, Date.now())}
+                        >
+                          {point.text}
+                        </button>
+                        {details === point.id && (
+                          <PointReview point={point} host={host} fields={reviewFields(point)} />
+                        )}
+                      </li>
+                    ))}
+                    {group.items.length > 5 && (
+                      <li>+{group.items.length - 5} more completed today</li>
+                    )}
+                  </ul>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+      {!limit && snoozedItems.length > 0 && (
+        <div className="grid min-w-0 gap-2">
+          <button
+            type="button"
+            aria-expanded={Boolean(openLanes.Snoozed)}
+            onClick={() => setOpenLanes({ ...openLanes, Snoozed: !openLanes.Snoozed })}
+            className="flex min-w-0 cursor-pointer items-center gap-1.5 rounded-lg border border-border/60 bg-muted/25 px-3 py-2 text-left text-xs font-semibold text-muted-foreground hover:text-foreground"
+          >
+            <ChevronRightIcon
+              aria-hidden
+              className={cn("size-4 shrink-0", openLanes.Snoozed && "rotate-90")}
+            />
+            <span>Snoozed · {snoozedItems.length}</span>
+          </button>
+          {openLanes.Snoozed && (
+            <div className="grid min-w-0 gap-1.5 rounded-xl border border-border/70 bg-card p-3 text-xs">
+              {snoozedItems.map(({ point }) => {
+                const key = point.actionKey || point.answerKey;
+                return (
+                  <div
+                    key={point.id}
+                    className="flex flex-wrap items-center justify-between gap-2 border-t border-border/50 pt-1.5 first:border-t-0 first:pt-0"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="font-medium text-foreground">{point.text}</div>
+                      <div className="text-muted-foreground">
+                        {point.shaped.clientName} · Back on your list{" "}
+                        {formatSnoozeReturnLabel(point.snoozedUntil)}
+                      </div>
+                    </div>
+                    {key && host.changeTriage && (
+                      <Button
+                        size="xs"
+                        variant="outline"
+                        disabled={changing}
+                        onClick={() =>
+                          void changeConnect({ action: "unsnooze", keys: [key] }, point)
+                        }
+                      >
+                        Bring back now
+                      </Button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+      {!limit &&
+        secondaryGroups.map(({ label, clients, count }) => {
+          const laneExpanded = openLanes[label] ?? Boolean(viewId);
+          return (
+            <div key={label} className="grid min-w-0 gap-2">
+              <button
+                type="button"
+                aria-expanded={laneExpanded}
+                onClick={() => setOpenLanes({ ...openLanes, [label]: !laneExpanded })}
+                className="flex min-w-0 cursor-pointer items-center gap-1.5 rounded-lg border border-border/60 bg-muted/25 px-3 py-2 text-left text-xs font-semibold text-muted-foreground hover:text-foreground"
+              >
+                <ChevronRightIcon
+                  aria-hidden
+                  className={cn("size-4 shrink-0", laneExpanded && "rotate-90")}
+                />
+                <span>
+                  {label} · {count}
+                </span>
+              </button>
+              {laneExpanded &&
+                clients.map((box) =>
+                  renderBox(
+                    box,
+                    label,
+                    Boolean(viewId) || Boolean(cards[JSON.stringify([label, box.id])]),
+                  ),
+                )}
+            </div>
+          );
+        })}
+      {!limit && heldBack.length > 0 && (
+        <div className="grid min-w-0 gap-2 rounded-xl border border-warning/35 bg-warning/5 px-3 py-2 text-xs">
+          <button
+            type="button"
+            aria-expanded={heldOpen}
+            className="flex min-w-0 cursor-pointer items-center justify-between gap-2 text-left font-medium text-foreground"
+            onClick={() => setHeldOpen(!heldOpen)}
+          >
+            <span>
+              {heldBack.length} {heldBack.length === 1 ? "item" : "items"} held for cleanup ·{" "}
+              {heldBack.length === 1
+                ? `${heldBack[0]!.owner} is fixing it`
+                : "sent to owners to fix"}
+            </span>
+            <ChevronRightIcon
+              aria-hidden
+              className={cn("size-4 shrink-0 text-muted-foreground", heldOpen && "rotate-90")}
+            />
+          </button>
+          {heldOpen && (
+            <ul className="grid gap-1.5 border-t border-warning/25 pt-2 text-muted-foreground">
+              {heldBack.map((item) => {
+                // oxlint-disable-next-line t3code/no-rpc-permission-bypass -- Client business name from Connect.
+                const { client: heldClient } = item;
+                return (
+                  <li key={item.id}>
+                    <strong className="text-foreground">{cleanClientName(heldClient)}</strong> ·{" "}
+                    {item.reason} ({item.owner} fixing): {item.detail}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </div>
+      )}
     </>
   );
   const regular = searching ? null : live ? (
