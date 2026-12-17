@@ -980,8 +980,8 @@ export const layer: Layer.Layer<
       let workroomStartup = "";
       const hostHome = yield* HostProcess.HomeDirectory;
       if (
+        // Every provider gets the Workroom rules, so a new chat on her Settings default keeps them.
         run.ordinal === 1 &&
-        run.modelSelection.instanceId === "codex-christine" &&
         Option.isSome(sectionProject) &&
         path.resolve(sectionProject.value.workspaceRoot) === path.join(hostHome, "Codex_Workroom")
       ) {

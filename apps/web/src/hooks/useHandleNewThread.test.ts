@@ -340,7 +340,7 @@ describe.each([
     });
   });
 
-  it("binds the section and Christine's Workroom model before navigation", async () => {
+  it("binds the section and the Settings default model in the Workroom before navigation", async () => {
     testState.reset(draft);
     testState.useWorkroom();
     const pending = useNewThreadHandler()(
@@ -355,15 +355,15 @@ describe.each([
       opened?.draftId,
       expect.objectContaining({ sectionId: "ita", environmentSelection: "manual" }),
     );
+    // The Settings default wins in the Workroom too; no Workroom model is forced over it.
     expect(testState.draftStore.setModelSelection).toHaveBeenLastCalledWith(
       opened?.draftId,
-      {
-        instanceId: "codex-christine",
-        model: "gpt-6.1-sol",
-        options: [{ id: "reasoningEffort", value: "high" }],
-      },
+      { instanceId: "codex", model: "project-model" },
       { replaceOptions: true },
     );
+    for (const [, selection] of testState.draftStore.setModelSelection.mock.calls) {
+      expect(selection).toEqual({ instanceId: "codex", model: "project-model" });
+    }
     expect(testState.draftStore.setModelSelection.mock.invocationCallOrder.at(-1)).toBeLessThan(
       testState.router.navigate.mock.invocationCallOrder[0] ?? 0,
     );
