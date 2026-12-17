@@ -5,6 +5,7 @@ import { useRightPanelStore } from "../rightPanelStore";
 import { threadPopoutWindow } from "../threadPopoutStore";
 
 const AREA_SELECTOR = "[data-workspace-area]";
+const INACTIVE_PANE = '[data-chat-pane][data-pane-active="false"]';
 // Excludes non-modal notifications and non-dialog popups; recovery focuses only open dialogs.
 const DIALOG_SELECTOR =
   '[role="dialog"]:not([aria-modal="false"]), [role="alertdialog"]:not([aria-modal="false"]), [aria-modal="true"], dialog[open]';
@@ -83,7 +84,10 @@ function isInScrollView(target: HTMLElement) {
  */
 export function canReturnFocusTo(element: HTMLElement) {
   return (
-    workspaceArea(element) !== null && isWorkspaceElementVisible(element) && isInScrollView(element)
+    workspaceArea(element) !== null &&
+    !element.closest(INACTIVE_PANE) &&
+    isWorkspaceElementVisible(element) &&
+    isInScrollView(element)
   );
 }
 
@@ -218,8 +222,9 @@ export function createWorkspaceFocusController(doc: Document) {
     return false;
   };
   const focus = (name: string, restore = true, selector?: string, keepScroll = false) => {
+    // Named requests belong to the active pane. F6 still visits every visible area.
     const areas = Array.from(doc.querySelectorAll<HTMLElement>(AREA_SELECTOR)).filter(
-      isWorkspaceElementVisible,
+      (area) => !area.closest(INACTIVE_PANE) && isWorkspaceElementVisible(area),
     );
     const area =
       name === "content"
@@ -309,8 +314,9 @@ export function createWorkspaceFocusController(doc: Document) {
     const areaName = area?.dataset.workspaceArea;
     const recoveryArea = areaName === "conversation" ? "composer" : areaName;
     // A side chat reuses the main chat's area names and control labels, so focus stays in its chat.
-    const pane = lost.closest("[data-side-chat-pane]");
-    const inSameChat = (element: Element) => element.closest("[data-side-chat-pane]") === pane;
+    const pane = lost.closest("[data-side-chat-pane], [data-chat-pane]");
+    const inSameChat = (element: Element) =>
+      element.closest("[data-side-chat-pane], [data-chat-pane]") === pane;
     const label = lost.getAttribute("aria-label");
     // Removal fires focusout while the row is still laid out, so its list and place are known.
     const list = scrollingAncestors(lost)[0];
@@ -319,6 +325,7 @@ export function createWorkspaceFocusController(doc: Document) {
       if (
         doc.activeElement !== doc.body ||
         !doc.hasFocus() ||
+        pane?.closest(INACTIVE_PANE) ||
         // Scrolling swaps these out; focusing elsewhere would pull a screen reader's cursor along.
         lost.closest("[inert][data-workspace-scroll-swap]") ||
         (isWorkspaceElementVisible(lost) && !lost.matches(":disabled"))
@@ -402,7 +409,7 @@ export function createWorkspaceFocusController(doc: Document) {
       childList: true,
       subtree: true,
       attributes: true,
-      attributeFilter: ["inert", "aria-hidden", "data-workspace-unavailable"],
+      attributeFilter: ["inert", "aria-hidden", "data-workspace-unavailable", "data-pane-active"],
     });
     deadline = window.setTimeout(cancelRequest, 2000);
     schedule();

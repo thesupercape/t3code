@@ -33,7 +33,7 @@ import {
   resolveSearchUrlTemplate,
 } from "@t3tools/shared/preview";
 import { msg, T, useGT, useMessages } from "gt-react";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { use, useEffect, useEffectEvent, useRef, useState } from "react";
 
 import {
   BROWSER_HISTORY_MAX_ENTRIES_PER_PROJECT,
@@ -119,6 +119,7 @@ import { useComposerHandleContext } from "~/composerHandleContext";
 import { fileAttachmentTooLargeMessage } from "@t3tools/client-runtime/state/attachments";
 import { observeResize } from "~/lib/observeResize";
 import { useOwnerWindow } from "~/lib/ownerWindow";
+import { BackgroundThreadContext } from "../chat/backgroundThread";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 
 type SavedCaptureArtifact = Pick<
@@ -908,6 +909,7 @@ export function PreviewView({
 
   // Subscribe only while visible; ChatView always owns URL-aware toggle-panel handling.
   const view = useOwnerWindow();
+  const backgroundThread = use(BackgroundThreadContext);
   const onPreviewAction = useEffectEvent(
     (action: Parameters<Parameters<typeof subscribePreviewAction>[0]>[0]) => {
       switch (action) {
@@ -942,7 +944,7 @@ export function PreviewView({
   );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to preview and desktop menu actions while the view is visible
   useEffect(() => {
-    if (!visible) return;
+    if (!visible || backgroundThread) return;
     const unsubscribeAction = subscribePreviewAction((action) => onPreviewAction(action), view);
     // A focused page swallows its own keydowns, so the desktop forwards these
     // shortcuts from the guest as menu actions instead. The guest is in the main window.
@@ -959,7 +961,7 @@ export function PreviewView({
       unsubscribeAction();
       unsubscribeMenu?.();
     };
-  }, [visible, view]);
+  }, [visible, backgroundThread, view]);
 
   const desktopSlotShown = Boolean(
     runtimeTabId && snapshot && !isServerTab && !showEmptyState && previewBridge,

@@ -1133,6 +1133,24 @@ export const DesktopClipboardWriteSchema = Schema.Struct({
 });
 export type DesktopClipboardWrite = typeof DesktopClipboardWriteSchema.Type;
 
+const DesktopCoordinate = Schema.Int.check(
+  Schema.isBetween({ minimum: -1_000_000, maximum: 1_000_000 }),
+);
+const DesktopDimension = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 1_000_000 }));
+export const DesktopThreadPopoutBounds = Schema.Struct({
+  x: DesktopCoordinate,
+  y: DesktopCoordinate,
+  width: DesktopDimension,
+  height: DesktopDimension,
+});
+export type DesktopThreadPopoutBounds = typeof DesktopThreadPopoutBounds.Type;
+
+export const DesktopThreadPopoutPlacement = Schema.Union([
+  Schema.Struct({ point: Schema.Struct({ x: DesktopCoordinate, y: DesktopCoordinate }) }),
+  Schema.Struct({ restore: DesktopThreadPopoutBounds }),
+]);
+export type DesktopThreadPopoutPlacement = typeof DesktopThreadPopoutPlacement.Type;
+
 export interface DesktopBridge {
   writeClipboard: (input: DesktopClipboardWrite) => Promise<boolean>;
   isCustomFrontend?: () => boolean;
@@ -1169,7 +1187,12 @@ export interface DesktopBridge {
    * A thread pop-out is an empty window this page draws into. The main process refuses
    * `window.open`, so this lets the next `window.open("about:blank", name)` through.
    */
-  allowThreadPopout: (name: string) => Promise<void>;
+  allowThreadPopout: (name: string, placement?: DesktopThreadPopoutPlacement) => Promise<void>;
+  /** A null frame means the user closed the window. App shutdown leaves the last frame intact. */
+  onThreadPopoutBoundsChange?: (
+    name: string,
+    listener: (bounds: DesktopThreadPopoutBounds | null) => void,
+  ) => () => void;
   revealThreadPopout: (name: string) => Promise<void>;
   /**
    * The OS locale as a BCP-47 tag, which the renderer cannot read for itself:

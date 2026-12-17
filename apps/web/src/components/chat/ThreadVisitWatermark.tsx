@@ -5,7 +5,9 @@ import { threadWokeAt } from "@t3tools/client-runtime/state/thread-settled";
 import { createThreadVisitTracker } from "@t3tools/client-runtime/state/thread-visits";
 import { type ScopedThreadRef } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
+import { use } from "react";
 
+import { InactiveChatPaneContext } from "./backgroundThread";
 import { environmentCatalog } from "../../connection/catalog";
 import { useThreadHtmlPreviewTheme } from "../../hooks/useHtmlRenderTheme";
 import { getDocumentActivity, subscribeDocumentActivity } from "../../lib/documentActivity";
@@ -65,7 +67,11 @@ function threadVisitTrackerFor(view: Window) {
 // shell's updatedAt, which ticks while a run streams. The tracker subscribes to
 // it outside React, so ChatView keeps reading the quiet shell.
 export function ThreadVisitWatermark(props: { readonly threadRef: ScopedThreadRef }) {
-  useAtomMount(threadVisitTrackerFor(useOwnerWindow())(props.threadRef));
   useThreadHtmlPreviewTheme(props.threadRef);
+  return use(InactiveChatPaneContext) ? null : <ActiveVisit threadRef={props.threadRef} />;
+}
+
+function ActiveVisit(props: { readonly threadRef: ScopedThreadRef }) {
+  useAtomMount(threadVisitTrackerFor(useOwnerWindow())(props.threadRef));
   return null;
 }

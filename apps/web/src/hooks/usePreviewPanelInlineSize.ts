@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useLayoutEffect, useState } from "react";
 
 import { type ResizableWidthHandlers, useResizableWidth } from "./useResizableWidth";
 import { observeResize } from "../lib/observeResize";
@@ -16,6 +16,21 @@ const PREVIEW_PANEL_MAX_WIDTH_FRACTION = 0.7;
 /** Below this, the sibling chat column's composer overflows. */
 const SIBLING_COLUMN_MIN_WIDTH = 360;
 const PREVIEW_PANEL_DEFAULT_WIDTH = 540;
+
+/** A split chat can be much narrower than its window. Keep its panel inside the pane. */
+export function usePanelFillsPane(container: HTMLElement | null) {
+  const [narrow, setNarrow] = useState(false);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- observe the pane crossing the minimum width for the chat and panel side by side
+  useLayoutEffect(() => {
+    if (!container) return;
+    return observeResize(container, ([entry]) => {
+      if (entry) {
+        setNarrow(entry.contentRect.width < PREVIEW_PANEL_MIN_WIDTH + SIBLING_COLUMN_MIN_WIDTH);
+      }
+    });
+  }, [container]);
+  return container !== null && narrow;
+}
 
 export function usePreviewPanelInlineSize(
   options: {

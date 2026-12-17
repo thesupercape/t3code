@@ -1,9 +1,16 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import type { AssistantCitation, ScopedThreadRef } from "@t3tools/contracts";
+import {
+  type AssistantCitation,
+  DesktopThreadPopoutBounds,
+  type DesktopThreadPopoutPlacement,
+  ScopedThreadRef,
+} from "@t3tools/contracts";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
+import * as Schema from "effect/Schema";
 import { create } from "zustand";
 
 import { isElectron } from "./env";
+import { readLocalStorageValue, writeLocalStorageValue } from "./hooks/useLocalStorage";
 import { readAppliedThemeCss, subscribeThemeCss } from "./themeCss";
 
 export interface ThreadPopout {
@@ -46,6 +53,41 @@ export interface ThreadPopoutCitation {
 }
 
 export const threadPopoutsSupported = isElectron;
+
+const POPOUT_STORAGE_KEY = "t3code:thread-popouts:v1";
+const SavedPopouts = Schema.Array(
+  Schema.Struct({ threadRef: ScopedThreadRef, bounds: DesktopThreadPopoutBounds }),
+);
+const boundsSubscriptions = new Map<string, () => void>();
+
+export function readSavedThreadPopouts() {
+  return readLocalStorageValue(POPOUT_STORAGE_KEY, [], SavedPopouts);
+}
+
+function trackPopoutBounds(threadRef: ScopedThreadRef, name: string): void {
+  const subscribe = window.desktopBridge?.onThreadPopoutBoundsChange;
+  if (!subscribe) return;
+  const key = scopedThreadKey(threadRef);
+  boundsSubscriptions.get(key)?.();
+  const stop = subscribe(name, (bounds) => {
+    // The native close can arrive after pagehide, including after a quick reopen.
+    if (boundsSubscriptions.get(key) !== stop) return;
+    if (!bounds) {
+      stop();
+      boundsSubscriptions.delete(key);
+    }
+    writeLocalStorageValue(
+      POPOUT_STORAGE_KEY,
+      (saved) => {
+        const others = saved.filter((entry) => scopedThreadKey(entry.threadRef) !== key);
+        return bounds ? [...others, { threadRef, bounds }] : others;
+      },
+      [],
+      SavedPopouts,
+    );
+  });
+  boundsSubscriptions.set(key, stop);
+}
 
 // `window.open` reuses a window that has the same name, and a closing window keeps its name for a
 // moment. A fresh name for each pop-out always makes a new window.
@@ -264,8 +306,14 @@ export async function openThreadPopout(
   // The caller imports the chat. The EPUB preview page bundles this store too, and an import()
   // here makes Rolldown move the main page's modules into extra eagerly loaded chunks.
   loadChat: () => Promise<typeof import("./components/threadPopoutChat")>,
+  placement?: DesktopThreadPopoutPlacement,
 ): Promise<boolean> {
-  if (revealThreadPopout(threadRef)) return true;
+  if (
+    placement && "restore" in placement
+      ? isThreadPoppedOut(threadRef)
+      : revealThreadPopout(threadRef)
+  )
+    return true;
   const key = scopedThreadKey(threadRef);
   // A second request for the same thread can arrive while the first one waits.
   if (opening.has(key)) return true;
@@ -282,10 +330,11 @@ export async function openThreadPopout(
   try {
     openedPopouts += 1;
     const name = `t3-thread-popout:${openedPopouts}`;
-    await window.desktopBridge?.allowThreadPopout(name);
+    await window.desktopBridge?.allowThreadPopout(name, placement);
     if (cancelled) return true;
     const child = window.open("about:blank", name, "popup");
     if (child === null) return false;
+    trackPopoutBounds(threadRef, name);
     makeNodesWithThisDocument(child.document);
     const stopMirroringDocument = mirrorDocumentStyles(child.document);
     const stopTrackingWindowButtons = trackWindowButtons(child.document, name);
@@ -341,6 +390,8 @@ export async function openThreadPopout(
 
 /** Closes every pop-out. Nothing draws into them once the part of the app that does is gone. */
 export function closeAllThreadPopouts(): void {
+  for (const stop of boundsSubscriptions.values()) stop();
+  boundsSubscriptions.clear();
   for (const cancel of cancelPendingOpens) cancel();
   for (const popout of useThreadPopoutStore.getState().popouts) closeThreadPopout(popout.threadRef);
 }

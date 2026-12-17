@@ -15,6 +15,7 @@ export const MENU_ACTION_CHANNEL = "desktop:menu-action";
 export const PASTE_AS_TEXT_CHANNEL = "desktop:paste-as-text";
 export const REVEAL_WINDOW_CHANNEL = "desktop:reveal-window";
 export const ALLOW_THREAD_POPOUT_CHANNEL = "desktop:allow-thread-popout";
+export const THREAD_POPOUT_BOUNDS_CHANNEL = "desktop:thread-popout-bounds";
 export const REVEAL_THREAD_POPOUT_CHANNEL = "desktop:reveal-thread-popout";
 export const SNAP_SHOT_EVENT_CHANNEL = "desktop:snap-shot-event";
 export const WEB_LINK_OPEN_CHANNEL = "desktop:web-link-open";

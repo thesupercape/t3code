@@ -37,7 +37,9 @@ type SwipeIndicatorState = {
 };
 
 function readMainContentBounds(): SwipeBounds {
-  const main = document.querySelector('[data-slot="sidebar-inset"]');
+  const main = document.querySelector(
+    '[data-chat-pane]:not([data-pane-active="false"]) [data-slot="sidebar-inset"], [data-slot="sidebar-inset"]:not([data-chat-pane] *)',
+  );
   if (!main) return { left: 0, top: 0, width: window.innerWidth, height: window.innerHeight };
   const { left, top, width, height } = main.getBoundingClientRect();
   return { left, top, width, height };

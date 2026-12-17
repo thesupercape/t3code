@@ -363,6 +363,49 @@ function liveFixture(stack: DisposableStack) {
   return { view, send, row, key, threads, project, changeTriage, markTriageSeen };
 }
 
+it("checks one unkeyed card once and brings back the result after navigation", async () => {
+  await page.viewport(1000, 900);
+  using _toast = vi.spyOn(toastManager, "add").mockReturnValue("test");
+  using stack = new DisposableStack();
+  const { view, send, changeTriage, row } = liveFixture(stack);
+  const result = Promise.withResolvers<{ status: "checked"; message: string }>();
+  changeTriage.mockReturnValueOnce(result.promise);
+  const stale = () =>
+    view({
+      area: "needs",
+      triage: {
+        owner: "Christine",
+        mayBeStale: true,
+        priority: "normal",
+        clientCode: "ITA",
+        threadId: "",
+        revision: "1",
+        fix: "",
+        changes: "",
+        unchecked: "",
+        facts: [],
+      },
+    });
+  await using screen = await render(stale());
+  const card = screen.getByRole("article", { name: "HT ITA IT Ally", exact: true });
+  await expect.element(card.getByText("May be out of date")).toBeVisible();
+  await card.getByRole("button", { name: "Check this" }).click();
+  await screen.rerender(<div />);
+  await screen.rerender(stale());
+  await expect.element(card.getByRole("button", { name: "Checking…" })).toBeDisabled();
+  await screen.rerender(<div />);
+  result.resolve({ status: "checked", message: "Reply found in Sent." });
+  await screen.rerender(view({ area: "done", triage: { ...row.triage!, outcome: "proved_done" } }));
+  await expect.element(screen.getByText("Reply found in Sent.")).toBeVisible();
+  expect(changeTriage).toHaveBeenCalledExactlyOnceWith({
+    action: "refresh",
+    itemId: row.id,
+    keys: [],
+  });
+  expect(send).not.toHaveBeenCalled();
+  await screen.getByRole("button", { name: "Dismiss", exact: true }).click();
+});
+
 it("keeps the exact live chat, queues the reply and promotes it above urgent items across remounts", async () => {
   await page.viewport(1000, 900);
   using _toast = vi.spyOn(toastManager, "add").mockReturnValue("test");

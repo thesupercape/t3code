@@ -487,6 +487,8 @@ export function liveTriageBoard(input: {
     add(target, client || "General / RSQ Ops", {
       id: row.id,
       source: true,
+      mayBeStale: row.triage?.mayBeStale,
+      checkedAt: row.triage?.checkedAt,
       actionKey: row.triage?.actionKey,
       answerKey: row.triage?.answerKey,
       actionTitle: row.triage?.actionTitle,
@@ -559,6 +561,7 @@ export function liveTriageBoard(input: {
       box.points = box.points.filter((p) => !reviews.includes(p));
       box.points.push({
         id: "dragon:" + box.id,
+        refreshId: reviews[0]?.id,
         source: true,
         review: true,
         text:
@@ -619,6 +622,7 @@ export function liveTriageBoard(input: {
       {
         ...activity,
         id: "thread:" + scopedThreadKey(refOf(thread)),
+        refreshId: (thread.environmentId === primary ? "thread:" : "remote-waiting:") + thread.id,
         text: thread.title,
         status: progress.label,
         chatOnly: true,

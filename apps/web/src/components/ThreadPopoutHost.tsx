@@ -7,6 +7,7 @@ import { type CSSProperties, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
 import { DockBack } from "./orla/OrlaDockControls";
+import { useRestoreThreadPopouts } from "../threadPopoutActions";
 import { ComposerHandleContext } from "../composerHandleContext";
 import { OwnerWindowContext } from "../lib/ownerWindow";
 import { moveWorkspaceFocus, startWorkspaceFocusIn } from "../lib/workspaceFocus";
@@ -182,6 +183,7 @@ function ThreadPopoutWindow({ popout }: { readonly popout: ThreadPopout }) {
 
 /** Draws each popped-out thread into its window. */
 export function ThreadPopoutHost() {
+  useRestoreThreadPopouts();
   const popouts = useThreadPopoutStore((state) => state.popouts);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- closes the native windows when a route without the app shell, such as /connect, unmounts this host
   useEffect(() => closeAllThreadPopouts, []);

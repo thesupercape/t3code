@@ -1,3 +1,4 @@
+import { dropPaneDrag, endPaneDrag, movePaneDrag } from "../chatPaneDrag";
 import { resolveThreadOpenRoute } from "../lib/sideChatPane";
 import { ORLA_THREAD_ID, OTIS_THREAD_ID } from "@t3tools/contracts";
 import { OtisButton } from "./otis/OtisButton";
@@ -232,7 +233,12 @@ import {
   isThreadTriageAction,
   threadActionRequiresOperate,
 } from "./threadActionMenu.logic";
-import { closeThreadPopout, isThreadPoppedOut, threadPopoutsSupported } from "../threadPopoutStore";
+import {
+  closeThreadPopout,
+  isThreadPoppedOut,
+  threadPopoutsSupported,
+  useWorkingThreadPopout,
+} from "../threadPopoutStore";
 import { popOutThread } from "../threadPopoutActions";
 import {
   applySidebarThreadDrop,
@@ -1357,7 +1363,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const rangeSelectTo = useThreadSelectionStore((s) => s.rangeSelectTo);
   const acknowledgeWoke = useMarkThreadVisited();
   // A Settings or Usage modal keeps the thread behind it current.
-  const routeTarget = useShownThreadRouteTarget().shownTarget;
+  const mainTarget = useShownThreadRouteTarget().shownTarget;
+  const workingPopout = useWorkingThreadPopout();
+  // Following a focused window in the list must not replace a chat in the main grid.
+  const routeTarget = workingPopout
+    ? { kind: "server" as const, threadRef: workingPopout.threadRef }
+    : mainTarget;
   // Read matches, not location, so this agrees with the params routeTarget reads.
   const routeUtilityPathname = useMatches({
     select: (matches) =>
@@ -2767,6 +2778,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     contextDragKeyRef.current = null;
     const scroll = dragScrollRef.current;
     dragScrollRef.current = null;
+    endPaneDrag();
     endThreadContextDrag();
     showFolderMoveTarget(null);
     if (started) {
@@ -2867,6 +2879,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     const folderMove = contextDrag ? null : resolveFolderMove(point);
     showFolderMoveTarget(folderMove?.row ?? null);
     if (!contextDrag) {
+      endPaneDrag();
       if (scroll?.outside) {
         scroll.outside = false;
         scroll.viewport.scrollTop = scroll.top + scroll.labelHeight;
@@ -2889,6 +2902,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       groupDragThreads(dragKey)[0]?.group?.name ||
       (threadRef && readThreadShell(threadRef)?.title.trim()) ||
       gt`Thread`;
+    if (threads.length === 1 && threadRef && scopedThreadKey(threads[0]!) === dragKey)
+      movePaneDrag(point, threadRef);
+    else endPaneDrag();
     moveThreadContextDragGhost(point, { title, count: threads.length });
     return true;
   };
@@ -2906,7 +2922,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     }
     if (!pointerOutsideThreadList(point)) return false;
     restoreDragScroll();
-    dropThreadContext(point, contextDragThreads());
+    const threads = contextDragThreads();
+    if (
+      threads.length === 1 &&
+      scopedThreadKey(threads[0]!) === contextDragKeyRef.current &&
+      dropPaneDrag(point, threads[0]!)
+    )
+      return true;
+    dropThreadContext(point, threads);
     return true;
   };
   // useSensor memoizes options identity; fresh options rebuild DndContext and every sortable row.

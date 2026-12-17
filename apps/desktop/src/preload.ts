@@ -7,6 +7,7 @@ import type {
   DesktopPreviewRecordingInputEvent,
   DesktopPreviewTabState,
   DesktopSnapShotEvent,
+  DesktopThreadPopoutBounds,
 } from "@t3tools/contracts";
 import { exposeClerkBridge } from "@clerk/electron/preload";
 import { contextBridge, ipcRenderer, webFrame, webUtils } from "electron";
@@ -153,7 +154,22 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     return () => ipcRenderer.removeListener(IpcChannels.TRACKPAD_SCROLL_END_CHANNEL, handler);
   },
   revealWindow: () => ipcRenderer.invoke(IpcChannels.REVEAL_WINDOW_CHANNEL),
-  allowThreadPopout: (name) => ipcRenderer.invoke(IpcChannels.ALLOW_THREAD_POPOUT_CHANNEL, name),
+  allowThreadPopout: (name, placement) =>
+    ipcRenderer.invoke(
+      IpcChannels.ALLOW_THREAD_POPOUT_CHANNEL,
+      placement ? { name, placement } : { name },
+    ),
+  onThreadPopoutBoundsChange: (name, listener) => {
+    const handler = (
+      _event: Electron.IpcRendererEvent,
+      frameName: string,
+      bounds: DesktopThreadPopoutBounds | null,
+    ) => {
+      if (name === frameName) listener(bounds);
+    };
+    ipcRenderer.on(IpcChannels.THREAD_POPOUT_BOUNDS_CHANNEL, handler);
+    return () => ipcRenderer.removeListener(IpcChannels.THREAD_POPOUT_BOUNDS_CHANNEL, handler);
+  },
   revealThreadPopout: (name) => ipcRenderer.invoke(IpcChannels.REVEAL_THREAD_POPOUT_CHANNEL, name),
   getPrimaryPasteEnabled: () => primaryPasteEnabled,
   getSystemLocale: () => {

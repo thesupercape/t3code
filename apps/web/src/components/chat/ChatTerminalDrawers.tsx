@@ -24,6 +24,7 @@ import {
 
 interface ChatTerminalDrawersProps {
   readonly activeThreadKey: string | null;
+  readonly splitPane: boolean;
   readonly activeTerminalOpen: boolean;
   readonly composerHeight: number;
   readonly launchContext: PersistentTerminalLaunchContext | null;
@@ -73,7 +74,8 @@ export function ChatTerminalDrawers(props: ChatTerminalDrawersProps) {
     useShallow((state) => state.popouts.map((popout) => popout.key)),
   );
   const existingOpenTerminalThreadKeys = (() => {
-    if (!inMainWindow) return [];
+    // Another pane may now own a drawer this one previously kept offscreen.
+    if (!inMainWindow || props.splitPane) return [];
     const existingThreadKeys = new Set<string>([...serverThreadKeys, ...draftThreadKeys]);
     return openTerminalThreadKeys.filter(
       (nextThreadKey) =>

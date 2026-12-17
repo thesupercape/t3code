@@ -126,6 +126,11 @@ def is_private(source):
                 any('[private]' in str(source.get(k,'')).lower()
                     for k in ('title','summary','action','question','decision_prompt','changed','left','proof_text')))
 
+try:
+    from triage_stale import stale_ids
+    stale = stale_ids(rows)
+except Exception:
+    stale = set()
 decisions = []
 loops = {}
 for r in rows:
@@ -182,7 +187,9 @@ for r in rows:
     source_label = newest_src.get('label', '') if newest_src else ''
     source_at = newest_src.get('at', '') if newest_src else ''
     source_excerpts = [s.get('excerpt', '') for s in srcs if s.get('excerpt')] + mail_subjects.get(r['id'], [])
-    row = dict(readOnly=bool(rec.get('read_only')),owner=r['owner'], actingOwner=acting_owner,
+    checked = re.search(r'^Checked against records: ([0-9T:+.-]+)$', summary_text, re.M)
+    row = dict(mayBeStale=r['id'] in stale, checkedAt=checked[1] if checked else '',
+        readOnly=bool(rec.get('read_only')),owner=r['owner'], actingOwner=acting_owner,
         yesEffect=review.masked(yes_effect) if yes_effect else '',
         noEffect=review.masked(no_effect) if no_effect else '',
         snoozedUntil=snoozed_until,
@@ -371,6 +378,8 @@ print(json.dumps(dict(answers=list(handoffs()), loops=list(loops.values()), deci
 const optionalText = Schema.optionalKey(Schema.String);
 const rowSchema = Schema.Struct({
   id: Schema.String,
+  mayBeStale: Schema.optionalKey(Schema.Boolean),
+  checkedAt: optionalText,
   cardId: optionalText,
   cardVersion: optionalText,
   client: Schema.String,
@@ -854,6 +863,9 @@ function connectEntries(output: string) {
       machine: "Mavis",
       destination: "Connect",
       triage: {
+        ...(loop.startsWith("loop:") ? { refreshKey: "connect:" + opaque(loop) } : {}),
+        ...(row.mayBeStale ? { mayBeStale: true } : {}),
+        ...(stamp(row.checkedAt) ? { checkedAt: stamp(row.checkedAt)! } : {}),
         ...(actionable ? { actionKey: loopVersionKey } : {}),
         ...(answerKey ? { answerKey } : {}),
         ...(plain(row.actionTitle) ? { actionTitle: plain(row.actionTitle) } : {}),

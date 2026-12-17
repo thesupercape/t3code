@@ -67,6 +67,7 @@ const areas = [
 
 export type TodayPageProps = {
   changeTriage?: (change: TriageChange) => Promise<TriageChangeOutcome | string | null>;
+  reloadTriage?: () => Promise<boolean>;
   markTriageSeen?: (itemIds: readonly string[]) => Promise<boolean>;
   rows: readonly TodayEntry[];
   projects: readonly EnvironmentProject[];
@@ -326,6 +327,18 @@ function focusClientReview(element: HTMLHeadingElement | null) {
 
 export function TodayPage(props: TodayPageProps) {
   const [searchBar, setSearchBar] = useState<HTMLDivElement | null>(null);
+  const [reloadStatus, setReloadStatus] = useState("");
+  async function reloadTriage() {
+    setShowToday(false);
+    if (!props.reloadTriage) return;
+    setReloadStatus("Refreshing…");
+    const loaded = await props.reloadTriage().catch(() => false);
+    setReloadStatus(
+      loaded
+        ? "List refreshed. Use Check this to verify a card."
+        : "Couldn’t refresh the list. Try again when connected.",
+    );
+  }
   const [showToday, setShowToday] = useTriageValue("today:show", false);
   const scroll = useTriageScroll(showToday ? "today:schedule" : undefined);
   const [areaId, setArea] = useTriageValue<(typeof areas)[number]["id"]>("today:area", "needs");
@@ -492,9 +505,10 @@ export function TodayPage(props: TodayPageProps) {
               size="sm"
               variant={showToday ? "outline" : "default"}
               aria-pressed={!showToday}
-              onClick={() => setShowToday(false)}
+              disabled={reloadStatus === "Refreshing…"}
+              onClick={() => void reloadTriage()}
             >
-              Live triage
+              {showToday ? "Live triage" : "Refresh list"}
             </Button>
             <Button
               size="sm"
@@ -505,6 +519,11 @@ export function TodayPage(props: TodayPageProps) {
               <span className="max-sm:hidden">My clients &amp; schedule</span>
               <span className="sm:hidden">Schedule</span>
             </Button>
+            {!showToday && (
+              <span className="text-xs text-muted-foreground" role="status">
+                {reloadStatus}
+              </span>
+            )}
           </div>
           {!showToday && <div ref={setSearchBar} className="triage-search" />}
           {!showToday ? (

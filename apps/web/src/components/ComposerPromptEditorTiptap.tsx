@@ -144,7 +144,7 @@ import { FileTagChipContent } from "./chat/FileTagChip";
 import { SkillChipPopover, skillPopoverDescription } from "./chat/SkillInlineText";
 import { AssistantCitationChip } from "./chat/AssistantCitationChip";
 import type { AssistantCitationSpeechTarget } from "./chat/AssistantCitationCommentEditor";
-import { HiddenThreadContext } from "./chat/backgroundThread";
+import { HiddenThreadContext, InactiveChatPaneContext } from "./chat/backgroundThread";
 import {
   restoreComposerDraftEditorState,
   saveComposerDraftEditorState,
@@ -1412,6 +1412,8 @@ function ComposerPromptEditorTiptapInner(
     setIsEmpty(value.length === 0);
   }
   const hiddenThread = use(HiddenThreadContext);
+  const inactivePane = use(InactiveChatPaneContext);
+  const canFocus = useStableCallback(() => !inactivePane);
   const appliedDraftKeyRef = useRef(draftKey);
   const draftSetAsideRef = useRef<{ key: string; state: EditorState } | null>(null);
 
@@ -2147,12 +2149,13 @@ function ComposerPromptEditorTiptapInner(
 
     resumeEditingFocusRef.current = false;
     if (
-      ownerDocument.activeElement === ownerDocument.body ||
-      ownerDocument.activeElement === editorDom
+      canFocus() &&
+      (ownerDocument.activeElement === ownerDocument.body ||
+        ownerDocument.activeElement === editorDom)
     ) {
       editor.view.focus();
     }
-  }, [disabled, editor]);
+  }, [disabled, editor, canFocus]);
 
   // Push attributes before layout measurements; Tiptap updates them later in a passive effect.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pushes DOM attributes into the ProseMirror view before layout measurements read them
@@ -2466,7 +2469,7 @@ function ComposerPromptEditorTiptapInner(
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- restores ProseMirror focus and caret scroll when the keyed editor remounts, capturing focus on teardown
   useLayoutEffect(() => {
     if (!editor) return;
-    if (restoreFocusRef.current) {
+    if (restoreFocusRef.current && canFocus()) {
       restoreFocusRef.current = false;
       editor.view.focus();
       scrollTiptapCaretIntoView(editor);
@@ -2476,10 +2479,10 @@ function ComposerPromptEditorTiptapInner(
       restoreFocusRef.current = editor.view.hasFocus();
       finishCompositionWait.current?.();
     };
-  }, [editor, restoreFocusRef]);
+  }, [editor, restoreFocusRef, canFocus]);
 
   const focusAt = (nextCursor: number, exactExpandedCursor?: number) => {
-    if (!editor) return;
+    if (!editor || !canFocus()) return;
     // view.focus() writes selection immediately; bare DOM focus waits 20ms and can misplace fast dictation.
     editor.view.focus();
     if (snapshotRef.current.value !== latestValueRef.current) return;

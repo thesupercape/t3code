@@ -7,7 +7,7 @@ import {
   isMavisLocalHostname,
   MAVIS_T3_ORIGIN,
   type TriageChange,
-  type TriageChangeOutcome,
+  TriageChangeOutcome,
   type TodayClient,
   type TodayCollection,
   type TodayPreferences,
@@ -47,7 +47,6 @@ import {
 } from "./TodayTriageWrite.ts";
 import { readConnectTriage } from "./TodayConnect.ts";
 import { defaultFrontdeskDb, linkChatsToTriage } from "./TodayChatLinks.ts";
-import { applyTriageEnrichment } from "./TodayTriageEnrich.ts";
 import { resolveStaleTriageConflict } from "./TodayTriageConflict.ts";
 import {
   markTriageItemActed,
@@ -552,7 +551,7 @@ function launchSource<T>(
   return true;
 }
 
-async function readConnectWithWaitingReturn(onEnriched?: () => void) {
+async function readConnectWithWaitingReturn() {
   try {
     const result = await promoteDueWaitingLoops();
     if (result.skipped.length > 0) {
@@ -567,10 +566,7 @@ async function readConnectWithWaitingReturn(onEnriched?: () => void) {
       Effect.logWarning("[Today] Waiting return check failed; continuing read", error),
     );
   }
-  return readConnectTriage(undefined, {
-    enableBackgroundHaiku: true,
-    ...(onEnriched ? { onCacheUpdated: onEnriched } : {}),
-  });
+  return readConnectTriage();
 }
 
 function triggerRefresh(
@@ -579,6 +575,7 @@ function triggerRefresh(
   mac: TodayMac,
   now: number,
   force = false,
+  skipConnect = false,
 ): boolean {
   const liveHome = isLiveHome(config);
   let startedAny = false;
@@ -602,21 +599,11 @@ function triggerRefresh(
       launchSource(store, config, mac, "background", store.sources.background, now, force, () =>
         readBackground(),
       ) || startedAny;
-    const onEnriched = () => {
-      const current = store.sources.connect.value;
-      if (!current) return;
-      const refreshed = applyTriageEnrichment(current);
-      store.sources.connect.value = {
-        ...current,
-        entries: refreshed.entries,
-        triageAnswers: refreshed.triageAnswers,
-      };
-      scheduleCompose(store, config, mac);
-    };
-    startedAny =
-      launchSource(store, config, mac, "connect", store.sources.connect, now, force, () =>
-        readConnectWithWaitingReturn(onEnriched),
-      ) || startedAny;
+    if (!skipConnect)
+      startedAny =
+        launchSource(store, config, mac, "connect", store.sources.connect, now, force, () =>
+          readConnectWithWaitingReturn(),
+        ) || startedAny;
     startedAny =
       launchSource(store, config, mac, "review", store.sources.review, now, force, () =>
         readReview(now),
@@ -726,6 +713,32 @@ export function markTodayTriageSeen(
   });
 }
 
+const decodeCheck = Schema.decodeSync(Schema.fromJsonString(TriageChangeOutcome));
+const runningChecks = new Map<string, Promise<TriageChangeOutcome>>();
+
+export function checkOneItem(
+  itemId: string,
+  run = execute,
+  source?: { title: string; summary: string },
+): Promise<TriageChangeOutcome> {
+  const pending = runningChecks.get(itemId);
+  if (pending) return pending;
+  const task = run(
+    "/usr/bin/python3",
+    [
+      "-I",
+      "-B",
+      NodePath.join(NodeOS.homedir(), "Codex_Workroom/Projects/FrontDesk/triage_refresh.py"),
+    ],
+    JSON.stringify({ itemId, source }),
+    130_000,
+  )
+    .then(decodeCheck)
+    .finally(() => runningChecks.delete(itemId));
+  runningChecks.set(itemId, task);
+  return task;
+}
+
 export function changeTodayTriage(
   config: TodayConfig,
   session: AuthenticatedSession,
@@ -735,6 +748,84 @@ export function changeTodayTriage(
     if (!todayUser(session) || todayMachine() !== "Mavis" || !isLiveHome(config)) return null;
     const store = getStore(config.dbPath, wallClockNow());
     const slot = store.sources.connect;
+    if (change.action === "reload" || change.action === "refresh") {
+      let outcome: TriageChangeOutcome | undefined;
+      try {
+        if (change.action === "refresh") {
+          const id = change.itemId;
+          let row = slot.value?.entries.find((entry) => entry.id === id);
+          if (id.startsWith("connect:") && !row?.triage?.refreshKey) {
+            row = (await readConnectTriage()).entries.find((entry) => entry.id === id);
+          }
+          if (row?.triage?.refreshKey) {
+            outcome = await checkOneItem(row.triage.refreshKey);
+          } else if (row?.triage?.threadId || /^thread:[\w:-]{1,160}$/.test(id)) {
+            outcome = await checkOneItem(
+              row?.triage?.threadId ? "thread:" + row.triage.threadId : id,
+            );
+          } else {
+            // These cards have no writable Connect loop. Use only the host's fresh
+            // source, never text supplied by the browser or an old local snapshot.
+            if (id.startsWith("review:")) {
+              const fresh = await readReview(wallClockNow());
+              const card = fresh.entries.find((entry) => entry.id === id);
+              const done = fresh.reviewCompletions.find((entry) => "review:" + entry.id === id);
+              if (done) outcome = { status: "checked", message: "Your answer is saved." };
+              if (card) {
+                const sameClient = fresh.entries.filter(
+                  (entry) => card.client && entry.client === card.client,
+                );
+                outcome = await checkOneItem(id, execute, {
+                  title: card.client || card.title,
+                  summary: (sameClient.length ? sameClient : [card])
+                    .map((entry) => [entry.title, entry.detail].join(" "))
+                    .join("\n")
+                    .slice(0, 1800),
+                });
+              }
+              store.sources.review.value = fresh;
+              store.sources.review.at = wallClockNow();
+              store.sources.review.failed = false;
+            } else if (id.startsWith("remote-waiting:")) {
+              const fresh = await readMillieT3(wallClockNow());
+              row = fresh.entries.find((entry) => entry.id === id);
+              store.sources.millie.value = fresh;
+              store.sources.millie.at = wallClockNow();
+              store.sources.millie.failed = false;
+            }
+            if (row && !outcome)
+              outcome = await checkOneItem(id, execute, {
+                title: row.title,
+                summary: [row.status, row.detail, row.nextAction].join(" "),
+              });
+            outcome ??= {
+              status: "unavailable",
+              message: "This card has changed. Check the refreshed list.",
+            };
+          }
+        } else {
+          triggerRefresh(store, config, "Mavis", wallClockNow(), true, true);
+        }
+        const generation = (slot.generation ?? 0) + 1;
+        slot.generation = generation;
+        const fresh = await readConnectTriage();
+        if (generation === slot.generation) {
+          slot.value = fresh;
+          slot.failed = false;
+          slot.at = wallClockNow();
+          store.liveConnectLoaded = true;
+          scheduleCompose(store, config, "Mavis");
+        }
+        return outcome ?? { status: "checked", message: "List refreshed." };
+      } catch {
+        return (
+          outcome ?? {
+            status: "unavailable",
+            message: "Couldn’t finish checking. Refresh the list and try again.",
+          }
+        );
+      }
+    }
     const answerOnly =
       change.action === "answer" ||
       change.action === "defer" ||

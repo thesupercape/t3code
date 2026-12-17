@@ -36,6 +36,13 @@ const TriageConflictContext = {
 };
 
 export const TriageChange = Schema.Union([
+  Schema.Struct({ action: Schema.Literal("reload") }),
+  Schema.Struct({
+    action: Schema.Literal("refresh"),
+    keys: Schema.Array(Text),
+    ...TriageConflictContext,
+    itemId: Text,
+  }),
   Schema.Struct({ action: Schema.Literal("undo"), token: Text }),
   Schema.Struct({
     action: Schema.Literals(["settle", "return", "unsnooze"]),
@@ -81,6 +88,7 @@ export const TriageChange = Schema.Union([
 export type TriageChange = typeof TriageChange.Type;
 
 export const TriageChangeOutcome = Schema.Union([
+  Schema.Struct({ status: Schema.Literal("checked"), message: Text }),
   Schema.Struct({
     status: Schema.Literal("ok"),
     token: Text,
@@ -158,6 +166,9 @@ export const TodayEntry = Schema.Struct({
     Schema.Struct({
       outcome: Schema.optionalKey(Schema.Literals(["proved_done", "not_needed", "answered"])),
       actionKey: Schema.optionalKey(Text),
+      refreshKey: Schema.optionalKey(Text),
+      mayBeStale: Schema.optionalKey(Schema.Boolean),
+      checkedAt: Schema.optionalKey(Text),
       answerKey: Schema.optionalKey(Text),
       actionTitle: Schema.optionalKey(Text),
       question: Schema.optionalKey(Text),

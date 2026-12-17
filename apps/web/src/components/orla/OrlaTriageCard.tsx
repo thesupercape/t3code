@@ -110,6 +110,7 @@ import {
   type ShapedDecision,
 } from "./triageFormat";
 import { classifyOrlaRailThread } from "./orlaClientRail.logic";
+import { TriageCheck, TriageCheckResults } from "./TriageCheck";
 import { TriageMoreMenu } from "./TriageMoreMenu";
 import { TriagePhoneDeck } from "./TriagePhoneDeck";
 import { TriageTopicHeader } from "./TriageTopicHeader";
@@ -753,7 +754,9 @@ function fallbackStartChatPrompts(point?: RankedPoint): readonly string[] {
   ];
 }
 
-function pendingActionLabel(change: TriageChange, routeTo: string): string {
+type CardChange = Exclude<TriageChange, { action: "reload" | "refresh" }>;
+
+function pendingActionLabel(change: CardChange, routeTo: string): string {
   switch (change.action) {
     case "answer":
       return `Sending to ${routeTo}…`;
@@ -1282,7 +1285,7 @@ export function OrlaTriageCard({
   }
 
   async function changeConnect(
-    change: TriageChange,
+    change: CardChange,
     targetPoint?: RankedPoint,
     at = now,
   ): Promise<boolean> {
@@ -1374,6 +1377,7 @@ export function OrlaTriageCard({
         return false;
       }
 
+      if (outcome.status !== "ok") return false;
       const { token } = outcome;
       if (targetPoint) {
         setConflictByItem((prev) => {
@@ -2072,7 +2076,7 @@ export function OrlaTriageCard({
     if (!replyBox || changing || !host.changeTriage) return;
     const note = replyBox.note.trim();
     const dateLabel = replyBox.date ? formatDueDay(replyBox.date).replace(/^Due /, "") : "";
-    const run = (change: TriageChange, point: RankedPoint, advanceOnDeck: boolean) => {
+    const run = (change: CardChange, point: RankedPoint, advanceOnDeck: boolean) => {
       void changeConnect(change, point).then((ok) => {
         if (ok && advanceOnDeck && showPhoneDeck && phoneDeck.nextId) {
           setDeckItemId(phoneDeck.nextId);
@@ -2164,6 +2168,19 @@ export function OrlaTriageCard({
         false,
       );
     }
+  }
+
+  function checkControl(point: Point) {
+    if (!live) return null;
+    return (
+      <TriageCheck
+        environmentId={host.environmentId}
+        point={point}
+        change={host.changeTriage}
+        now={now}
+        disabled={Boolean(pendingByItem[point.id])}
+      />
+    );
   }
 
   function row(box: RankedBox, point: RankedPoint, lane = "") {
@@ -2268,7 +2285,9 @@ export function OrlaTriageCard({
                 </span>
               )}
               {shaped.urgent && <span className={cn(pill, tint.red)}>Urgent</span>}
-              <span className={cn(pill, kindTint[shaped.kind])}>{shaped.kindLabel}</span>
+              {writeKey && (
+                <span className={cn(pill, kindTint[shaped.kind])}>{shaped.kindLabel}</span>
+              )}
               <span className="text-xs font-medium tabular-nums text-muted-foreground">
                 {shaped.minutes} min
               </span>
@@ -2329,10 +2348,12 @@ export function OrlaTriageCard({
             </div>
           )}
           <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-            {consequences.yesEffect &&
-            (consequences.mode === "yes_no" ||
-              consequences.mode === "yes_no_date" ||
-              consequences.mode === "yes_no_detail") ? (
+            {!writeKey ? (
+              "Check this item before deciding what to do next."
+            ) : consequences.yesEffect &&
+              (consequences.mode === "yes_no" ||
+                consequences.mode === "yes_no_date" ||
+                consequences.mode === "yes_no_detail") ? (
               <>
                 <strong className="text-foreground">Yes:</strong> {consequences.yesEffect}
                 {consequences.noEffect && (
@@ -2345,7 +2366,7 @@ export function OrlaTriageCard({
             ) : (
               consequences.defaultNote
             )}
-            {consequences.snoozeNote && <> {consequences.snoozeNote}</>}
+            {canDefer && consequences.snoozeNote && <> {consequences.snoozeNote}</>}
           </p>
           {inlineThink && (
             <div
@@ -2400,7 +2421,7 @@ export function OrlaTriageCard({
             </div>
           )}
           <div className="mt-2 flex min-w-0 flex-wrap items-center gap-1.5">
-            {consequences.mode === "yes_no" && (
+            {writeKey && consequences.mode === "yes_no" && (
               <>
                 <Button
                   size="xs"
@@ -2442,7 +2463,7 @@ export function OrlaTriageCard({
                 </Button>
               </>
             )}
-            {consequences.mode === "self_task" && (
+            {writeKey && consequences.mode === "self_task" && (
               <Button
                 size="xs"
                 variant="default"
@@ -2463,7 +2484,7 @@ export function OrlaTriageCard({
                 Done, I did it
               </Button>
             )}
-            {consequences.mode === "yes_no_date" && (
+            {writeKey && consequences.mode === "yes_no_date" && (
               <>
                 <Button
                   size="xs"
@@ -2505,7 +2526,7 @@ export function OrlaTriageCard({
                 </Button>
               </>
             )}
-            {consequences.mode === "yes_no_detail" && (
+            {writeKey && consequences.mode === "yes_no_detail" && (
               <>
                 <Button
                   size="xs"
@@ -2547,7 +2568,7 @@ export function OrlaTriageCard({
                 </Button>
               </>
             )}
-            {consequences.mode === "choice" && (
+            {writeKey && consequences.mode === "choice" && (
               <>
                 {consequences.choices.map((choice) => (
                   <Button
@@ -2592,7 +2613,7 @@ export function OrlaTriageCard({
                 </Button>
               </>
             )}
-            {(consequences.mode === "reply" || consequences.mode === "reply_date") && (
+            {writeKey && (consequences.mode === "reply" || consequences.mode === "reply_date") && (
               <Button
                 size="xs"
                 variant="default"
@@ -2613,6 +2634,7 @@ export function OrlaTriageCard({
                 Answer
               </Button>
             )}
+            {checkControl(point)}
             {canDefer && (
               <Button
                 size="xs"
@@ -2868,6 +2890,7 @@ export function OrlaTriageCard({
               </span>
             )}
           </div>
+          {checkControl(point)}
           {finished ? (
             <div className="flex items-center gap-1">
               <Button
@@ -3292,6 +3315,7 @@ export function OrlaTriageCard({
                                     : triageProgress(rp)}
                             </div>
                           </div>
+                          {checkControl(rp)}
                           {rp.actionKey &&
                             (rp.owner === "Client contact" || rp.waitingReturned) &&
                             host.changeTriage && (
@@ -3926,7 +3950,7 @@ export function OrlaTriageCard({
 
     const primaryActions = (
       <>
-        {consequences.mode === "yes_no" && (
+        {writeKey && consequences.mode === "yes_no" && (
           <div className="grid grid-cols-2 gap-2">
             <Button
               size="lg"
@@ -3967,7 +3991,7 @@ export function OrlaTriageCard({
             </Button>
           </div>
         )}
-        {consequences.mode === "self_task" && (
+        {writeKey && consequences.mode === "self_task" && (
           <Button
             size="lg"
             variant="default"
@@ -3991,51 +4015,52 @@ export function OrlaTriageCard({
             Done, I did it
           </Button>
         )}
-        {(consequences.mode === "yes_no_date" || consequences.mode === "yes_no_detail") && (
-          <div className="grid grid-cols-2 gap-2">
-            <Button
-              size="lg"
-              variant="default"
-              className="min-h-12"
-              disabled={changing || !canAnswer}
-              onClick={() =>
-                writeKey &&
-                setReplyBox({
-                  id: point.id,
-                  key: writeKey,
-                  point,
-                  mode: consequences.mode === "yes_no_date" ? "yes_date" : "yes_detail",
-                  routeTo: shaped.routeTo,
-                  note: activeReply?.id === point.id ? activeReply.note : "",
-                  date: activeReply?.id === point.id ? activeReply.date : "",
-                })
-              }
-            >
-              {consequences.mode === "yes_no_date" ? "Yes + date" : "Yes + details"}
-            </Button>
-            <Button
-              size="lg"
-              variant="outline"
-              className="min-h-12"
-              disabled={changing || !canAnswer}
-              onClick={() =>
-                writeKey &&
-                setReplyBox({
-                  id: point.id,
-                  key: writeKey,
-                  point,
-                  mode: "no",
-                  routeTo: shaped.routeTo,
-                  note: activeReply?.id === point.id ? activeReply.note : "",
-                  date: "",
-                })
-              }
-            >
-              No
-            </Button>
-          </div>
-        )}
-        {consequences.mode === "choice" && (
+        {writeKey &&
+          (consequences.mode === "yes_no_date" || consequences.mode === "yes_no_detail") && (
+            <div className="grid grid-cols-2 gap-2">
+              <Button
+                size="lg"
+                variant="default"
+                className="min-h-12"
+                disabled={changing || !canAnswer}
+                onClick={() =>
+                  writeKey &&
+                  setReplyBox({
+                    id: point.id,
+                    key: writeKey,
+                    point,
+                    mode: consequences.mode === "yes_no_date" ? "yes_date" : "yes_detail",
+                    routeTo: shaped.routeTo,
+                    note: activeReply?.id === point.id ? activeReply.note : "",
+                    date: activeReply?.id === point.id ? activeReply.date : "",
+                  })
+                }
+              >
+                {consequences.mode === "yes_no_date" ? "Yes + date" : "Yes + details"}
+              </Button>
+              <Button
+                size="lg"
+                variant="outline"
+                className="min-h-12"
+                disabled={changing || !canAnswer}
+                onClick={() =>
+                  writeKey &&
+                  setReplyBox({
+                    id: point.id,
+                    key: writeKey,
+                    point,
+                    mode: "no",
+                    routeTo: shaped.routeTo,
+                    note: activeReply?.id === point.id ? activeReply.note : "",
+                    date: "",
+                  })
+                }
+              >
+                No
+              </Button>
+            </div>
+          )}
+        {writeKey && consequences.mode === "choice" && (
           <div className="grid gap-2">
             {consequences.choices.map((choice) => (
               <Button
@@ -4084,7 +4109,7 @@ export function OrlaTriageCard({
             </Button>
           </div>
         )}
-        {(consequences.mode === "reply" || consequences.mode === "reply_date") && (
+        {writeKey && (consequences.mode === "reply" || consequences.mode === "reply_date") && (
           <Button
             size="lg"
             variant="default"
@@ -4111,6 +4136,7 @@ export function OrlaTriageCard({
 
     const secondaryActions = (
       <>
+        {checkControl(point)}
         {showWaitingReturn && point.actionKey && (
           <Button
             size="xs"
@@ -4308,10 +4334,12 @@ export function OrlaTriageCard({
         )}
         pendingLabel={pendingByItem[point.id]?.label}
         consequenceLine={
-          consequences.yesEffect &&
-          (consequences.mode === "yes_no" ||
-            consequences.mode === "yes_no_date" ||
-            consequences.mode === "yes_no_detail") ? (
+          !writeKey ? (
+            "Check this item before deciding what to do next."
+          ) : consequences.yesEffect &&
+            (consequences.mode === "yes_no" ||
+              consequences.mode === "yes_no_date" ||
+              consequences.mode === "yes_no_detail") ? (
             <>
               <strong className="text-foreground">Yes:</strong> {consequences.yesEffect}
               {consequences.noEffect && (
@@ -4517,7 +4545,8 @@ export function OrlaTriageCard({
                   <span className="text-muted-foreground">({item.answerText})</span>
                   {item.proof && <div className="text-muted-foreground">{item.proof}</div>}
                 </div>
-                <div className="flex shrink-0 items-center gap-1.5">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {checkControl({ id: item.id, text: item.title, clientName: item.clientName })}
                   <span className={cn(pill, item.done ? green : tint.blue)}>{item.statusText}</span>
                   {item.threadRef && (
                     <Button
@@ -4574,6 +4603,7 @@ export function OrlaTriageCard({
                         >
                           {point.text}
                         </button>
+                        {checkControl(point)}
                         {details !== point.id && <InlineTodaySummary point={point} compact />}
                         {details === point.id && (
                           <PointReview point={point} box={doneBox} fields={reviewFields(point)} />
@@ -4620,6 +4650,7 @@ export function OrlaTriageCard({
                         {formatSnoozeReturnLabel(point.snoozedUntil)}
                       </div>
                     </div>
+                    {checkControl(point)}
                     {key && host.changeTriage && (
                       <Button
                         size="xs"
@@ -4813,6 +4844,7 @@ export function OrlaTriageCard({
       className="@container/triage grid min-w-0 gap-3 text-sm text-foreground [overflow-wrap:anywhere]"
     >
       {searchBar && toolbar ? createPortal(toolbar, searchBar) : toolbar}
+      {live && !compact && <TriageCheckResults environmentId={host.environmentId} now={now} />}
       {searching ? filtered : regular}
     </section>
   );

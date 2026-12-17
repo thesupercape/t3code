@@ -17,7 +17,7 @@ import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { expect, it, vi } from "vite-plus/test";
-import { cdp, page, userEvent } from "vite-plus/test/browser";
+import { cdp, commands, page, userEvent } from "vite-plus/test/browser";
 
 import { toastManager } from "./ui/toast";
 import { readPositionKey, recordAcceptedSend } from "./chat/unreadMessages.logic";
@@ -29,6 +29,7 @@ import "~/components/ChatView";
 import { DraftId, readComposerDraftPrompt, useComposerDraftStore } from "~/composerDraftStore";
 import { removeLocalStorageItem } from "~/hooks/useLocalStorage";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
+import { activeTarget, dock, panes, readPaneLayout, savePaneLayout, visit } from "~/chatPaneLayout";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { getRouter } from "~/router";
 import { buildAskAboutPullRequestHandoff } from "~/components/pullRequest/pullRequestDetail.logic";
@@ -2011,4 +2012,258 @@ it("F2 right after clicking the open thread's sidebar row still starts its renam
   );
   // The focused surface (a terminal, when one has focus) must not also receive the F2.
   expect(focusedKeys).toEqual([]);
+});
+
+const paneStorageKey = "t3code:chat-panes:v1";
+function paneWorkspace(stack: DisposableStack, threads: readonly FakeThread[]) {
+  stack.use(installFakeEnvironment(threads, { acceptCommands: true }));
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+    threadPopoutWindowsEnabled: true,
+  });
+  const styles = document.createElement("style");
+  styles.textContent = appStyles;
+  document.head.append(styles);
+  stack.defer(() => {
+    styles.remove();
+    localStorage.removeItem(paneStorageKey);
+    for (const thread of threads)
+      useComposerDraftStore.getState().clearComposerContent(paneThreadRef(thread));
+  });
+}
+const paneThreadRef = (thread: FakeThread) => scopeThreadRef(ENVIRONMENT_ID, thread.id);
+const paneAnswer = (thread: FakeThread) => `Answer 0 for ${thread.id}.`;
+const paneRoute = (thread: FakeThread) => `/${ENVIRONMENT_ID}/${thread.id}`;
+
+function paneFor(thread: FakeThread): HTMLElement {
+  const pane = [...document.querySelectorAll<HTMLElement>("[data-chat-pane]")].find((element) =>
+    element.textContent?.includes(paneAnswer(thread)),
+  );
+  expect(pane).toBeDefined();
+  return pane!;
+}
+
+function sidebarRow(thread: FakeThread): HTMLElement {
+  const row = document.querySelector<HTMLElement>(
+    `[data-sidebar-row="${CSS.escape(scopedThreadKey(paneThreadRef(thread)))}"]`,
+  );
+  expect(row).not.toBeNull();
+  return row!;
+}
+
+// Hold the real browser pointer across the app's drag lifecycle, including pointer capture.
+async function dragPanePointer(source: Element, target: Element, x: number, y: number) {
+  await page.elementLocator(source).hover();
+  await commands.pointerDown();
+  try {
+    const rect = target.getBoundingClientRect();
+    await page.elementLocator(target).hover({
+      position: { x: Math.round(rect.width * x), y: Math.round(rect.height * y) },
+      force: true,
+    });
+  } finally {
+    await commands.pointerUp();
+  }
+}
+
+// Cross-window mouse drags cannot be driven by the browser-test iframe. Dispatch the same
+// captured pointer events the native window sends when the button is released outside it.
+async function crossWindowDrag(grip: HTMLElement, target: { x: number; y: number }) {
+  const view = grip.ownerDocument.defaultView!;
+  const start = grip.getBoundingClientRect();
+  const x = start.left + start.width / 2;
+  const y = start.top + start.height / 2;
+  using _capture = vi.spyOn(grip, "setPointerCapture").mockImplementation(() => {});
+  using _captured = vi.spyOn(grip, "hasPointerCapture").mockReturnValue(true);
+  const dispatch = (
+    type: string,
+    clientX: number,
+    clientY: number,
+    screenX: number,
+    screenY: number,
+  ) => {
+    grip.dispatchEvent(
+      new PointerEvent(type, {
+        bubbles: true,
+        cancelable: true,
+        pointerId: 1,
+        pointerType: "mouse",
+        isPrimary: true,
+        button: 0,
+        buttons: type === "pointerup" ? 0 : 1,
+        clientX,
+        clientY,
+        screenX,
+        screenY,
+      }),
+    );
+  };
+  await act(async () => {
+    dispatch("pointerdown", x, y, view.screenX + x, view.screenY + y);
+    // A captured pointer can have coordinates beyond the originating window's viewport.
+    dispatch("pointermove", view.innerWidth + 100, y, target.x, target.y);
+    dispatch("pointerup", view.innerWidth + 100, y, target.x, target.y);
+    dispatch("lostpointercapture", view.innerWidth + 100, y, target.x, target.y);
+  });
+}
+
+it("chat panes split, stack, focus, resize and restore the layout", async () => {
+  const first = threadWithHistory("pane-first", 1);
+  const second = threadWithHistory("pane-second", 1);
+  const third = threadWithHistory("pane-third", 1);
+  using stack = new DisposableStack();
+  paneWorkspace(stack, [first, second, third]);
+  await page.viewport(1540, 940);
+  const router = getRouter(createMemoryHistory({ initialEntries: [paneRoute(first)] }));
+  await router.load();
+  await using app = await render(<AppRoot router={router} />, { router: false });
+  await expect.element(app.getByText(paneAnswer(first))).toBeVisible();
+  await expect.element(app.getByText(second.title).first()).toBeVisible();
+
+  // Drag the ordinary sidebar row to the right of the first chat.
+  await dragPanePointer(sidebarRow(second), paneFor(first), 0.95, 0.45);
+  await expect.element(app.getByText(paneAnswer(second))).toBeVisible();
+  const firstPane = paneFor(first);
+  const secondPane = paneFor(second);
+  expect(firstPane.getBoundingClientRect().right).toBeLessThanOrEqual(
+    secondPane.getBoundingClientRect().left,
+  );
+
+  // A third chat stacks below the original; all three retain real chat views.
+  await expect.element(app.getByText(third.title).first()).toBeVisible();
+  await dragPanePointer(sidebarRow(third), firstPane, 0.5, 0.995);
+  await expect.element(app.getByText(paneAnswer(third))).toBeVisible();
+  expect(paneFor(first).getBoundingClientRect().bottom).toBeLessThanOrEqual(
+    paneFor(third).getBoundingClientRect().top,
+  );
+  expect(document.querySelectorAll("[data-chat-pane]")).toHaveLength(3);
+
+  // Moving the divider changes both adjacent panes' actual dimensions.
+  const divider = [...document.querySelectorAll<HTMLElement>("[data-pane-divider]")].find(
+    (element) => {
+      const rect = element.getBoundingClientRect();
+      return rect.height > rect.width;
+    },
+  );
+  expect(divider).toBeDefined();
+  const priorWidth = paneFor(second).getBoundingClientRect().width;
+  await dragPanePointer(divider!, paneFor(second), 0.3, 0.5);
+  await vi.waitFor(() =>
+    expect(paneFor(second).getBoundingClientRect().width).not.toBe(priorWidth),
+  );
+  const resizedWidth = paneFor(second).getBoundingClientRect().width;
+  for (const thread of [first, second, third]) {
+    const pane = paneFor(thread);
+    expect(pane.querySelector("[data-pane-grip]")?.getBoundingClientRect().width).toBeGreaterThan(
+      0,
+    );
+    for (const button of pane.querySelectorAll("[data-pane-grip], [data-close-pane]")) {
+      expect(button.getBoundingClientRect().right).toBeLessThanOrEqual(
+        pane.getBoundingClientRect().right,
+      );
+    }
+  }
+
+  // The persisted tree includes all three threads and the active thread.
+  const persisted = await vi.waitFor(() => {
+    const saved = readPaneLayout();
+    expect(saved).not.toBeNull();
+    expect(panes(saved!.root).map((pane) => pane.target)).toEqual(
+      expect.arrayContaining(
+        [first, second, third].map((thread) => ({
+          kind: "server",
+          threadRef: paneThreadRef(thread),
+        })),
+      ),
+    );
+    expect(activeTarget(saved!)).toEqual({ kind: "server", threadRef: paneThreadRef(third) });
+    return saved!;
+  });
+  await router.navigate({ to: "/" });
+  await router.navigate({ href: paneRoute(third) });
+  await expect.element(app.getByText(paneAnswer(third))).toBeVisible();
+  expect(readPaneLayout()).toEqual(persisted);
+
+  expect(paneFor(second).getBoundingClientRect().width).toBeCloseTo(resizedWidth, 0);
+  // Closing a pane returns its space to the others without archiving any thread.
+  await page.elementLocator(paneFor(third).querySelector("[data-close-pane]")!).click();
+  await expect.element(app.getByText(paneAnswer(third))).not.toBeInTheDocument();
+  expect(document.querySelectorAll("[data-chat-pane]")).toHaveLength(2);
+  await expect.element(app.getByText(third.title).first()).toBeVisible();
+});
+
+it("chat panes detach a chat by its grip and return it from the detached window", async () => {
+  const first = threadWithHistory("pane-detach-first", 1);
+  const second = threadWithHistory("pane-detach-second", 1);
+  using stack = new DisposableStack();
+  paneWorkspace(stack, [first, second]);
+  await page.viewport(1540, 940);
+  savePaneLayout(
+    dock(
+      visit(null, { kind: "server", threadRef: paneThreadRef(first) }),
+      { kind: "server", threadRef: paneThreadRef(second) },
+      0,
+      "right",
+    ),
+  );
+  const router = getRouter(createMemoryHistory({ initialEntries: [paneRoute(second)] }));
+  await router.load();
+  await using app = await render(<AppRoot router={router} />, { router: false });
+  await expect.element(app.getByText(paneAnswer(first))).toBeVisible();
+  await expect.element(app.getByText(paneAnswer(second))).toBeVisible();
+
+  // The composer really belongs to this chat; changing focus changes the route and preserves drafts.
+  const firstEditor = page.elementLocator(paneFor(first)).getByTestId("composer-editor");
+  await firstEditor.click();
+  await vi.waitFor(() => expect(router.state.location.pathname).toBe(paneRoute(first)));
+  await insertText("first pane draft");
+  expect(paneFor(first).dataset.paneActive).toBe("true");
+  const secondEditor = page.elementLocator(paneFor(second)).getByTestId("composer-editor");
+  await secondEditor.click();
+  await vi.waitFor(() => expect(router.state.location.pathname).toBe(paneRoute(second)));
+  await insertText("second pane draft");
+  expect(paneFor(second).dataset.paneActive).toBe("true");
+  await expect.element(firstEditor).toHaveTextContent("first pane draft");
+  await expect.element(secondEditor).toHaveTextContent("second pane draft");
+
+  // Simulate the native boundary in a headless Chromium child. The rest is the app's own
+  // pop-out store, portal and chat views, including the real grip event handlers.
+  const allow = vi.fn();
+  const reveal = vi.fn();
+  const originalPane = paneFor(second);
+  const originalGrip = originalPane.querySelector<HTMLElement>("[data-pane-grip]")!;
+  {
+    using _bridge = stubGlobal("desktopBridge", {
+      allowThreadPopout: allow,
+      revealThreadPopout: reveal,
+      revealWindow: reveal,
+      onMenuAction: () => () => {},
+      getWindowZoomFactor: () => 1,
+      getLocalEnvironmentEnabled: () => true,
+      getLocalEnvironmentBootstraps: () => [],
+    });
+    await crossWindowDrag(originalGrip, {
+      x: window.screenX + window.outerWidth + 100,
+      y: window.screenY + 300,
+    });
+    await vi.waitFor(() => expect(threadPopoutWindow(paneThreadRef(second))).toBeDefined());
+    expect(allow).toHaveBeenCalledOnce();
+    const child = threadPopoutWindow(paneThreadRef(second))!;
+    await vi.waitFor(() => expect(child.document.body.textContent).toContain(paneAnswer(second)));
+    expect(document.body.textContent).not.toContain(paneAnswer(second));
+    const childGrip = child.document.querySelector<HTMLElement>("[data-pane-grip]")!;
+    expect(childGrip).not.toBeNull();
+    const placeholder = originalPane.getBoundingClientRect();
+    await crossWindowDrag(childGrip, {
+      x: window.screenX + placeholder.left + placeholder.width / 2,
+      y: window.screenY + placeholder.top + placeholder.height / 2,
+    });
+    await expect.element(app.getByText(paneAnswer(second))).toBeVisible();
+    expect(threadPopoutWindow(paneThreadRef(second))).toBeUndefined();
+    expect(child.closed).toBe(true);
+  }
+  await expect
+    .element(page.elementLocator(paneFor(second)).getByTestId("composer-editor"))
+    .toHaveTextContent("second pane draft");
 });

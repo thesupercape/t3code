@@ -27,7 +27,10 @@ vi.mock("electron", async (importOriginal) => ({
         bounds: { x: 0, y: 0, width: 1920, height: 1080 },
       },
     ]),
-    getDisplayMatching: vi.fn(() => ({ workAreaSize: { width: 1024, height: 1040 } })),
+    getDisplayMatching: vi.fn(() => ({ workArea: { x: 0, y: 24, width: 1024, height: 1040 } })),
+    getDisplayNearestPoint: vi.fn(() => ({
+      workArea: { x: -1600, y: 24, width: 1600, height: 1000 },
+    })),
   },
 }));
 
@@ -45,7 +48,7 @@ import * as ElectronPowerMonitor from "../electron/ElectronPowerMonitor.ts";
 import * as ElectronShell from "../electron/ElectronShell.ts";
 import * as ElectronTheme from "../electron/ElectronTheme.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
-import { SNAP_SHOT_EVENT_CHANNEL } from "../ipc/channels.ts";
+import { SNAP_SHOT_EVENT_CHANNEL, THREAD_POPOUT_BOUNDS_CHANNEL } from "../ipc/channels.ts";
 import * as DesktopServerExposure from "../backend/DesktopServerExposure.ts";
 import * as DesktopWindow from "./DesktopWindow.ts";
 import {
@@ -1013,6 +1016,58 @@ describe("DesktopWindow", () => {
           return callback.mock.lastCall?.[0];
         });
         assert.deepEqual(answers, [false, true]);
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
+  it.effect("remembers a pop-out through quit and forgets one the user closed", () =>
+    Effect.gen(function* () {
+      const owner = makeFakeBrowserWindow();
+      const layer = layerTest({
+        window: owner.window,
+        createCount: yield* Ref.make(0),
+        mainWindow: yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none()),
+      });
+      yield* Effect.gen(function* () {
+        const desktop = yield* DesktopWindow.DesktopWindow;
+        const state = yield* DesktopState.DesktopState;
+        yield* desktop.ensureMain;
+        const open = vi.mocked(owner.window.webContents.setWindowOpenHandler).mock.lastCall?.[0];
+        const created = owner.webContentsListeners.get("did-create-window");
+        if (!open || !created) return yield* Effect.die("missing window handlers");
+        const drop = "t3-thread-popout:1";
+        yield* desktop.allowThreadPopout(drop, { point: { x: -800, y: 10 } });
+        const dragged = open({ url: "about:blank", frameName: drop } as Electron.HandlerDetails);
+        if (dragged.action !== "allow") return yield* Effect.die("drop was denied");
+        const options = dragged.overrideBrowserWindowOptions;
+        assert.deepEqual([options?.x, options?.y], [-1340, 24]);
+        const first = makeFakeBrowserWindow();
+        created(first.window, { frameName: drop, options });
+        first.windowListeners.get("closed")?.();
+        assert.deepEqual(owner.send.mock.lastCall, [THREAD_POPOUT_BOUNDS_CHANNEL, drop, null]);
+
+        // The second monitor is gone on restart.
+        const name = "t3-thread-popout:2";
+        yield* desktop.allowThreadPopout(name, {
+          restore: { x: -1340, y: 10, width: 1080, height: 800 },
+        });
+        const restored = open({ url: "about:blank", frameName: name } as Electron.HandlerDetails);
+        if (restored.action !== "allow") return yield* Effect.die("restore was denied");
+        const frame = restored.overrideBrowserWindowOptions;
+        assert.deepEqual(
+          [frame?.x, frame?.y, frame?.width, frame?.height, frame?.show],
+          [0, 24, 1024, 800, false],
+        );
+        const second = makeFakeBrowserWindow();
+        created(second.window, { frameName: name, options: frame });
+        assert.equal(vi.mocked(second.window.showInactive).mock.calls.length, 1);
+        yield* Ref.set(state.quitting, true);
+        second.windowListeners.get("closed")?.();
+        assert.deepEqual(owner.send.mock.lastCall, [
+          THREAD_POPOUT_BOUNDS_CHANNEL,
+          name,
+          second.window.getBounds(),
+        ]);
       }).pipe(Effect.provide(layer));
     }),
   );

@@ -6,7 +6,7 @@ import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { getDocumentActivity, subscribeDocumentActivity } from "~/lib/documentActivity";
 import { Button } from "../ui/button";
-import { HiddenThreadContext } from "./backgroundThread";
+import { HiddenThreadContext, InactiveChatPaneContext } from "./backgroundThread";
 import type { MessagesTimelineHistoryControls } from "./MessagesTimeline";
 import type { MessagesTimelineRow } from "./MessagesTimeline.logic";
 import type { TimelineViewport } from "./timelineViewport";
@@ -61,7 +61,11 @@ export function useUnreadMessages(
   return { unread, markRead };
 }
 
-export function UnreadDivider(props: {
+export function UnreadDivider({
+  ref,
+  count,
+  onMarkRead,
+}: {
   ref: Ref<HTMLDivElement>;
   count: number;
   onMarkRead: () => void;
@@ -69,13 +73,13 @@ export function UnreadDivider(props: {
   const gt = useGT();
   return (
     <div
-      ref={props.ref}
+      ref={ref}
       data-unread-divider=""
       className="chat-content-lane flex justify-center border-t-2 border-warning pb-2 select-none"
     >
       <div className="flex max-w-full items-center gap-2 rounded-b-2xl bg-warning/20 py-1 ps-3 pe-1 text-xs font-semibold text-foreground">
-        <span>{gt`Unread from here · ${{ count: props.count }} new`}</span>
-        <Button size="xs" variant="outline" onClick={props.onMarkRead}>
+        <span>{gt`Unread from here · ${{ count }} new`}</span>
+        <Button size="xs" variant="outline" onClick={onMarkRead}>
           <T>Mark read</T>
         </Button>
       </div>
@@ -96,6 +100,7 @@ export function UnreadNavigation(props: {
   const { viewport, marker, bottom, inset, latestId, paused } = props;
   const onMarkRead = useStableCallback(props.onMarkRead);
   const hidden = use(HiddenThreadContext);
+  const reading = !hidden && !use(InactiveChatPaneContext);
   const [visibleMarker, setVisibleMarker] = useState<Element | null>(null);
   const markerVisible = marker !== null && marker === visibleMarker;
   const seen = useRef(false);
@@ -104,15 +109,15 @@ export function UnreadNavigation(props: {
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Leaving the thread should acknowledge only an end the reader actually saw.
   useLayoutEffect(() => {
-    if (hidden) return;
+    if (!reading) return;
     return () => {
       if (readOnLeave.current) onMarkRead();
     };
-  }, [hidden, onMarkRead]);
+  }, [reading, onMarkRead]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Only a focused window can finish reading the thread.
   useLayoutEffect(() => {
-    if (hidden || paused) {
+    if (!reading || paused) {
       scrolledThrough.current = null;
       return;
     }
@@ -166,7 +171,7 @@ export function UnreadNavigation(props: {
       stopActivity();
       cancel();
     };
-  }, [viewport, markerVisible, inset, latestId, paused, hidden, onMarkRead]);
+  }, [viewport, markerVisible, inset, latestId, paused, reading, onMarkRead]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- A row can leave the draw buffer on either side of the viewport.
   useLayoutEffect(() => {
