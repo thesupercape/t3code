@@ -5,7 +5,6 @@ import {
 } from "@t3tools/client-runtime/environment";
 import {
   DEFAULT_SERVER_SETTINGS,
-  ProviderInstanceId,
   type ScopedProjectRef,
   type T3ProjectFile,
   type ThreadGroup,
@@ -143,18 +142,7 @@ export function createNewThreadHandler(router: AnyRouter) {
     } = useComposerDraftStore.getState();
     // Never over text the user wrote: a draft can gain some while this awaits.
     const seedPrompt = (draftId: DraftId) => {
-      if (composerDraftHasUserContent(getComposerDraft(draftId))) return;
-      if (project?.workspaceRoot.endsWith("/Codex_Workroom")) {
-        setModelSelection(
-          draftId,
-          {
-            instanceId: ProviderInstanceId.make("codex-christine"),
-            model: "gpt-6.1-sol",
-            options: [{ id: "reasoningEffort", value: "high" }],
-          },
-          { replaceOptions: true },
-        );
-      }
+      // Only the prompt: the model stays the Settings default the caller already applied.
       if (options?.prompt === undefined) return;
       if (composerDraftHasUserContent(getComposerDraft(draftId))) return;
       setPrompt(draftId, options.prompt);

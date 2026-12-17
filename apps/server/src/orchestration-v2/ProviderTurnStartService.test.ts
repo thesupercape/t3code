@@ -1817,6 +1817,34 @@ effectIt.effect(
     }),
 );
 
+effectIt.effect("loads Workroom startup for a first turn on her Neon default", () =>
+  Effect.gen(function* () {
+    const home = yield* HostProcess.HomeDirectory;
+    const harness = makeLocalCommandHarness({
+      text: "Start here.",
+      startup: "CURRENT WORKROOM AGENTS AND ROUTING",
+      workspaceRoot: `${home}/Codex_Workroom`,
+      failReadsAfterRunning: true,
+    });
+    const initial = harness.projection();
+    harness.setProjection({
+      ...initial,
+      runs: initial.runs.map((run) => ({
+        ...run,
+        ordinal: 1,
+        modelSelection: {
+          instanceId: ProviderInstanceId.make("antigravity"),
+          model: "gemini-4-neon",
+        },
+      })),
+    });
+    yield* harness.start;
+    const started = harness.startRootRun.mock.calls[0]![0];
+    expect(started.sectionContext).toContain("CURRENT WORKROOM AGENTS AND ROUTING");
+    expect(started.message.text).toBe("Start here.");
+  }),
+);
+
 effectIt.effect.each(["user", "agent"] as const)(
   "binds a Chrome handoff to the delegating Orla turn (source %s)",
   (author) =>
