@@ -265,6 +265,7 @@ import {
   useThreadJumpHintsVisible,
   type SidebarListItem,
   type SidebarSection,
+  resolveSidebarRevealPath,
   resolveSidebarRowThreadId,
 } from "./Sidebar.logic";
 import {
@@ -281,8 +282,10 @@ import { deriveProviderEntriesByEnvironment } from "../providerInstances";
 import { useStableCallback } from "../hooks/useStableCallback";
 import {
   resolveSidebarRouteReveal,
+  type SidebarRevealTarget,
   type SidebarRouteReveal,
   useActiveRowReveal,
+  useNavigationReveal,
 } from "./sidebar/routeReveal";
 import { stackedThreadToast, toastManager } from "./ui/toast";
 import { titleRegenerationToast } from "./threadTitleRegenerationToast";
@@ -507,6 +510,19 @@ function SidebarSortableContext({
     >
       {children}
     </SortableContext>
+  );
+}
+
+const NO_THREAD_KEYS: readonly string[] = [];
+
+// The listed threads with the given parents shown open, as a click on each would show them.
+function withRevealedParents<T extends EnvironmentThreadShell>(
+  list: readonly T[],
+  expandKeys: readonly string[],
+): readonly T[] {
+  if (expandKeys.length === 0) return list;
+  return list.map((thread) =>
+    expandKeys.includes(threadShellKey(thread)) ? { ...thread, childrenExpanded: true } : thread,
   );
 }
 
@@ -1499,6 +1515,52 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const recentViewRequested = recentOpen && !isSearchingThreads && !linkedSection;
   const sectionShells = useSectionThreadShells();
   const visibleShells = useQuietThreadShells(isSearchingThreads || recentViewRequested);
+  // Matches, not location: leaving Settings commits the location first, and the chat behind it
+  // must not look like a new navigation.
+  const routeLeafPathname = useMatches({ select: (matches) => matches.at(-1)?.pathname ?? null });
+  const navigationKey =
+    routeTarget?.kind === "draft"
+      ? `draft:${routeTarget.draftId}`
+      : (routeThreadKey ?? (routeLeafPathname === null ? null : `page:${routeLeafPathname}`));
+  const {
+    active: navigationRevealTarget,
+    dismissSection: dismissRevealedSection,
+    collapseParent: collapseRevealedParent,
+    showAgain: showActiveRowAgain,
+  } = useNavigationReveal({
+    reveal: routeReveal,
+    navKey: navigationKey,
+    routeThreadKey,
+    resolveTarget: (): SidebarRevealTarget | null => {
+      if (routeThreadRef === null) return null;
+      // Saved expansion, not an earlier reveal's, decides which parents need opening.
+      const path = resolveSidebarRevealPath(routeThreadRef, [...visibleShells, ...sectionShells]);
+      if (path === null) return null;
+      const { row, root, expandKeys } = path;
+      const sectionId = root.sectionId ?? null;
+      const parentSectionId =
+        sectionId === null
+          ? undefined
+          : projects
+              .find(
+                (project) =>
+                  project.environmentId === root.environmentId && project.id === root.projectId,
+              )
+              ?.sections?.find((section) => section.id === sectionId)?.parentSectionId;
+      return {
+        environmentId: root.environmentId,
+        projectId: root.projectId,
+        sectionId,
+        ...(parentSectionId ? { parentSectionId } : {}),
+        threadId: routeThreadRef.threadId,
+        rowThreadKey: threadShellKey(row),
+        rootThreadId: root.id,
+        expandThreadKeys: expandKeys,
+        sectionOpen: true,
+      };
+    },
+  });
+  const [workRevealTarget, setWorkRevealTarget] = useState<SidebarRevealTarget | null>(null);
   const shellByKey = new Map(sectionShells.map((thread) => [threadShellKey(thread), thread]));
   const workCandidates = sectionShells.filter((thread) => {
     if (
@@ -1518,10 +1580,26 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     );
   });
   const workKeys = new Set(workCandidates.map(threadShellKey));
-  const workRoots = buildSidebarThreadTree(workCandidates).roots;
+  // Going to a chat opens the parent chats above it while its route stands; nothing is saved.
+  const revealExpandKeys = navigationRevealTarget?.expandThreadKeys ?? NO_THREAD_KEYS;
+  const workRoots = buildSidebarThreadTree(
+    withRevealedParents(workCandidates, revealExpandKeys),
+  ).roots;
+  // Going to an Otis work chat opens that group, as a click on it would.
+  if (
+    navigationRevealTarget !== null &&
+    navigationRevealTarget !== workRevealTarget &&
+    workKeys.has(navigationRevealTarget.rowThreadKey)
+  ) {
+    setWorkRevealTarget(navigationRevealTarget);
+    if (!otisWorkExpanded) setOtisWorkExpanded(true);
+  }
   const threads = [
     ...new Map(
-      [...visibleShells, ...workCandidates].map((thread) => [threadShellKey(thread), thread]),
+      withRevealedParents([...visibleShells, ...workCandidates], revealExpandKeys).map((thread) => [
+        threadShellKey(thread),
+        thread,
+      ]),
     ).values(),
   ].filter(
     (thread) =>
@@ -1606,7 +1684,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     clearSelection();
     setPersistedProjectScopeKeys([]);
   }, [clearSelection, revealWidensScope, setPersistedProjectScopeKeys]);
-  const revealActiveRow = useActiveRowReveal(routeReveal, routeRevealKey, routeKeyInPlace);
+  const revealActiveRow = useActiveRowReveal(routeReveal, routeRowThreadKey);
   const [departingThreadKey, setDepartingThreadKey] = useState<string | null>(null);
   if (departingThreadKey !== null && departingThreadKey !== routeThreadKey) {
     setDepartingThreadKey(null);
@@ -2312,8 +2390,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     );
     const query = threadSearch.query;
     trackLocalActivity({ ev: "search", queryLen: threadSearchQuery.length });
-    if (sectionLayoutEnabled) clearThreadSearch();
-    else useSearchQueryHistoryStore.getState().remember(threadSearchQuery);
+    if (sectionLayoutEnabled) {
+      // Going to the chat centers it, so the list does not return to where the search began.
+      savedSearchScrollTopRef.current = null;
+      clearThreadSearch();
+    } else useSearchQueryHistoryStore.getState().remember(threadSearchQuery);
     void navigateToThread(ref, undefined, "search");
     if (match) openThreadFindOnQuery(scopedThreadKey(ref), findForMessageMatch(match, query));
   };
@@ -2322,8 +2403,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     section,
   }: (typeof sectionSearchResults)[number]) => {
     trackLocalActivity({ ev: "search", queryLen: threadSearchQuery.length });
+    savedSearchScrollTopRef.current = null;
     clearThreadSearch();
-    // Never yank/scroll the sidebar under the user's pointer when opening a section from search.
+    // The user asked for this section: open it and scroll to it once (its saved collapse is kept).
+    // When the section opens its newest chat, going there centers that chat.
     revealSection(
       {
         environmentId: project.environmentId,
@@ -2331,7 +2414,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         sectionId: section.id,
         parentSectionId: section.parentSectionId,
       },
-      { scroll: false },
+      { scroll: true },
     );
     await router.navigate({
       to: "/section/$sectionId",
@@ -2473,6 +2556,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   };
   const toggleThreadChildren = useStableCallback(
     (ref: ScopedThreadRef, childrenExpanded: boolean) => {
+      // A parent that going to a chat opened folds back on the user's click; it was never saved open.
+      if (!childrenExpanded && collapseRevealedParent(scopedThreadKey(ref))) return;
       void updateThreadMetadata({
         environmentId: ref.environmentId,
         input: { threadId: ref.threadId, childrenExpanded },
@@ -3972,6 +4057,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         activeRouteThread,
         projectByKey.get(`${activeRouteThread.environmentId}:${activeRouteThread.projectId}`),
       );
+      showActiveRowAgain();
       return;
     }
     const ui = useUiStateStore.getState();
@@ -5548,7 +5634,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         <SidebarProjectSections
                           key="project-sections"
                           onOpenSpoken={spokenAvailable ? openSpoken : undefined}
-                          linkedSection={linkedSection}
+                          linkedSection={
+                            linkedSection ??
+                            (navigationRevealTarget?.sectionOpen ? navigationRevealTarget : null)
+                          }
+                          onLinkedSectionFolded={dismissRevealedSection}
                           projects={sectionProjects}
                           drafts={sectionDrafts}
                           renderDraft={(draft) => (
