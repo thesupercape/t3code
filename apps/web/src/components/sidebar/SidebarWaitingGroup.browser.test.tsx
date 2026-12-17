@@ -1,3 +1,4 @@
+/* oxlint-disable t3code/no-mock-soup-in-tests -- pre-existing browser test harness spies */
 import {
   DEFAULT_CLIENT_SETTINGS,
   EnvironmentId,
@@ -191,10 +192,12 @@ describe("waiting on you", () => {
     expect(marks(container)).toEqual({ ita: 2, bsl: 1, unsorted: 1 });
     const active = container.querySelector('[data-project-section="ita"] > ul')!;
     const chatsInSection = active.querySelectorAll(":scope > [data-thread-item]");
+    // Chats stay in place inside their section when an agent asks a question (no re-ordering on agent activity);
+    // the "Waiting on you" group above orders sections oldest ask first.
     expect([...chatsInSection].map((row) => !!row.querySelector("[data-waiting-chat]"))).toEqual([
       true,
-      true,
       false,
+      true,
     ]);
     expect(active.textContent).toContain("Asks which amount");
     expect(active.textContent).toContain("Wants your OK to reconnect");

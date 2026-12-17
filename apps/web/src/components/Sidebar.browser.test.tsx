@@ -182,7 +182,7 @@ describe("sidebar numbered jumps", () => {
     stack.defer(() => useComposerDraftStore.setState(initial, true));
     const previousSettings = getClientSettings();
     stack.defer(() => __setClientSettingsForTests(previousSettings));
-    __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
+    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, sidebarWorkingShelfEnabled: true });
     using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
     const web = project("web");
     vi.mocked(useProjects).mockReturnValue([web]);
@@ -1083,7 +1083,11 @@ describe("sidebar thread card layout", () => {
     stack.defer(() => style.remove());
     const previousSettings = getClientSettings();
     stack.defer(() => __setClientSettingsForTests(previousSettings));
-    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, sidebarRowLayout: layout });
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      sidebarWorkingShelfEnabled: true,
+      sidebarRowLayout: layout,
+    });
     const shortProject = project("web");
     const longName = "a-project-name-long-enough-to-crowd-any-line-it-is-placed-on";
     const remoteId = EnvironmentId.make("remote");
@@ -1282,7 +1286,7 @@ describe("sidebar thread card layout", () => {
     using stack = new DisposableStack();
     const previousSettings = getClientSettings();
     stack.defer(() => __setClientSettingsForTests(previousSettings));
-    __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
+    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, sidebarWorkingShelfEnabled: true });
     const proj = project("t3code");
     const workingWithSubagents = makeThreadFixture({
       environmentId: proj.environmentId,

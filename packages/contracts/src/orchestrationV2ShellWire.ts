@@ -113,6 +113,8 @@ export const THREAD_SHELL_WIRE_POLICY = {
   settledOverride: "null",
   settledAt: "null",
   unsettledAt: "null",
+  unsettledReason: "null",
+  lastSidebarChangeActor: "null",
   snoozedUntil: "null",
   snoozedAt: "null",
   followUpAt: "keep", // Omission identifies servers that do not support follow-up marks.

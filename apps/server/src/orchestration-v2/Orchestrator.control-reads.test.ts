@@ -2614,8 +2614,9 @@ it.effect.each(["clear", "thread.settle", "thread.auto-settle", "thread.archive"
         interactionMode: "default",
         branch: null,
         worktreePath: null,
-        createdBy: "user",
-        creationSource: "web",
+        // Automatic settlement applies only to non-user/agent threads; user chats require explicit settle.
+        createdBy: action === "thread.auto-settle" ? "agent" : "user",
+        creationSource: action === "thread.auto-settle" ? "server" : "web",
       });
       assert.isNull((yield* projections.getThreadShell(threadId))?.followUpAt);
 

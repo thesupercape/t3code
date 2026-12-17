@@ -41,6 +41,7 @@ import { isSlashCommand } from "@t3tools/shared/composerTrigger";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { isProtectedUserSectionThread } from "../mcp/threadSectionGuards.ts";
 import * as Exit from "effect/Exit";
 import * as FiberMap from "effect/FiberMap";
 import * as Duration from "effect/Duration";
@@ -1802,17 +1803,29 @@ export const layer = Layer.effect(
                 ),
               )
             : yield* Effect.exit(
-                // The stored selection only seeds fresh threads. A bound run
-                // follows the thread's current provider, so it passes none.
-                (active.sectionId == null
+                // The stored selection only seeds fresh threads. Only seed the task's section onto
+                // an unsectioned bound thread that has no manual user placement; never undo a user's move.
+                (active.sectionId === null
                   ? Effect.void
-                  : threadManagement.dispatch({
-                      type: "thread.metadata.update",
-                      commandId: CommandId.make(`${commandId}:section`),
-                      threadId: boundThreadId,
-                      sectionId: active.sectionId,
-                      sectionAssignment: "manual",
-                    })
+                  : threadManagement.getThreadShell(boundThreadId).pipe(
+                      Effect.orElseSucceed(() => null),
+                      Effect.flatMap((shell) =>
+                        shell === null ||
+                        shell.sectionId != null ||
+                        shell.sectionManualOverride === true ||
+                        isProtectedUserSectionThread(shell)
+                          ? Effect.void
+                          : threadManagement
+                              .dispatch({
+                                type: "thread.metadata.update",
+                                commandId: CommandId.make(`${commandId}:section`),
+                                threadId: boundThreadId,
+                                sectionId: active.sectionId,
+                                sectionAssignment: "auto",
+                              })
+                              .pipe(Effect.ignore),
+                      ),
+                    )
                 ).pipe(
                   Effect.andThen(sendBound(boundThreadId, active.projectId, 2)),
                   Effect.map((sent) => ({

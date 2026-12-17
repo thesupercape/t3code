@@ -27,6 +27,7 @@ import type {
   OrchestrationV2RemoteTaskChild,
   OrchestrationV2ThreadShell,
   NodeId,
+  SidebarChangeActor,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
@@ -39,6 +40,7 @@ import { environmentServerConfigsAtom } from "./server";
 import {
   allEnvironmentProjectSnapshotsReadyAtom,
   allEnvironmentShellsBootstrappedAtom,
+  environmentShell,
 } from "./shell";
 import { environmentThreadDetails, environmentThreadShells } from "./threads";
 import { waitForAtomValue } from "./waitForAtomValue";
@@ -359,6 +361,14 @@ export function readThreadCheckpointSummaries(ref: ScopedThreadRef) {
 
 export function readThreadShell(ref: ScopedThreadRef): EnvironmentThreadShell | null {
   return appAtomRegistry.get(environmentThreadShells.threadShellAtom(ref));
+}
+
+export function readArchivedRemoval(
+  ref: ScopedThreadRef,
+): { readonly archived: true; readonly actor: SidebarChangeActor | null } | null {
+  const state = appAtomRegistry.get(environmentShell.stateValueAtom(ref.environmentId));
+  if (!state.archivedRemovals.has(ref.threadId)) return null;
+  return { archived: true, actor: state.archivedRemovals.get(ref.threadId) ?? null };
 }
 
 export function waitForThreadShell(ref: ScopedThreadRef, timeoutMs = 5_000): Promise<boolean> {

@@ -12,7 +12,13 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { ArchiveIcon, ChevronDownIcon } from "lucide-react";
+import { ArchiveIcon, ArrowLeftIcon, ChevronDownIcon } from "lucide-react";
+import { useLocation, useRouter } from "@tanstack/react-router";
+import {
+  matchActiveGoToReturn,
+  returnFromGoTo,
+  useGoToReturnStore,
+} from "../../lib/goToReturnStore";
 import {
   memo,
   useEffect,
@@ -163,6 +169,11 @@ export const ChatHeader = memo(function ChatHeader({
   onFindInThread,
 }: ChatHeaderProps) {
   const gt = useGT();
+  const router = useRouter();
+  const locationPathname = useLocation({ select: (location) => location.pathname });
+  const locationHref = useLocation({ select: (location) => location.href });
+  const goToReturnEntries = useGoToReturnStore((state) => state.entries);
+  const activeGoToReturn = matchActiveGoToReturn(goToReturnEntries, locationPathname, locationHref);
   const projects = useProjects();
   const projectGroupingSettings = useClientSettings(selectProjectGroupingSettings);
   const activeProjectName = activeProject
@@ -372,6 +383,35 @@ export const ChatHeader = memo(function ChatHeader({
       )}
       onContextMenu={handleHeaderContextMenu}
     >
+      {activeGoToReturn ? (
+        <SharedTooltipTrigger
+          render={
+            <Button
+              type="button"
+              variant="outline"
+              size="xs"
+              data-go-to-back-button=""
+              aria-label={gt`Back to ${{ label: activeGoToReturn.fromLabel }}`}
+              onClick={() => {
+                returnFromGoTo(router);
+              }}
+              className="max-w-44 shrink-0"
+            />
+          }
+          label={gt`Return to ${{ label: activeGoToReturn.fromLabel }}`}
+          side="bottom"
+        >
+          <ArrowLeftIcon aria-hidden className="size-3.5 shrink-0" />
+          <span className="truncate max-sm:hidden">
+            <T>
+              Back to <Var>{activeGoToReturn.fromLabel}</Var>
+            </T>
+          </span>
+          <span className="sm:hidden">
+            <T>Back</T>
+          </span>
+        </SharedTooltipTrigger>
+      ) : null}
       <ComputerBadge
         environmentId={activeThreadEnvironmentId}
         className="max-w-36 shrink-0 max-sm:hidden"

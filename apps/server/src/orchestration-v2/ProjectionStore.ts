@@ -258,6 +258,11 @@ export type ProjectionSettlementCandidate = Pick<
   | "id"
   | "projectId"
   | "sectionId"
+  | "title"
+  | "createdBy"
+  | "creationSource"
+  | "tags"
+  | "delegatedFrom"
   | "branch"
   | "worktreePath"
   | "lineage"
@@ -2488,6 +2493,8 @@ export function threadShellFromProjection(
     settledOverride: projection.thread.settledOverride,
     settledAt: projection.thread.settledAt,
     unsettledAt: projection.thread.unsettledAt ?? null,
+    unsettledReason: projection.thread.unsettledReason ?? null,
+    lastSidebarChangeActor: projection.thread.lastSidebarChangeActor ?? null,
     snoozedUntil: projection.thread.snoozedUntil ?? null,
     snoozedAt: projection.thread.snoozedAt ?? null,
     followUpAt: projection.thread.followUpAt ?? null,
@@ -2774,6 +2781,8 @@ function shellFromState(input: {
     settledOverride: input.state.thread.settledOverride,
     settledAt: input.state.thread.settledAt,
     unsettledAt: input.state.thread.unsettledAt ?? null,
+    unsettledReason: input.state.thread.unsettledReason ?? null,
+    lastSidebarChangeActor: input.state.thread.lastSidebarChangeActor ?? null,
     snoozedUntil: input.state.thread.snoozedUntil ?? null,
     snoozedAt: input.state.thread.snoozedAt ?? null,
     followUpAt: input.state.thread.followUpAt ?? null,

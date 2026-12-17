@@ -1,4 +1,4 @@
-import { CommandId, EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { CommandId, EnvironmentId, RunId, ThreadId } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -11,7 +11,10 @@ export const PendingThreadTriage = Schema.Struct({
   threadId: ThreadId,
   commandId: CommandId,
   action: Schema.Union([
-    Schema.Struct({ type: Schema.Literal("settle") }),
+    Schema.Struct({
+      type: Schema.Literal("settle"),
+      expectedLatestRunId: Schema.optionalKey(RunId),
+    }),
     Schema.Struct({ type: Schema.Literal("snooze"), snoozedUntil: Schema.String }),
   ]),
   queuedAt: Schema.DateTimeUtcFromString,

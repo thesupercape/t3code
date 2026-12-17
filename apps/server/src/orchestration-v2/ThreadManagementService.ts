@@ -86,6 +86,8 @@ import * as LegacyV1ThreadImporter from "./legacy/LegacyV1ThreadImporter.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { resolveContinuationRoute } from "../provider/continuationRoute.ts";
 import * as ProjectService from "../project/ProjectService.ts";
+import * as LocalActivityLog from "../telemetry/LocalActivityLog.ts";
+import { classifyCommandActor, isAgentInternalThread } from "../mcp/threadSectionGuards.ts";
 import { ThreadWorktreeRestore } from "../workspace/restoreMissingWorktree.ts";
 import { checkOutput, outputRequestProblem } from "./runOutput.ts";
 import { routineSpan } from "@t3tools/shared/observability";
@@ -702,6 +704,7 @@ const make = Effect.gen(function* () {
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const receipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
   const projects = yield* Effect.serviceOption(ProjectService.ProjectService);
+  const localActivity = yield* Effect.serviceOption(LocalActivityLog.LocalActivityLog);
   const worktreeRestore = yield* ThreadWorktreeRestore;
 
   const assertProviderInstanceEnabled: ThreadManagementServiceShape["assertProviderInstanceEnabled"] =
@@ -916,6 +919,12 @@ const make = Effect.gen(function* () {
       command.clientName !== undefined &&
       command.sectionId === undefined &&
       command.modelSelection.instanceId !== "codex-jared" &&
+      !isAgentInternalThread({
+        id: command.threadId,
+        title: command.title,
+        createdBy: command.createdBy,
+        creationSource: command.creationSource,
+      }) &&
       !(yield* hasReceipt(command.commandId))
     ) {
       yield* assertDispatchTargetEnabled(command);
@@ -988,7 +997,137 @@ const make = Effect.gen(function* () {
     }
     yield* ensureCommandTranscripts(routed);
     yield* assertDispatchTargetEnabled(routed);
-    return yield* orchestrator.dispatch(routed);
+    const shouldLogTrail = Option.isSome(localActivity) && localActivity.value.enabled;
+    const beforeThread =
+      shouldLogTrail &&
+      (routed.type === "thread.metadata.update" ||
+        routed.type === "thread.title.regeneration.complete")
+        ? yield* orchestrator.getThreadRecords(routed.threadId, []).pipe(
+            Effect.map((records) => records.thread),
+            Effect.orElseSucceed(() => null),
+          )
+        : null;
+    const result = yield* orchestrator.dispatch(routed);
+    if (shouldLogTrail) {
+      const actor = classifyCommandActor(routed.commandId);
+      const events: Array<Record<string, unknown>> = [];
+      let cachedProjectShells: ReadonlyArray<{
+        readonly id: ProjectId;
+        readonly sections?:
+          | ReadonlyArray<{ readonly id: string; readonly name: string }>
+          | undefined;
+      }> | null = null;
+      const resolveSectionName = Effect.fn("ThreadManagementService.resolveSectionName")(function* (
+        projectId: ProjectId,
+        sectionId: string | null | undefined,
+      ) {
+        if (!sectionId || Option.isNone(projects)) return undefined;
+        const shells =
+          cachedProjectShells ??
+          (cachedProjectShells = yield* projects.value
+            .listShells()
+            .pipe(Effect.orElseSucceed(() => [])));
+        const project = shells.find((entry) => entry.id === projectId);
+        return project?.sections?.find((section) => section.id === sectionId)?.name;
+      });
+      const readThreadIfUser = (threadId: ThreadId) =>
+        orchestrator.getThreadRecords(threadId, []).pipe(
+          Effect.map((records) => (isAgentInternalThread(records.thread) ? null : records.thread)),
+          Effect.orElseSucceed(() => null),
+        );
+      for (const stored of result.storedEvents) {
+        const ev = stored.event;
+        switch (ev.type) {
+          case "thread.metadata-updated": {
+            const after = ev.payload;
+            if (isAgentInternalThread(after)) break;
+            if (
+              routed.type === "thread.metadata.update" &&
+              routed.sectionId !== undefined &&
+              (beforeThread === null || beforeThread.sectionId !== after.sectionId)
+            ) {
+              const fromSectionName = yield* resolveSectionName(
+                after.projectId,
+                beforeThread?.sectionId,
+              );
+              const toSectionName = yield* resolveSectionName(after.projectId, after.sectionId);
+              events.push({
+                ev: "chat_change",
+                threadId: after.id,
+                changeKind: "moved_section",
+                actorKind: actor.kind,
+                actorLabel: actor.label,
+                ...(after.sectionId ? { sectionId: after.sectionId } : {}),
+                ...(toSectionName
+                  ? { sectionName: toSectionName }
+                  : after.sectionId == null
+                    ? { sectionName: "Unsorted" }
+                    : {}),
+                ...(fromSectionName
+                  ? { fromSectionName }
+                  : beforeThread && beforeThread.sectionId == null
+                    ? { fromSectionName: "Unsorted" }
+                    : {}),
+              });
+            }
+            if (
+              ((routed.type === "thread.metadata.update" && routed.title !== undefined) ||
+                routed.type === "thread.title.regeneration.complete") &&
+              (beforeThread === null || beforeThread.title !== after.title)
+            ) {
+              events.push({
+                ev: "chat_change",
+                threadId: after.id,
+                changeKind: "retitled",
+                actorKind: actor.kind,
+                actorLabel: actor.label,
+                ...(beforeThread?.title ? { fromTitle: beforeThread.title } : {}),
+                toTitle: after.title,
+              });
+            }
+            break;
+          }
+          case "thread.settled":
+          case "thread.unsettled":
+          case "thread.snoozed":
+          case "thread.unsnoozed":
+          case "thread.archived":
+          case "thread.unarchived": {
+            const thread = yield* readThreadIfUser(ev.threadId);
+            if (!thread) break;
+            const sectionName = yield* resolveSectionName(thread.projectId, thread.sectionId);
+            const changeKind =
+              ev.type === "thread.settled"
+                ? "settled"
+                : ev.type === "thread.unsettled"
+                  ? "unsettled"
+                  : ev.type === "thread.snoozed"
+                    ? "snoozed"
+                    : ev.type === "thread.unsnoozed"
+                      ? "unsnoozed"
+                      : ev.type === "thread.archived"
+                        ? "archived"
+                        : "unarchived";
+            events.push({
+              ev: "chat_change",
+              threadId: ev.threadId,
+              changeKind,
+              actorKind: actor.kind,
+              actorLabel: actor.label,
+              ...(thread.sectionId ? { sectionId: thread.sectionId } : {}),
+              ...(sectionName ? { sectionName } : {}),
+            });
+            break;
+          }
+          default:
+            break;
+        }
+      }
+      if (events.length > 0) {
+        yield* localActivity.value.append({ events }).pipe(Effect.ignore);
+      }
+    }
+    return result;
   });
 
   const getProjectThreadRecords: ThreadManagementServiceShape["getProjectThreadRecords"] = (

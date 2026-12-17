@@ -344,11 +344,10 @@ export function orderReviewClients<T extends { readonly id: string }>(
 
 export function chatHref(
   chat: NonNullable<TodayEntry["chat"]>,
-  desktop: boolean,
+  _desktop: boolean,
   connected: boolean,
 ) {
   const thread = encodeURIComponent(chat.threadId);
   const query = chat.messageId ? `?message=${encodeURIComponent(chat.messageId)}` : "";
-  if (desktop && connected && chat.messageId) return `t3code://thread/${thread}${query}`;
   return `${connected ? "" : (chat.webOrigin ?? "")}/${encodeURIComponent(chat.environmentId)}/${thread}${query}`;
 }

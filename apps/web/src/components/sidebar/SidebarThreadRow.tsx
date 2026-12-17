@@ -727,6 +727,19 @@ const TOP_STATUS_ICONS = {
 export function TopStatusIcon(props: { icon: keyof typeof TOP_STATUS_ICONS; className: string }) {
   const Icon = TOP_STATUS_ICONS[props.icon];
   // Icons center on the line box; Inter's caps sit half a pixel above its middle.
+  if (props.icon === "working") {
+    return (
+      <span
+        aria-hidden
+        className={cn(
+          "pointer-events-none inline-flex shrink-0 -translate-y-[0.5px] items-center justify-center overflow-hidden",
+          props.className,
+        )}
+      >
+        <Icon className="size-full motion-safe:animate-spin" />
+      </span>
+    );
+  }
   return <Icon aria-hidden className={cn("shrink-0 -translate-y-[0.5px]", props.className)} />;
 }
 
@@ -1962,10 +1975,22 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     </>
   );
 
+  const returnNote =
+    props.section !== "settled" && thread.settledOverride !== "settled" && thread.unsettledReason
+      ? thread.unsettledReason
+      : null;
+  const returnNoteLine =
+    returnNote !== null ? (
+      <div className="mt-0.5 truncate text-2xs font-medium text-info-foreground" data-return-note>
+        {gt`Back: ${{ reason: returnNote }}`}
+      </div>
+    ) : null;
+
   if (variant !== "card") {
     const outline = variant === "outline";
     const multiline = variant === "folder-multiline" || outline;
     const inFolder = variant === "folder" || multiline;
+    const hasSubline = multiline || returnNoteLine !== null;
     if (props.waiting && !isRenaming) {
       return (
         <li data-thread-item={threadKey} {...sortableRootProps} {...(fileDropHandlers ?? {})}>
@@ -2012,6 +2037,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                     · <RelativeTimeLabel timestamp={props.waiting.since} />
                   </span>
                 </div>
+                {returnNoteLine}
               </div>
               <span className="flex shrink-0 items-center gap-1">
                 {questionMark}
@@ -2115,7 +2141,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               className={cn(
                 rowSurfaceClassName,
                 outline && skipOffscreenClassName,
-                multiline
+                hasSubline
                   ? "flex flex-col justify-center px-2.5 py-1.5"
                   : "flex h-9 items-center gap-2.5 px-2.5",
                 // Lines titles up with the folder name, past its chevron and icon.
@@ -2132,7 +2158,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           }
         >
           {/* `contents` keeps one-line rows a single flex row. */}
-          <div className={multiline ? "flex h-6 min-w-0 items-center gap-2.5" : "contents"}>
+          <div className={hasSubline ? "flex h-6 min-w-0 items-center gap-2.5" : "contents"}>
             {inFolder ? null : (
               <span
                 className={cn(
@@ -2337,6 +2363,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             )}
             {props.sweepAction !== null ? dragDestination : null}
           </div>
+          {returnNoteLine}
           {multiline ? metaLine : null}
         </ThreadHoverCardTrigger>
       </li>
@@ -2535,6 +2562,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               {titleLineItems}
             </div>
           )}
+          {returnNoteLine}
           {metaLine}
         </div>
       </ThreadHoverCardTrigger>

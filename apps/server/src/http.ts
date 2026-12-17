@@ -869,7 +869,7 @@ export const layerLocalActivityRoute = HttpRouter.add(
       }),
     );
   }).pipe(Effect.withTracerEnabled(false)),
-).pipe(HttpRouter.provideRequest(LocalActivityLog.layer), Layer.provide(HttpRouter.disableLogger));
+).pipe(Layer.provide(HttpRouter.disableLogger));
 
 const UNTRACED_REQUEST_PATHS: ReadonlySet<string> = new Set([
   OTLP_TRACES_PROXY_PATH,

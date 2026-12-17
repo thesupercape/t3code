@@ -6233,7 +6233,6 @@
   "1f05d83c5885d069": "Välj fil",
   "5a8b7ed8982653e0": "Stäng",
   "94097f426322e936": "Acceptera",
-  "ac3fff08b014545c": "Ta kontrollen för att svara.",
   "be1da3273ffdb5bd": "Försök igen",
   "4a29bb29589a92c0": "Webbläsaranslutningen nekades.",
   "0f8bee1d8602ddf7": "Återanslut",
@@ -6578,6 +6577,7 @@
       }
     ]
   ],
+  "35ce79a90e2c6309": "By client",
   "e45dcf348dd8213e": "Den här anslutningen kan inte ändra trådar.",
   "4cf9f622f256004d": "Arbetsmappen saknas",
   "4a57287a5c4bd4c6": "Förbereder dator",
@@ -7870,6 +7870,9 @@
   "985e9f1dac7c604e": "Sök projekt",
   "c5411f9b4e5753a8": "Sök projekt...",
   "a39800db88f2d5c6": ["Projektinställningar för ", ["project"]],
+  "2214216c366ba87a": "Expand Unsorted section",
+  "b2c09a13433fed2f": "Collapse Unsorted section",
+  "eede950568cad6d0": "Unsorted",
   "67869bdb794465ef": "Sökresultat för trådar",
   "234faf7d865dd9e7": "Kunde inte söka i trådmeddelanden",
   "783b07af89f80cc1": "Inga trådar hittades",
@@ -8319,7 +8322,11 @@
           [
             "term",
             "select",
-            { "cr": "ändringsbegäran", "mr": "merge request", "other": "pull request" }
+            {
+              "cr": "ändringsbegäran",
+              "mr": "merge request",
+              "other": "pull request"
+            }
           ]
         ],
         "other": [
@@ -8328,7 +8335,11 @@
           [
             "term",
             "select",
-            { "cr": "ändringsbegäranden", "mr": "merge requests", "other": "pull requests" }
+            {
+              "cr": "ändringsbegäranden",
+              "mr": "merge requests",
+              "other": "pull requests"
+            }
           ]
         ]
       }
@@ -9063,9 +9074,6 @@
   "32f0bf2767460473": "Läs in appen igen",
   "636ff2633ab8e813": "Använd det medföljande gränssnittet",
   "e1ee7933d7e81c9e": "Felrapport",
-  "dc51ec5b41e61ba0": "Hem",
-  "a1c2e064ead9e88d": "Kunde inte starta en ny tråd",
-  "c9f0735ef91f895b": "Projektet är fortfarande tillgängligt. Försök öppna utkastet igen.",
   "b3036052b23a9f21": "Kunde inte öppna länken",
   "967eb96bfc72256f": ["Återanslut ", ["label"], " för att konfigurera dess leverantörer."],
   "e005ab50ede7a5e6": "Anslut en miljö för att konfigurera dess leverantörer.",
@@ -9963,7 +9971,6 @@
   "1b701d046029f013": "Det gick inte att öppna filen i webbläsaren",
   "e302f2ff8b95e12b": "Det gick inte att kopiera den relativa sökvägen",
   "62464c2e857ca14f": "Det gick inte att kopiera den fullständiga sökvägen",
-  "b0f0eb1ac68d5dc8": "Urklipps-API:t är inte tillgängligt.",
   "c0da2587fc795ced": "Förhandsvisa media",
   "ca22903258f8a238": "Öppna i den integrerade webbläsaren",
   "46377bad527326ed": "Ladda ned",
@@ -10265,10 +10272,8 @@
   "4a14ba73f6dafbae": "Installera och logga in. Det tar ungefär en minut.",
   "dee784c753004b05": "Logga in för att använda den här.",
   "c363944848453019": ["Stäng konfigurering av ", ["provider"]],
-  "dce129cd3f56619c": [["provider"], " är inte autentiserad"],
   "cb0e108b39b89905": [["provider"], " ", ["version"], " är känd för att vara trasig"],
   "a7c80eb2a41fc8e0": [["provider"], " ", ["version"], " stöds inte"],
-  "c92235c56e643800": ["Status för leverantören ", ["provider"]],
   "05815aeb9e23e98e": ["Uppdatera status för leverantören ", ["provider"]],
   "c275e5918cdc607e": "Uppdaterar...",
   "91d4bb5c268624f3": "Uppdatera",
@@ -10381,7 +10386,6 @@
   "ec4a8e73f4673cde": "Stäng meddelandet om grenbyte",
   "c186a804cc67f057": "Öppna godkännande",
   "f7a70ef48552c98f": "Öppna fråga",
-  "9ac6bebc42b426de": "Återuppta",
   "426354e32729bb5a": "Rensa",
   "0e3886b02fb92ae3": "Agenten svarar inte på Stoppa",
   "a9586d74868273b7": "Stoppar",
@@ -10870,7 +10874,6 @@
   "afe99176d9110617": "Forka från det här svaret",
   "11fc20f20336b19a": "Svara på det här svaret",
   "f6958f38dc87c712": "Forka från det här svaret",
-  "72f8e14b1246d224": "Svara på det här svaret",
   "b4d65967585aebbc": ["Hoppa till meddelande: ", ["text"]],
   "2e428efbedf8ca48": "Föregående omgång",
   "97997b64983b4f64": "Nästa omgång",
@@ -11254,8 +11257,6 @@
   "cc6576da11011395": "Läs in tidigare omgångar och klicka sedan på citatet för att försöka igen. Ditt sparade citat är oförändrat.",
   "19eaab0f8c742cb5": "Det citerade svaret är inte tillgängligt",
   "908cb49cd4195300": "Det kan ha tagits bort. Den markerade texten finns fortfarande sparad i ditt citat.",
-  "93df0db4a795b0c2": "Citatet hänvisar inte till ett assistentsvar",
-  "8b12cec191057d09": "Den markerade texten finns fortfarande sparad i ditt citat.",
   "0114626b2f60c7b9": ["Komprimeras automatiskt vid cirka ", ["tokens"], " token."],
   "6aa6204471bcf63b": "Kontexten komprimeras automatiskt vid behov.",
   "599230b637e5b1a8": "Väntar på servern innan filbilagor kan skickas",
@@ -11621,8 +11622,6 @@
   "b83f5703f97a76a1": "server",
   "d64269d2c1506700": "Dölj den här serverns trådar. Slå på den igen under Miljöer.",
   "b06850d51cab5711": [["environment"], " väntar på att godkänna den här enheten"],
-  "a6528cf818473317": [["environment"], " återansluter"],
-  "03f60bfa49fac05f": [["environment"], " är offline"],
   "231ebd12f91c2ba1": "Försök igen nu",
   "79be67c8885af022": "Återanslut",
   "48ce6c77a1a4c1a7": ["Kunde inte uppdatera servern ", ["environment"]],
@@ -12945,7 +12944,6 @@
   "1049e069e412a33c": "Kunde inte nå T3 Connect.",
   "78a3e2dfa09aa9e0": "Det här mediet är inte tillgängligt. Försök öppna förhandsvisningen igen.",
   "8d312dd412580772": "Återanslut till den här miljön och försök igen.",
-  "8a46b319e4725444": "Det går inte att kopiera bilder. Använd en säker webbläsaranslutning eller spara bilden.",
   "312240945c4480cd": "Kunde inte öppna mediemenyn",
   "e3c66e03f487e479": "Kopiera URL",
   "dc739255cb39d311": "Öppna i filvisaren",
@@ -13525,7 +13523,17 @@
   "ec4bf0bce12d6b9c": "Länkar...",
   "3e42814d5a07cf27": "Länka",
   "2fa87a620c5db1e0": "Länka pull request",
-  "d623762e04508b76": [{ "i": 1, "v": "v" }, " vill merga in i ", { "i": 2, "v": "v" }],
+  "d623762e04508b76": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " vill merga in i ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "0c29d9cc83d6b7a4": "Kunde inte spara underhållaråtkomst",
   "0132728080519974": [
     "Kunde inte kopiera länken till ",
@@ -15176,7 +15184,14 @@
   "90084d8fffa782d8": "Länkad av dig",
   "d7ed527e069220cf": "Skapad från den här tråden",
   "8f6d43742110dd63": "Länkad av agenten",
-  "a3d03da7c8b9912e": ["länkad", " ", { "i": 1, "v": "v" }],
+  "a3d03da7c8b9912e": [
+    "länkad",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3b86a20ad2f01d95": "Hittad i stacken",
   "edd5611a96a67013": "Avfärdad",
   "3d6039f3e56f6448": "Väntar på värdens status",
@@ -15208,10 +15223,24 @@
   "5f029a6440de2840": "Länkade objekt är inte tillgängliga",
   "f4c3f09d10b451b3": "Trådens miljö är inte tillgänglig.",
   "d2645d42c8609ac7": [
-    ["count", "plural", { "one": [["count"], " länkad"], "other": [["count"], " länkade"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " länkad"],
+        "other": [["count"], " länkade"]
+      }
+    ]
   ],
   "5b244ccb8a5d771e": [
-    ["count", "plural", { "one": [["count"], " öppen"], "other": [["count"], " öppna"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " öppen"],
+        "other": [["count"], " öppna"]
+      }
+    ]
   ],
   "106c1bf3308a8c33": "Bevakar: agenten vaknar när kontrollerna är klara, någon kommenterar eller grenen får konflikter",
   "15a560968264b0ed": "Öppna",
@@ -15889,7 +15918,16 @@
   "e05df18a60c4310e": "Delad policy",
   "1a242d5421628927": "Styr om bakgrundsarbete får köras efter att ett prenumererat intervall har utlösts.",
   "77fdf9a4e5c0285d": "Uppdatera status för fjärrgrenar i bakgrunden.",
-  "f611fca39aa67e8f": [["count", "plural", { "one": "sekund", "other": "sekunder" }]],
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "sekund",
+        "other": "sekunder"
+      }
+    ]
+  ],
   "ec045fc4902f8611": "Intervall för leverantörshälsa",
   "bae66b38e31db722": "Uppdatera leverantörernas tillgänglighet, versioner och autentiseringsstatus. Uppdateringar av modellkatalogen följer leverantörens uppdateringskontroller.",
   "4105164e21ea3baf": "Strömövervakning av värd",
@@ -20951,11 +20989,8 @@
   "2b216db27a077978": ["En gång, ", ["time"]],
   "40373ae98a848e74": ["Var ", ["minutes"], ":e min"],
   "e072db7a156409f6": ["Var ", ["seconds"], ":e s"],
-  "6b3d4217064fa954": ["Dagligen kl. ", ["time"]],
   "362df710a2391084": ["Dagligen kl. ", ["time"], " ", ["zone"]],
-  "9b383f94f8f2773c": ["Vardagar kl. ", ["time"]],
   "6a23854e82737236": ["Vardagar kl. ", ["time"], " ", ["zone"]],
-  "d233ff3336e524e0": [["days"], " kl. ", ["time"]],
   "40a6e4f62efd2581": [["days"], " kl. ", ["time"], " ", ["zone"]],
   "cfc0a563a750ab00": "Ogiltig körtid",
   "8717a38de691b3cc": "Välj ett datum och en tid.",
@@ -21352,6 +21387,7 @@
   "ed6d7d499e49f776": ", arbetar",
   "e2d530b6975f1016": "Stäng meddelandet om leverantörsuppdatering",
   "3cef7762c22f5fb1": "Stäng tills leverantörsstatusen ändras",
+  "5eb415026abffd9a": ["Changes (", ["count"], ")"],
   "0d3c18666db35887": ["Gruppåtgärder för ", ["name"]],
   "e63f39d2dec63ede": "Lossa grupp",
   "9f574222c0dc9b59": "Fäst grupp",
@@ -21497,6 +21533,32 @@
       }
     ]
   ],
+  "48b69105734eb42f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Settled 1 chat.",
+        "other": ["Settled ", ["count"], " chats."]
+      }
+    ]
+  ],
+  "95f181c76e422bda": "Dismiss settled notice",
+  "d0cdfe9802dfbb7f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "This chat looks finished:",
+        "other": ["These ", ["count"], " chats look finished:"]
+      }
+    ]
+  ],
+  "f510356291976f4f": "Undo",
+  "3966d953ff44e0c4": "Settling…",
+  "9ef56e58fc40c4ca": "Settle them",
+  "d95c0ec500affcbd": "Hide",
+  "ae3086d4ac2c391d": "See which ones",
   "74285ef9addd8e87": ["startar om om ", ["seconds"], " s"],
   "c277f3ed47d88909": "startar om",
   "5d4ce58a69bafd3b": "laddar ned",
@@ -21622,6 +21684,27 @@
   "3d9a2f6b9c114039": "Leverantörer",
   "f4baf8deafbb227d": "Överhoppad",
   "f938bb483eb3d189": "startar om sist",
+  "3e549220acbfed45": ["Your “", ["title"], "” chat moved to Settled."],
+  "db55829c28cb6b7e": "your list",
+  "20a3396be154246d": [
+    "Your “",
+    ["title"],
+    "” chat came back to ",
+    ["section"],
+    " (",
+    ["reason"],
+    ")."
+  ],
+  "9257bc30a14454a8": ["Your “", ["title"], "” chat returned to ", ["section"], "."],
+  "94e1b59d62817038": ["Your “", ["title"], "” chat moved to Snoozed."],
+  "2f6da8d57f38e2fc": ["Your “", ["title"], "” chat woke back up."],
+  "82be37d5705151d4": ["Your “", ["title"], "” chat moved to Archived."],
+  "a3104697abec6234": ["Your “", ["title"], "” chat returned from Archived."],
+  "9ac767e62c4b5424": ["Your “", ["title"], "” chat moved from ", ["from"], " to ", ["to"], "."],
+  "4db42c5ead5a6919": ["Your chat “", ["from"], "” was renamed to “", ["to"], "”."],
+  "715795882962d7ce": "By you",
+  "d4c092f5183d4db2": "By T3",
+  "b8f234d2d278258c": ["By ", ["actor"]],
   "c7a96a282279387e": "uppdatera T3 Code på den datorn",
   "4a537961b4c9ed6d": "inte ansluten",
   "b65827a0bb2842d9": "behöver uppdateras manuellt",
@@ -23464,7 +23547,13 @@
   "f03e8cc5b9869a42": "Avsluta diktering",
   "9cb896e806674032": "Diktera meddelande",
   "5ba14b9a1c4157e5": "Dikteringen misslyckades.",
-  "0db5c4c2c0b5c63b": ["Använd högst ", ["count"], " anteckningar med upp till ", ["length"], " tecken vardera."],
+  "0db5c4c2c0b5c63b": [
+    "Använd högst ",
+    ["count"],
+    " anteckningar med upp till ",
+    ["length"],
+    " tecken vardera."
+  ],
   "900e3a6e71e3246c": "Välj en giltig månad och dag.",
   "f83af216a8f3c1d2": "Födelsemånad",
   "eb84d67bdfb8e354": "Födelsedag i månaden",
@@ -23476,7 +23565,19 @@
   "e2e7e49070cb192f": "Konfetti och tryckeffekter",
   "8612bf0ee959343e": "Minskad rörelse stänger av animationerna. Datumet sparas privat på din anslutna T3-server och delas med parkopplade klienter. Det läggs aldrig till i kodarkivet. Födelseåret sparas inte.",
   "22d8249d5317d0dd": "Personliga födelsedagsanteckningar",
-  "a975e5635a069112": ["En anteckning per rad, högst ", {"i": 1, "v": "v"}, " anteckningar med upp till ", {"i": 2, "v": "v"}, " tecken. De sparas privat med din födelsedag, utanför Git. De ersätter de inbyggda anteckningarna och visas under Användning och Gränser. Lämna tomt för att återgå till de inbyggda anteckningarna. När du öppnar en anteckning läses inga chattar och ingen modell anropas."],
+  "a975e5635a069112": [
+    "En anteckning per rad, högst ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " anteckningar med upp till ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " tecken. De sparas privat med din födelsedag, utanför Git. De ersätter de inbyggda anteckningarna och visas under Användning och Gränser. Lämna tomt för att återgå till de inbyggda anteckningarna. När du öppnar en anteckning läses inga chattar och ingen modell anropas."
+  ],
   "1e368be3477515e8": "Spara födelsedag",
   "f88b155625e7e8e8": "Ta bort födelsedag",
   "91a3d2a095091f15": "Datornamn",
@@ -23508,17 +23609,64 @@
   "f28e08c50042f22b": "Födelsedagsfirande",
   "03811e94ffb05e33": "födelsedag firande fest konfetti anteckningar",
   "c28214a35d4b493d": "Sök efter trådar och avsnitt",
-  "89c3b91206385cb8": [["count", "plural", {"one": ["Dölj undertrådarna till ", ["title"], ", ", ["count"], " undertråd"], "other": ["Dölj undertrådarna till ", ["title"], ", ", ["count"], " undertrådar"]}]],
-  "352214bc8e8be506": [["count", "plural", {"one": ["Visa undertrådarna till ", ["title"], ", ", ["count"], " undertråd"], "other": ["Visa undertrådarna till ", ["title"], ", ", ["count"], " undertrådar"]}]],
+  "89c3b91206385cb8": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Dölj undertrådarna till ", ["title"], ", ", ["count"], " undertråd"],
+        "other": ["Dölj undertrådarna till ", ["title"], ", ", ["count"], " undertrådar"]
+      }
+    ]
+  ],
+  "352214bc8e8be506": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Visa undertrådarna till ", ["title"], ", ", ["count"], " undertråd"],
+        "other": ["Visa undertrådarna till ", ["title"], ", ", ["count"], " undertrådar"]
+      }
+    ]
+  ],
   "583f915e1d1cc98d": "Väntar på ditt godkännande",
   "9f7112bc45024f69": "Frågar",
   "4e6eeb790936d49e": "Ställer en fråga till dig",
   "fea2a68eac99c4b7": "Redovisning för snabbt läge i Codex",
   "8c546aba5b424328": "Gränser och återställningar",
   "70d91358ed51a1d8": "Snabbt läge i Codex",
-  "9e8213ee68006225": [{"i": 1, "v": "v"}, " fördelat på ", {"i": 2, "v": "v"}, " svar."],
-  "a872226b023b9676": [{"i": 1, "v": "v"}, " svar använder tidsfönster som användaren har angett. ", {"i": 2, "v": "v"}, " svar saknar hastighetsmetadata."],
-  "8becfac237b0d65c": ["Sparat värde för Codex-återställningar: ", {"i": 1, "v": "v"}, " i avslutade tidsfönster inom intervallet. Summan från konversationsloggarna beräknas fortfarande."],
+  "9e8213ee68006225": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " fördelat på ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " svar."
+  ],
+  "a872226b023b9676": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " svar använder tidsfönster som användaren har angett. ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " svar saknar hastighetsmetadata."
+  ],
+  "8becfac237b0d65c": [
+    "Sparat värde för Codex-återställningar: ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " i avslutade tidsfönster inom intervallet. Summan från konversationsloggarna beräknas fortfarande."
+  ],
   "f81ff09cfd61f32f": "Gemini",
   "c64bb46aeb118fd2": "ChatGPT-arkiv",
   "f550d5c3d58b7e9a": "AI Studio-arkiv",
@@ -23536,9 +23684,14 @@
   "11bfdfe91f5b3b7e": "Alla oavslutade",
   "9c998ab344a3c3b5": ["Follow-up (", ["count"], ")"],
   "eaf782a43e86a473": "Recent chat filters",
-  "09a67dc0433ff745": "Recent",
+  "459c5abadde5132f": "Just opened",
+  "fb2b68b3628dd85f": [["actor"], " · ", ["when"], " CT"],
+  "57f2aa7db0330556": "Recent chats",
   "dbb729c061777ecf": "Show settled",
+  "2185bdee82bd8b00": "Just opened",
+  "54fedd346ab27240": "No sidebar changes recorded yet.",
   "cfd227dea396eab4": "Marked for follow-up",
+  "b9708ec561a84866": ["Back: ", ["reason"]],
   "dba65b0858322329": "Loading archived threads",
   "bb307f4432c5d1bf": "Go to section",
   "49bbd13c6979012e": "Loading emoji…",
@@ -23580,7 +23733,13 @@
   "989025857802911b": "Couldn't check this client yet. Press refresh to try again.",
   "6285413ac9ab8df1": "Checking for changes…",
   "604b316fe77f1241": ["Updated ", ["when"]],
-  "67c5a1cf9cbf95a6": ["What’s needed for ", {"i": 1, "v": "v"}],
+  "67c5a1cf9cbf95a6": [
+    "What’s needed for ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "2b42871519319cb6": "Couldn’t refresh just now",
   "2d76a590ef19f7be": [["_gt_1"], " could not be opened."],
   "dfd4eca51087ffb5": [["_gt_1"], " is unavailable."],
@@ -23617,6 +23776,9 @@
   "44f42ee76896fc00": "This question changed. Read it again.",
   "da9d5ea82799e310": "Open the chat to answer this one.",
   "13bf9789a6242ea3": "Sent",
+  "b428d9b149f29536": "Dismiss chat moved notice",
+  "c83f1ad21b3a50d4": "Putting back…",
+  "8f2b3152cd1a0a98": "Put it back",
   "534cf1494fc4e8bd": "Det finns inga chattar i det här avsnittet än",
   "a959d634705a5dc5": "New chat",
   "f60c1e3872705016": "Starting chat",
@@ -23630,7 +23792,15 @@
   "cf6d8977457c10eb": "Read all",
   "637efa4c1656c700": [["count"], " earlier today"],
   "f15afdad06612958": [["count"], " earlier"],
-  "45114bebfbfe35a3": ["Asked for your answer.", " ", {"t": "span", "i": 1, "c": "You answered it."}],
+  "45114bebfbfe35a3": [
+    "Asked for your answer.",
+    " ",
+    {
+      "t": "span",
+      "i": 1,
+      "c": "You answered it."
+    }
+  ],
   "f360c833275f1c59": "Open chat ›",
   "ef824e36d45e2266": "All saved",
   "95469993147612d4": "Speaking on",
@@ -23656,24 +23826,73 @@
   "7eb620a251c341a1": "Usage by client",
   "233679f0857c57b8": "Find client",
   "5995a614086f3551": "1 chat",
-  "35de54f43fe453f8": [{"i": 1, "v": "v"}, " chats"],
-  "89e4f55f2e81f88a": [{"i": 1, "v": "v"}, " tokens"],
+  "35de54f43fe453f8": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " chats"
+  ],
+  "89e4f55f2e81f88a": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " tokens"
+  ],
   "600433e7972a7e75": "Billing",
   "8c832a04815bdfdd": "Chats",
   "3d7f8cf8e0db3ec9": "Est. USD",
   "064a7f21d3f7c68d": "No recorded turns in this range.",
-  "50d0c0ad92c44cdd": [{"i": 1, "v": "v"}, " turns have partial or missing counts."],
-  "db1bee4e0fe024b2": ["* ", {"i": 1, "v": "v"}, " tokens excluded from cost."],
+  "50d0c0ad92c44cdd": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " turns have partial or missing counts."
+  ],
+  "db1bee4e0fe024b2": [
+    "* ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " tokens excluded from cost."
+  ],
   "a7b12320e9946368": "Select a full month to export.",
-  "afbd9ab97937063f": ["Export CSV · ", {"i": 1, "v": "v"}],
+  "afbd9ab97937063f": [
+    "Export CSV · ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "88eab9c34d41426d": "Could not read client usage. Check the connection and server version.",
   "f70506a78eed5543": "Loading client usage…",
-  "99e64c02730cd985": ["Estimated API value at ", {"i": 1, "v": "v"}, " standard rates, including plan usage. Actual charges may differ. Billing uses the current provider login. Unknown means no verified match."],
+  "99e64c02730cd985": [
+    "Estimated API value at ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " standard rates, including plan usage. Actual charges may differ. Billing uses the current provider login. Unknown means no verified match."
+  ],
   "94f1e4fb5c2a2b13": "No matching client.",
   "223b4418d53b0177": "All clients",
   "7a67e61edaf6c666": "From",
   "a386c0c0e4833403": "Through",
-  "4ac4bfc3df6aed65": [{"i": 1, "v": "v"}, " through ", {"i": 2, "v": "v"}, " · Central time · Includes child and helper chats"],
+  "4ac4bfc3df6aed65": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " through ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " · Central time · Includes child and helper chats"
+  ],
   "4100acc16b9c3590": "Connect to this environment to read usage.",
   "6d00f2f104428c05": "Enter a valid start and end date.",
   "6ea852b194bfa3b4": "Sparat ställe",
@@ -23689,5 +23908,16 @@
   "9de73f1739560f7a": "Ta bort läsbokmärket",
   "f370724d9843cb0f": ["Oläst härifrån · ", ["count"], " nya"],
   "661d217e254bf7b9": "Markera som läst",
-  "6d92b479022389de": "Gå till första olästa"
+  "6d92b479022389de": "Gå till första olästa",
+  "f0ede725cea62602": ["Back to ", ["label"]],
+  "5f136b8de22c11aa": "Dismiss back button",
+  "e5232ded70d33379": "new chat",
+  "e871c4cc070e5f29": "section list",
+  "ff0f05746abb646c": "previous chat",
+  "cce3560e875895cd": "previous page",
+  "355312158e333106": "Contains open chat",
+  "2c7fe65395ed2094": ["Return to ", ["label"]],
+  "fb10ea5b37a38b6b": "Triage",
+  "1c44be977596a065": "Spoken",
+  "d943400ad6c62785": "Show in sidebar"
 }

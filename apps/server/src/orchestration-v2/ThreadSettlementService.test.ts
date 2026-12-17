@@ -540,7 +540,13 @@ const makeHarness = Effect.fn("makeThreadSettlementHarness")(function* (options:
   const snapshotReadCount = yield* Ref.make(0);
   const snapshotReads = yield* Queue.unbounded<number>();
   const candidateReads = yield* Ref.make<ReadonlyArray<string | undefined>>([]);
-  const settings = yield* Ref.make(options.settings ?? DEFAULT_SERVER_SETTINGS);
+  const settings = yield* Ref.make(
+    options.settings ?? {
+      ...DEFAULT_SERVER_SETTINGS,
+      sidebarAutoSettleAfterDays: 7,
+      sidebarAutoSettleOnMerge: true,
+    },
+  );
   const settingsReadCount = yield* Ref.make(0);
   const settingsChanges = yield* PubSub.unbounded<ContractServerSettings>();
   const mergedPullRequests = yield* PubSub.unbounded<PullRequestService.PullRequestMergeEvent>();
@@ -867,7 +873,11 @@ describe("ThreadSettlementServiceV2 worker", () => {
       });
       const fixture = yield* makeHarness({
         snapshot: makeSnapshot([thread]),
-        settings: { ...DEFAULT_SERVER_SETTINGS, sidebarAutoSettleAfterDays: null },
+        settings: {
+          ...DEFAULT_SERVER_SETTINGS,
+          sidebarAutoSettleAfterDays: null,
+          sidebarAutoSettleOnMerge: true,
+        },
       });
 
       yield* Effect.gen(function* () {
@@ -908,6 +918,7 @@ describe("ThreadSettlementServiceV2 worker", () => {
         settings: {
           ...DEFAULT_SERVER_SETTINGS,
           sidebarAutoSettleAfterDays: 3,
+          sidebarAutoSettleOnMerge: true,
           sidebarAutoSettleKeepPullRequests: true,
         },
         branchPullRequest: ({ branch, cwd }, options) =>
@@ -1456,7 +1467,11 @@ describe("ThreadSettlementServiceV2 worker", () => {
       const freshState = yield* Ref.make<"open" | "merged">("open");
       const fixture = yield* makeHarness({
         snapshot: makeSnapshot([makeThread("merged-branch", { branch: "merged-feature" })]),
-        settings: { ...DEFAULT_SERVER_SETTINGS, sidebarAutoSettleAfterDays: null },
+        settings: {
+          ...DEFAULT_SERVER_SETTINGS,
+          sidebarAutoSettleAfterDays: null,
+          sidebarAutoSettleOnMerge: true,
+        },
         branchPullRequest: (_input, lookupOptions) =>
           readsFreshGitState(lookupOptions)
             ? Ref.get(freshState).pipe(Effect.map(makeBranchPullRequest))
@@ -1650,7 +1665,11 @@ describe("ThreadSettlementServiceV2 worker", () => {
             [sameThread, otherThread, unknownThread],
             [sameProject, otherProject, unknownProject],
           ),
-          settings: { ...DEFAULT_SERVER_SETTINGS, sidebarAutoSettleAfterDays: null },
+          settings: {
+            ...DEFAULT_SERVER_SETTINGS,
+            sidebarAutoSettleAfterDays: null,
+            sidebarAutoSettleOnMerge: true,
+          },
           pullRequestSummary: (input) =>
             Effect.succeed({
               ...makePullRequestSummary({ ...input, state: "merged" }),
@@ -2045,5 +2064,30 @@ describe("worktreeUsedByOtherThread", () => {
     expect(used([childOf(settling)])).toBe(false);
     const archivedParent = sibling("archived-parent", { archivedAt: at(-1) });
     expect(used([childOf(archivedParent.id)], [archivedParent])).toBe(false);
+  });
+
+  it("never auto-settles Unsorted user chats inside sectioned projects and defaults server auto-settle off", () => {
+    expect(DEFAULT_SERVER_SETTINGS.sidebarAutoSettleAfterDays).toBeNull();
+    expect(DEFAULT_SERVER_SETTINGS.sidebarAutoSettleOnMerge).toBe(false);
+    const unsortedUser = shell({
+      id: ThreadId.make("unsorted-user"),
+      sectionId: null,
+      createdBy: "user",
+      creationSource: "web",
+      status: "completed",
+      latestRunRequestedAt: at(-10 * DAY_MS),
+      latestRunStartedAt: at(-10 * DAY_MS),
+      latestRunCompletedAt: at(-10 * DAY_MS),
+    });
+    expect(
+      ThreadSettlementService.resolveAutoSettlementAt({
+        thread: unsortedUser,
+        pullRequest: { state: "merged", mergedAt: DateTime.formatIso(at(-1)) },
+        nowMs: NOW_MS,
+        autoSettleAfterDays: 2,
+        autoSettleOnMerge: true,
+        projectHasSections: true,
+      }),
+    ).toBeNull();
   });
 });

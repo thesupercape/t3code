@@ -18,6 +18,7 @@ import * as ThreadManagementService from "../orchestration-v2/ThreadManagementSe
 import { firstLineTitle } from "./firstLineTitle.ts";
 import type { McpInvocationScope } from "./McpInvocationContext.ts";
 import { threadNotFound } from "./threadAccess.ts";
+import { sectionMoveRefusalReason } from "./threadSectionGuards.ts";
 
 export class ThreadMetadataMcpService extends Context.Service<
   ThreadMetadataMcpService,
@@ -168,6 +169,12 @@ const make = Effect.gen(function* () {
         threadId,
         `Thread ${threadId} was not found.`,
       );
+    }
+    if (input.action === "move_section") {
+      const refusal = sectionMoveRefusalReason(shell, input.sectionId ?? null);
+      if (refusal !== null) {
+        return yield* failure("capability_denied", refusal);
+      }
     }
     const requestKey =
       input.clientRequestId === undefined ? yield* random.uuidV4() : input.clientRequestId;

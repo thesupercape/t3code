@@ -35,6 +35,7 @@ import * as TestClock from "effect/testing/TestClock";
 
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as ServerSettings from "../serverSettings.ts";
+import * as LocalActivityLog from "../telemetry/LocalActivityLog.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { traceSqlRouting } from "../persistence/testkit/SqliteRouting.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
@@ -187,10 +188,23 @@ it.effect(
         error: null,
       });
       yield* threads.dispatch(command);
+      yield* threads.dispatch({
+        ...command,
+        commandId: CommandId.make("neon-client"),
+        threadId: ThreadId.make("neon-client"),
+        title: "12/16 Sidebar stays put (Neon)",
+      });
+      yield* threads.dispatch({
+        ...command,
+        commandId: CommandId.make("connect-job-client"),
+        threadId: ThreadId.make("connect-job:584"),
+      });
       expect(sectionRequests).toEqual(["IT Ally"]);
       expect(dispatched[1]).toMatchObject({ sectionId: null });
       expect(dispatched[2]).not.toHaveProperty("sectionId");
       expect(dispatched[3]).not.toHaveProperty("sectionId");
+      expect(dispatched[4]).not.toHaveProperty("sectionId");
+      expect(dispatched[5]).not.toHaveProperty("sectionId");
     }).pipe(Effect.provide(layerTest));
   },
 );
@@ -1603,4 +1617,152 @@ it.effect("Force stop refuses once a newer run has started, before killing anyth
     expect(error.reason).toBe("superseded");
     expect(killed).toBe(false);
   }),
+);
+
+it.effect(
+  "records committed sidebar chat_change trail events to LocalActivityLog with authoritative actor identity and skips internal agent threads",
+  () =>
+    Effect.gen(function* () {
+      const userThreadId = ThreadId.make("11111111-1111-4111-8111-111111111111");
+      const internalThreadId = ThreadId.make("connect-job:584");
+      const projectId = ProjectId.make("proj-trail");
+      const logged: Array<Record<string, unknown>> = [];
+      let currentUserThread: {
+        id: ThreadId;
+        projectId: ProjectId;
+        title: string;
+        sectionId: string | null;
+        createdBy: string;
+        creationSource: string;
+        deletedAt: null;
+      } = {
+        id: userThreadId,
+        projectId,
+        title: "12/16 Northwind quote review",
+        sectionId: "sec-a",
+        createdBy: "user",
+        creationSource: "web",
+        deletedAt: null,
+      };
+      const layerTest = ThreadManagementService.layer.pipe(
+        Layer.provide(Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({})),
+        Layer.provide(
+          Layer.mock(Orchestrator.OrchestratorV2)({
+            getThreadRecords: (threadId) =>
+              Effect.succeed({
+                thread:
+                  threadId === internalThreadId
+                    ? {
+                        id: internalThreadId,
+                        projectId,
+                        title: "Background job",
+                        sectionId: null,
+                        createdBy: "agent",
+                        creationSource: "mcp",
+                        deletedAt: null,
+                      }
+                    : currentUserThread,
+              } as unknown as OrchestrationV2ThreadProjection),
+            dispatch: (command) =>
+              Effect.sync(() => {
+                if (
+                  command.type === "thread.metadata.update" &&
+                  command.threadId === userThreadId
+                ) {
+                  currentUserThread = {
+                    ...currentUserThread,
+                    ...(command.sectionId !== undefined ? { sectionId: command.sectionId } : {}),
+                    ...(command.title !== undefined ? { title: command.title } : {}),
+                  };
+                  return {
+                    sequence: 1,
+                    storedEvents: [
+                      { event: { type: "thread.metadata-updated", payload: currentUserThread } },
+                    ],
+                  } as never;
+                }
+                if (command.type === "thread.archive") {
+                  return {
+                    sequence: 2,
+                    storedEvents: [
+                      { event: { type: "thread.archived", threadId: command.threadId } },
+                    ],
+                  } as never;
+                }
+                return { sequence: 3, storedEvents: [] } as never;
+              }),
+          }),
+        ),
+        Layer.provide(
+          Layer.succeed(LocalActivityLog.LocalActivityLog, {
+            enabled: true,
+            append: (input) =>
+              Effect.sync(() => {
+                const batch = input as { events?: Array<Record<string, unknown>> };
+                if (Array.isArray(batch.events)) logged.push(...batch.events);
+                return true;
+              }),
+          }),
+        ),
+        Layer.provide(
+          Layer.mock(ProjectService.ProjectService)({
+            listShells: () =>
+              Effect.succeed([
+                {
+                  id: projectId,
+                  sections: [
+                    { id: "sec-a", name: "Acme Prospects", collapsed: false },
+                    { id: "sec-b", name: "Client Billing", collapsed: false },
+                  ],
+                },
+              ] as never),
+          }),
+        ),
+        Layer.provide(ServerSettings.layerTest()),
+        Layer.provide(layerReceiptsTest),
+      );
+
+      yield* Effect.gen(function* () {
+        const service = yield* ThreadManagementService.ThreadManagementService;
+        yield* service.dispatch({
+          type: "thread.metadata.update",
+          commandId: CommandId.make("command:mcp:orla:move:1"),
+          threadId: userThreadId,
+          sectionId: "sec-b",
+        });
+        yield* service.dispatch({
+          type: "thread.archive",
+          commandId: CommandId.make("22222222-2222-4222-8222-222222222222"),
+          threadId: userThreadId,
+        });
+        // Internal agent job archive must not pollute the user's chat_change trail.
+        yield* service.dispatch({
+          type: "thread.archive",
+          commandId: CommandId.make("command:mcp:otis:archive:1"),
+          threadId: internalThreadId,
+        });
+      }).pipe(Effect.provide(layerTest));
+
+      expect(logged).toEqual([
+        {
+          ev: "chat_change",
+          threadId: userThreadId,
+          changeKind: "moved_section",
+          actorKind: "agent",
+          actorLabel: "agent:orla",
+          sectionId: "sec-b",
+          sectionName: "Client Billing",
+          fromSectionName: "Acme Prospects",
+        },
+        {
+          ev: "chat_change",
+          threadId: userThreadId,
+          changeKind: "archived",
+          actorKind: "user",
+          actorLabel: "You",
+          sectionId: "sec-b",
+          sectionName: "Client Billing",
+        },
+      ]);
+    }),
 );

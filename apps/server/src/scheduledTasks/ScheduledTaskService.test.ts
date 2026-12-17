@@ -1075,6 +1075,12 @@ it.effect("a fresh-session task launches one thread, then starts each later run 
     const launches = yield* Ref.make<Array<string | null | undefined>>([]);
     const placements = yield* Ref.make<Array<string | null | undefined>>([]);
     const sends = yield* Ref.make<Array<{ threadId: ThreadId; freshContext?: boolean }>>([]);
+    const boundShellState = yield* Ref.make<{
+      sectionId: string | null;
+      sectionManualOverride: boolean;
+      createdBy?: "user" | "agent";
+      creationSource?: "web" | "mcp";
+    }>({ sectionId: null, sectionManualOverride: false });
     const launched = ThreadId.make("thread:fresh-session-task");
     const layer = ScheduledTaskService.layer.pipe(
       Layer.provide(
@@ -1088,11 +1094,20 @@ it.effect("a fresh-session task launches one thread, then starts each later run 
           }),
           Layer.mock(ThreadManagementService.ThreadManagementService)({
             getThreadShell: () =>
-              Effect.succeed({
-                deletedAt: null,
-                archivedAt: null,
-                projectId: ProjectId.make("project:test"),
-              } as never),
+              Ref.get(boundShellState).pipe(
+                Effect.map(
+                  (state) =>
+                    ({
+                      deletedAt: null,
+                      archivedAt: null,
+                      projectId: ProjectId.make("project:test"),
+                      sectionId: state.sectionId,
+                      sectionManualOverride: state.sectionManualOverride,
+                      ...(state.createdBy ? { createdBy: state.createdBy } : {}),
+                      ...(state.creationSource ? { creationSource: state.creationSource } : {}),
+                    }) as never,
+                ),
+              ),
             dispatch: (command) =>
               Ref.update(placements, (all) => [
                 ...all,
@@ -1158,6 +1173,19 @@ it.effect("a fresh-session task launches one thread, then starts each later run 
       assert.deepEqual(yield* Ref.get(launches), [undefined]);
       assert.deepEqual(yield* Ref.get(placements), ["client"]);
       assert.deepEqual(yield* Ref.get(sends), [{ threadId: launched, freshContext: true }]);
+      // Once the user places the bound thread in another section, later runs never undo that move.
+      yield* Ref.set(boundShellState, { sectionId: "other", sectionManualOverride: true });
+      yield* service.runNow({ id: input.id });
+      assert.deepEqual(yield* Ref.get(placements), ["client"]);
+      // An Unsorted user chat without a manual override is also never moved into a section.
+      yield* Ref.set(boundShellState, {
+        sectionId: null,
+        sectionManualOverride: false,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* service.runNow({ id: input.id });
+      assert.deepEqual(yield* Ref.get(placements), ["client"]);
       // Its thread stays in the old project, so moving the task leaves it for a new one.
       const moved = yield* service.upsert({
         ...input,

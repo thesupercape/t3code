@@ -42,6 +42,7 @@ import * as TerminalManager from "../terminal/Manager.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { makeForegroundWorkTracker } from "./foregroundWork.ts";
 import * as ProjectStore from "./ProjectStore.ts";
+import { isAgentInternalThread, isProtectedUserSectionThread } from "../mcp/threadSectionGuards.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
 import {
   legacyThreadPullRequestKey,
@@ -269,11 +270,13 @@ export function resolveAutoSettlementAt(input: {
   readonly autoSettleAfterDays: number | null;
   readonly autoSettleOnMerge: boolean;
   readonly autoSettleKeepPullRequests?: boolean;
+  readonly projectHasSections?: boolean;
 }): DateTime.Utc | null {
   const { thread } = input;
-  // A named section is the user's fixed work list. Only an explicit settle
-  // action may remove a chat from it, regardless of server/project defaults.
+  // Named sections and Unsorted user chats inside sectioned projects are fixed work lists.
+  // Only an explicit user settle action may remove them, regardless of server/project defaults.
   if (thread.sectionId != null) return null;
+  if (input.projectHasSections === true && !isAgentInternalThread(thread)) return null;
   let pullRequest = input.pullRequest;
   const links = settlementPullRequestLinks(thread.pullRequests ?? []);
   if (links.some((link) => link.snapshot === null)) return null;
@@ -398,16 +401,23 @@ export const make = Effect.gen(function* () {
     // Consume before any yield; a completion that arrives during this sweep queues a rerun.
     const completedRunId = threadId === undefined ? undefined : completedRunIds.get(threadId);
     if (threadId !== undefined) completedRunIds.delete(threadId);
-    const settlesWithoutTimer = (thread: ProjectionStore.ProjectionSettlementCandidate) =>
-      isDelegatedAppThread(thread) ||
-      (thread.latestRunQuiet === true && thread.latestRunId === completedRunId);
     // A thread that is not a candidate now (still running) must not keep a merged PR's quiet entry.
     if (mergedPullRequest !== null) yield* pauseQuietReads();
     const settings = yield* settingsService.getSettings;
     const automaticSettlementEnabled = autoSettlementConfigured(settings);
     const threads = yield* projections.getSettlementCandidates(threadId);
     if (threads.length === 0) return;
-    let projectShells = threadId === undefined ? yield* projectStore.listShells() : [];
+    let projectShells = yield* projectStore.listShells();
+    const sectionedProjectIds = new Set(
+      projectShells
+        .filter((project) => (project.sections?.length ?? 0) > 0)
+        .map((project) => project.id),
+    );
+    const settlesWithoutTimer = (thread: ProjectionStore.ProjectionSettlementCandidate) =>
+      isDelegatedAppThread(thread) ||
+      (thread.latestRunQuiet === true &&
+        thread.latestRunId === completedRunId &&
+        !isProtectedUserSectionThread(thread));
     const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
     for (const [key, readAtMs] of quietOpenReadAt) {
       if (nowMs - readAtMs >= QUIET_SYNC_INTERVAL_MS) quietOpenReadAt.delete(key);
@@ -450,6 +460,7 @@ export const make = Effect.gen(function* () {
           autoSettleAfterDays: currentSettings.sidebarAutoSettleAfterDays,
           autoSettleOnMerge: currentSettings.sidebarAutoSettleOnMerge,
           autoSettleKeepPullRequests: currentSettings.sidebarAutoSettleKeepPullRequests,
+          projectHasSections: sectionedProjectIds.has(thread.projectId),
         });
         if (settledAt === null) return thread;
         // A terminal still running a program keeps its thread open; a later sweep settles it.
@@ -491,6 +502,7 @@ export const make = Effect.gen(function* () {
           autoSettleAfterDays: projectSettings.sidebarAutoSettleAfterDays,
           autoSettleOnMerge: projectSettings.sidebarAutoSettleOnMerge,
           autoSettleKeepPullRequests: projectSettings.sidebarAutoSettleKeepPullRequests,
+          projectHasSections: sectionedProjectIds.has(thread.projectId),
         });
         if (settledAt === null) return Effect.succeed(thread);
         if (
@@ -607,6 +619,7 @@ export const make = Effect.gen(function* () {
             autoSettleAfterDays: settings.sidebarAutoSettleAfterDays,
             autoSettleOnMerge: settings.sidebarAutoSettleOnMerge,
             autoSettleKeepPullRequests: settings.sidebarAutoSettleKeepPullRequests,
+            projectHasSections: sectionedProjectIds.has(thread.projectId),
           }) !== null
         );
       });

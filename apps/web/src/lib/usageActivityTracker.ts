@@ -24,7 +24,11 @@ type ActivityButton =
   | "usage"
   | "connect_link"
   | "history_back"
-  | "history_forward";
+  | "history_forward"
+  | "way_back_go"
+  | "way_back_restore"
+  | "recent_chip_changes"
+  | "show_in_sidebar";
 
 type SectionActivity = { sectionId?: string; sectionName?: string };
 type ThreadActivity = SectionActivity & { threadId: string };
@@ -38,7 +42,24 @@ type Activity =
   | ({ ev: "chat_switch"; source: ActivitySource; fromThreadId: string } & ThreadActivity)
   | ({ ev: "followup_toggle"; followup: boolean } & ThreadActivity)
   | { ev: "window_focus" | "window_blur" }
-  | { ev: "search"; queryLen: number };
+  | { ev: "search"; queryLen: number }
+  | ({
+      ev: "chat_change";
+      changeKind:
+        | "moved_section"
+        | "settled"
+        | "unsettled"
+        | "snoozed"
+        | "unsnoozed"
+        | "archived"
+        | "unarchived"
+        | "retitled";
+      actorKind: "user" | "agent" | "app";
+      actorLabel: string;
+      fromSectionName?: string;
+      fromTitle?: string;
+      toTitle?: string;
+    } & ThreadActivity);
 
 const FLUSH_MS = 10_000;
 const MAX_BATCH = 100;

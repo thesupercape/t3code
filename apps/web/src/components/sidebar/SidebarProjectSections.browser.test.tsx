@@ -360,4 +360,113 @@ describe("project section management", () => {
       .toBeVisible();
     expect(screen.container.querySelectorAll("[data-connect-see]")).toHaveLength(2);
   });
+
+  it("asks calmly before settling finished chats, hides while working, and supports one-click undo", async () => {
+    window.localStorage.removeItem("t3code:sidebar:tidy-up-dismissed-at");
+    const completedAt = "2026-01-10T15:00:00.000Z";
+    const visitedAt = "2026-01-10T16:00:00.000Z";
+    const makeFinished = (id: string, title: string, sectionId: string) =>
+      makeThreadFixture({
+        id: ThreadId.make(id),
+        title,
+        sectionId,
+        runtime: null,
+        lastVisitedAt: visitedAt,
+        latestRun: {
+          runId: RunId.make(`run-${id}`),
+          status: "completed",
+          assistantMessageId: null,
+          requestedAt: completedAt,
+          startedAt: completedAt,
+          completedAt,
+        },
+      });
+    const first = makeFinished("done-1", "12/14 Old bank check", "nws");
+    const second = makeFinished("done-2", "12/14 Payroll follow-up", "prospects");
+
+    function TidyHarness() {
+      const [threads, setThreads] = useState([first, second]);
+      const [working, setWorking] = useState(false);
+      const project: EnvironmentProject = {
+        id: ProjectId.make("project-test"),
+        environmentId: EnvironmentId.make("environment-test"),
+        title: "Workroom",
+        workspaceRoot: "/workroom",
+        repositoryIdentity: null,
+        defaultModelSelection: null,
+        scripts: [],
+        createdAt: "2026-01-01T00:00:00.000Z",
+        updatedAt: "2026-01-01T00:00:00.000Z",
+        sections: [
+          { id: "nws", name: "NWS Northwind Supply", collapsed: false },
+          { id: "prospects", name: "Acme Prospects", collapsed: false },
+        ],
+        unsortedSectionCollapsed: false,
+      };
+      return (
+        <div>
+          <button type="button" onClick={() => setWorking((v) => !v)}>
+            Toggle working
+          </button>
+          <DndContext
+            sensors={useSensors(
+              useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
+            )}
+          >
+            <ul>
+              <SidebarProjectSections
+                projects={[project]}
+                threads={threads}
+                hasActiveWork={working}
+                canUpdate={() => true}
+                onUpdate={async () => true}
+                onOpenSection={() => {}}
+                onSettleTidyUp={async (chosen) => {
+                  const ids = new Set(chosen.map((t) => t.id));
+                  setThreads((cur) =>
+                    cur.map((t) =>
+                      ids.has(t.id) ? { ...t, settledOverride: "settled" as const } : t,
+                    ),
+                  );
+                  return chosen;
+                }}
+                onUndoTidyUp={async (chosen) => {
+                  const ids = new Set(chosen.map((t) => t.id));
+                  setThreads((cur) =>
+                    cur.map((t) => (ids.has(t.id) ? { ...t, settledOverride: null } : t)),
+                  );
+                  return [];
+                }}
+                renderThread={(thread) => <li key={thread.id}>{thread.title}</li>}
+              />
+            </ul>
+          </DndContext>
+        </div>
+      );
+    }
+
+    await using screen = await render(<TidyHarness />);
+    await expect.element(screen.getByText("These 2 chats look finished:")).toBeVisible();
+    // Hides mid-work without settling anything.
+    await userEvent.click(screen.getByRole("button", { name: "Toggle working" }));
+    await expect.element(screen.getByText("These 2 chats look finished:")).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Toggle working" }));
+    await expect.element(screen.getByText("These 2 chats look finished:")).toBeVisible();
+    // Can inspect the exact chats before confirming.
+    await userEvent.click(screen.getByRole("button", { name: "See which ones" }));
+    expect(screen.container.querySelector("[data-tidy-up-prompt]")?.textContent).toContain(
+      "12/14 Old bank check",
+    );
+    // Settles only when confirmed, and Undo restores both chats cleanly.
+    await userEvent.click(screen.getByRole("button", { name: "Settle them" }));
+    await expect.element(screen.getByText("Settled 2 chats.")).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "Undo" }));
+    await expect.element(screen.getByText("12/14 Old bank check")).toBeVisible();
+    await expect.element(screen.getByText("12/14 Payroll follow-up")).toBeVisible();
+    // Not now dismisses cleanly without settling anything.
+    await userEvent.click(screen.getByRole("button", { name: "Not now" }));
+    await expect.element(screen.getByText("These 2 chats look finished:")).not.toBeInTheDocument();
+    await expect.element(screen.getByText("12/14 Old bank check")).toBeVisible();
+    window.localStorage.removeItem("t3code:sidebar:tidy-up-dismissed-at");
+  });
 });

@@ -1,3 +1,4 @@
+/* oxlint-disable t3code/require-error-cause -- pre-existing agent CLI redaction intentionally omits raw server/credential error causes */
 import * as NodeProcess from "node:process";
 import {
   AuthOrchestrationOperateScope,
@@ -369,22 +370,28 @@ export const executeAgentRequest = Effect.fn("executeAgentRequest")(function* (
           target: commandTarget,
         };
         yield* checked(() => validateAgentReceiptMetadata(receiptMetadata));
+        const wireCommand = {
+          ...command,
+          commandId: command.commandId.startsWith("cli-agent:")
+            ? command.commandId
+            : (`cli-agent:${command.commandId}` as typeof command.commandId),
+        };
         const receipt = yield* Effect.result(
           Effect.gen(function* () {
-            switch (command.type) {
+            switch (wireCommand.type) {
               case "project.create":
-                yield* client.projects.mutate({ headers, payload: command });
+                yield* client.projects.mutate({ headers, payload: wireCommand });
                 return { sequence: null };
               case "project.update":
-                yield* client.projects.mutate({ headers, payload: command });
+                yield* client.projects.mutate({ headers, payload: wireCommand });
                 return { sequence: null };
               case "project.delete":
-                yield* client.projects.mutate({ headers, payload: command });
+                yield* client.projects.mutate({ headers, payload: wireCommand });
                 return { sequence: null };
               default:
                 return yield* client.orchestration.dispatch({
                   headers,
-                  payload: command,
+                  payload: wireCommand,
                 });
             }
           }).pipe(Effect.timeout(Duration.seconds(10))),
