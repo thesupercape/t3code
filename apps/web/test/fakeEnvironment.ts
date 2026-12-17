@@ -71,6 +71,7 @@ const descriptor = {
     freshContext: true,
     worktreeLaunchWithoutBaseRef: true,
     fileAttachments: { maxUploadBytes: 10_000_000 },
+    threadStop: true,
   },
 };
 const auth = {
@@ -241,6 +242,10 @@ export interface FakeThread {
   readonly olderSettled?: true;
   /** Makes this a thread whose snooze has ended, which the sidebar marks Woke until it is visited. */
   readonly woke?: true;
+  /** Makes this a thread whose latest run finished after the last visit, so it reads as unseen. */
+  readonly unseenFinish?: true;
+  /** Makes this a thread whose latest run is still working, so an agent is handling it. */
+  readonly working?: true;
   /** Makes this a thread deleted on the server: the shell leaves it out and its detail says so. */
   readonly deleted?: true;
   /** Makes this a thread no one has sent a message to yet, as a side chat is right after its fork. */
@@ -319,9 +324,9 @@ function shellOf(thread: FakeThread): OrchestrationV2ThreadShell {
     createdBy: thread.providerSubagentOf ? "agent" : "user",
     creationSource: thread.providerSubagentOf ? "provider" : "web",
     latestRunId: latest?.id ?? null,
-    activeRunId: null,
+    activeRunId: thread.working ? (latest?.id ?? null) : null,
     // Idle reads as waiting on the user, which shows a per-second duration in the sidebar.
-    status: latest ? "completed" : "idle",
+    status: thread.working && latest ? "running" : latest ? "completed" : "idle",
     pendingRuntimeRequest: null,
     latestVisibleMessage: null,
     latestUserMessageAt: thread.unused ? null : AT,
@@ -336,6 +341,7 @@ function shellOf(thread: FakeThread): OrchestrationV2ThreadShell {
     lastVisitedAt: AT,
     deletedAt: null,
     ...(thread.woke ? { snoozedAt: AT, snoozedUntil: WOKE_AT } : {}),
+    ...(thread.unseenFinish ? { latestRunCompletedAt: WOKE_AT } : {}),
   };
 }
 

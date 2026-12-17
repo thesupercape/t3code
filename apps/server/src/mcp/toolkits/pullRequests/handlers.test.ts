@@ -216,6 +216,8 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
     }),
     Layer.mock(PullRequestService.PullRequestService)({
       addressedProject: () => Effect.succeed(project ?? undefined),
+      mergeLandsStack: () => Effect.succeed(false),
+      linkStack: () => Effect.succeed(null),
       ...options.pullRequests,
     }),
     Layer.mock(GitManager.GitManager)({
@@ -514,6 +516,11 @@ describe("pull request toolkit handlers", () => {
         url: "https://github.com/t3tools/t3code/pull/9",
       });
       expect(missing.wasLinked).toBe(false);
+      expect(
+        yield* harness
+          .call("unlink_pull_request", { host: "gitlab.com", number: 5 })
+          .pipe(Effect.flip),
+      ).toMatchObject({ _tag: "PullRequestTargetIncompleteError" });
       expect(yield* Ref.get(harness.commands)).toMatchObject([
         { type: "thread.pull-request.unlink", number: 5 },
       ]);

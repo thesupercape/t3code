@@ -647,6 +647,40 @@ it("Enter on an empty prompt resumes an interrupted thread", async () => {
   );
 });
 
+it("Escape in the empty composer shows Stop as Stopping, like a click", async () => {
+  const history = threadWithHistory("stopping", 1);
+  const runningRun = { ...history.runs[0]!, status: "running" as const, completedAt: null };
+  const thread = { ...history, runs: [runningRun] };
+  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  await expect.element(page.getByRole("button", { name: "Stop generation" })).toBeVisible();
+
+  await userEvent.click(page.getByTestId("composer-editor"));
+  await userEvent.keyboard("{Escape}");
+
+  await vi.waitFor(() =>
+    expect(dispatchedCommands()).toContainEqual(
+      expect.objectContaining({ type: expect.stringMatching(/^(thread\.stop|run\.interrupt)$/) }),
+    ),
+  );
+  // The accepted interrupt's events never arrive, so the run stays active, as it does while
+  // the provider is still stopping.
+  await expect
+    .element(page.getByRole("button", { name: "Stopping" }), { timeout: 2_000 })
+    .toBeDisabled();
+});
+
 it("/side sends the draft's attachments and context, and keeps them when it does not start", async () => {
   await page.viewport(1400, 900);
   const thread = threadWithHistory("side-attachments", 1);
@@ -1586,8 +1620,20 @@ it("By client keeps Orla's composer and renders only the opened conversation on 
 function triageWorkspace(stack: DisposableStack, initialPath = "/") {
   const threads = [
     orlaThread(),
-    { ...threadWithHistory("triage-pay", 1), title: "Payroll cutoff", sectionId: "ally" },
-    { ...threadWithHistory("triage-ar", 1), title: "Receivables", sectionId: "nh" },
+    {
+      ...threadWithHistory("triage-pay", 1),
+      title: "Payroll cutoff",
+      sectionId: "ally",
+      // Triage leaves out finished chats Christine has already seen.
+      unseenFinish: true as const,
+    },
+    {
+      ...threadWithHistory("triage-ar", 1),
+      title: "Receivables",
+      sectionId: "nh",
+      // An agent still working on it keeps its message and new-chat controls on the card.
+      working: true as const,
+    },
   ];
   stack.use(
     installFakeEnvironment(threads, {
@@ -1646,7 +1692,9 @@ it("keeps live Triage beside a resizable Orla, snaps the same composer, and swit
   await userEvent.dragAndDrop(panel.getByText("Orla", { exact: true }).first(), pay);
   await expect.element(panel).toHaveAttribute("data-dock", "right");
   expect(editor.element()).toBe(original);
-  await pay.getByRole("button", { name: /Open chat/ }).click();
+  // An unseen finished chat is a decision card; its chat opens from More.
+  await pay.getByRole("button", { name: /More actions for/ }).click();
+  await app.getByRole("menuitem", { name: "Open chat" }).click();
   await expect
     .element(app.getByText("Answer 0 for triage-pay.", { exact: true }).first())
     .toBeVisible();
@@ -1655,9 +1703,19 @@ it("keeps live Triage beside a resizable Orla, snaps the same composer, and swit
   const rail = app.getByRole("region", { name: "Section triage · HT ITA IT Ally" });
   await expect.element(rail).toBeVisible();
   await expect.element(rail.getByText("Receivables")).not.toBeInTheDocument();
-  await rail.getByRole("checkbox", { name: "Payroll cutoff" }).click();
+  // A chat-only item has no Connect action to settle, so the rail shows it as a decision card.
+  await expect
+    .element(rail.getByRole("button", { name: "More actions for Payroll cutoff?" }))
+    .toBeVisible();
   await rail.getByRole("button", { name: "← Back to Triage" }).click();
-  await expect.element(pay.getByRole("button", { name: "Settled (1)" })).toBeVisible();
+  await expect.element(pay).toBeVisible();
+  await expect
+    .element(pay.getByRole("button", { name: "More actions for Payroll cutoff?" }))
+    .toBeVisible();
+  await expect
+    .element(pay.getByRole("checkbox", { name: /Payroll cutoff/ }))
+    .not.toBeInTheDocument();
+  await expect.element(app.getByRole("button", { name: "Settled (1)" })).not.toBeInTheDocument();
   expect(router.state.location.pathname).toBe("/");
   await app.getByRole("button", { name: "Open Orla" }).click();
   await expect
@@ -1784,7 +1842,9 @@ it("dispatches a triage reply to the selected chat and launches a fresh request 
     // AppRoot brings its own router.
     router: false,
   });
-  const box = app.getByRole("article", { name: "BE NH New Hope" });
+  // A working chat sits under Agents handling, which starts collapsed.
+  await app.getByRole("button", { name: "Expand all" }).click();
+  const box = app.getByRole("article", { name: "BE NH New Hope · Agents handling" });
   await box.getByRole("button", { name: "Message agent about Receivables" }).click();
   await box.getByRole("textbox", { name: "Message agent" }).fill("Which invoices are open?");
   await userEvent.keyboard("{Enter}");
@@ -1797,7 +1857,9 @@ it("dispatches a triage reply to the selected chat and launches a fresh request 
       }),
     ),
   );
-  await expect.element(app.getByRole("article").first()).toHaveAccessibleName("BE NH New Hope");
+  // Triage keeps Needs you first; the replied chat stays in its own lane.
+  await expect.element(app.getByRole("article").first()).toHaveAccessibleName("HT ITA IT Ally");
+  await expect.element(box).toBeVisible();
   await box.getByRole("button", { name: "Start chat for Receivables" }).click();
   await expect.element(box.getByRole("combobox")).toHaveValue("nh");
   const note = box.getByRole("textbox", { name: "Optional note" });
@@ -1815,4 +1877,138 @@ it("dispatches a triage reply to the selected chat and launches a fresh request 
   await expect.element(note).toBeEnabled();
   await expect.element(note).toHaveValue("Review a separate month");
   expect(router.state.location.pathname).toBe("/");
+});
+
+it("a sent message keeps its prompt in the saved draft until its file finishes uploading", async () => {
+  const thread = threadWithHistory("thread-56383", 1);
+  const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
+  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  using _mint = answerRpc(WS_METHODS.attachmentsCreateUploadUrl, () =>
+    Effect.succeed({ attachmentId: "upload-1", relativeUrl: "/upload", expiresAt: 0 }),
+  );
+  // The upload never finishes, as on a slow link when the page reloads.
+  using _send = vi.spyOn(XMLHttpRequest.prototype, "send").mockImplementation(() => {});
+  const editor = page.getByTestId("composer-editor");
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+  await userEvent.click(editor);
+  const input = document.querySelector<HTMLInputElement>(
+    'form[data-chat-composer-form] input[type="file"]',
+  );
+  // The composer takes files only from the picker its Attach files button opened.
+  using _picker = vi.spyOn(input!, "click").mockImplementation(() => {});
+  await page.getByRole("button", { name: "Attach files" }).click();
+  const files = new DataTransfer();
+  files.items.add(new File(["step 1 took 9s\n"], "build.log", { type: "text/plain" }));
+  input!.files = files.files;
+  input!.dispatchEvent(new Event("change", { bubbles: true }));
+  await expect.element(page.getByText("build.log").first()).toBeVisible();
+
+  await userEvent.click(editor);
+  await insertText("Summarise the slowest steps");
+  await userEvent.keyboard("{Enter}");
+  await expect.element(page.getByText("Sending…").first()).toBeVisible();
+
+  expect(dispatchedCommands().map((sent) => sent.type)).not.toContain("message.dispatch");
+  // The composer is empty again; a reload must still bring back the unsent prompt.
+  expect(readComposerDraftPrompt(threadRef)).toBe("");
+  window.dispatchEvent(new Event("beforeunload"));
+  await useComposerDraftStore.persist.rehydrate();
+  expect(readComposerDraftPrompt(threadRef)).toContain("Summarise the slowest steps");
+});
+
+// regression: #57058 clicking the open thread's sidebar row again left focus on the row
+it("clicking the open thread's sidebar row again keeps the composer ready to type", async () => {
+  await page.viewport(1400, 900);
+  const alpha = threadWithHistory("refocus-alpha", 1);
+  const beta = threadWithHistory("refocus-beta", 1);
+  using _environment = installFakeEnvironment([alpha, beta]);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${alpha.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  const betaKey = scopedThreadKey(scopeThreadRef(ENVIRONMENT_ID, beta.id));
+  const betaRow = page.elementLocator(
+    await vi.waitFor(() => {
+      const row = document.querySelector<HTMLElement>(
+        `[role="button"][data-sidebar-row="${betaKey}"]`,
+      );
+      expect(row).not.toBeNull();
+      return row!;
+    }),
+  );
+  await expect.element(betaRow).toBeVisible();
+
+  await userEvent.click(betaRow);
+  await vi.waitFor(() => expect(router.state.location.pathname).toContain(beta.id));
+  const editor = page.getByTestId("composer-editor");
+  await expect.element(editor).toHaveFocus();
+
+  await userEvent.click(betaRow);
+  await expect.element(editor).toHaveFocus();
+});
+
+it("F2 right after clicking the open thread's sidebar row still starts its rename", async () => {
+  await page.viewport(1400, 900);
+  const alpha = threadWithHistory("rename-alpha", 1);
+  const beta = threadWithHistory("rename-beta", 1);
+  using _environment = installFakeEnvironment([alpha, beta]);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${beta.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  const betaKey = scopedThreadKey(scopeThreadRef(ENVIRONMENT_ID, beta.id));
+  const betaRow = page.elementLocator(
+    await vi.waitFor(() => {
+      const row = document.querySelector<HTMLElement>(
+        `[role="button"][data-sidebar-row="${betaKey}"]`,
+      );
+      expect(row).not.toBeNull();
+      return row!;
+    }),
+  );
+  const editor = page.getByTestId("composer-editor");
+  await expect.element(editor).toHaveFocus();
+
+  await userEvent.click(betaRow);
+  await expect.element(editor).toHaveFocus();
+  const focusedKeys: string[] = [];
+  const recordKey = (event: Event) => {
+    if (event instanceof KeyboardEvent) focusedKeys.push(event.key);
+  };
+  editor.element().addEventListener("keydown", recordKey);
+  await userEvent.keyboard("{F2}");
+  editor.element().removeEventListener("keydown", recordKey);
+  await vi.waitFor(() =>
+    expect(document.querySelector(`[data-sidebar-row="${betaKey}"] input`)).toHaveFocus(),
+  );
+  // The focused surface (a terminal, when one has focus) must not also receive the F2.
+  expect(focusedKeys).toEqual([]);
 });

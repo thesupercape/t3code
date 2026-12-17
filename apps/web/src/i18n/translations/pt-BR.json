@@ -2698,7 +2698,16 @@
   "fa8574804caba656": ["Dormindo em ", ["step"]],
   "2f83677044ff3a39": ["Na fila de ", ["pool"]],
   "9857884318f5d36c": ["Executa ", ["run"]],
-  "b587ba15d20394a8": [["count"], " execuções em andamento"],
+  "9be4e622660e62f6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " execução em andamento"],
+        "other": [["count"], " execuções em andamento"]
+      }
+    ]
+  ],
   "6826ad7049c1da32": "Aguardando",
   "3f4c4394275ba960": ["Aguardando ", ["step"]],
   "96e261ec462ae465": "Concluída",
@@ -3492,6 +3501,8 @@
     "."
   ],
   "bea831d808c58a30": "Falha ao atualizar o servidor:",
+  "806f44c2bf6a1aa6": "Ferramentas do T3 Code",
+  "4794fd5ae2302a97": ["Sempre permitidas: ", ["count"]],
   "7d58eea9b7b3617b": "Não foi possível sincronizar os dados do ambiente.",
   "1f18ce565b54190e": [
     [
@@ -3680,6 +3691,7 @@
     ]
   ],
   "a413c99814db28ad": "Aprovação de hooks de push",
+  "c28f422543af48ca": "Sempre permitir neste projeto",
   "a27e1df3756e7612": "Executar os hooks de push deste repositório?",
   "cd0fd292769f4198": "Arquivo de hook",
   "86fd5e56fce46f08": "Hook configurado",
@@ -3929,11 +3941,19 @@
   "9993eae2878cea04": "Compactando o contexto",
   "652d49a870f94e28": ["Contexto compactado de ", ["before"], " → ", ["after"], " tokens"],
   "16c02d4e869171fd": "Contexto compactado",
+  "5ef0f0c490befdec": ["Recusado · ", ["label"]],
+  "dd7a0e610bf902ea": ["Interrompido · ", ["label"]],
+  "9853fc48123a72bc": ["Falha · ", ["label"]],
   "72161971be7a78f6": "Executando comando",
   "0ab0a23e9ef2d537": "Comando com falha",
   "f1a5c9265c6696b0": "Comando recusado",
   "0e2fac3a29f00795": "Comando interrompido",
   "88a050751d858e0e": "Comando executado",
+  "07376fb60aafbb40": ["Recusado · ", ["path"]],
+  "fab434b13ad60559": ["Interrompido · ", ["path"]],
+  "ab679a5ba95bf9b2": ["Falha ao criar ", ["label"]],
+  "ff98175d9ea0ed3b": ["Falha ao editar ", ["label"]],
+  "2c35be7a859941f0": ["Criando ", ["label"]],
   "c86bded629290a45": [
     [
       "count",
@@ -4016,7 +4036,6 @@
     ]
   ],
   "55be5bf2ac6ed38e": [["first"], " e ", ["second"]],
-  "b3b574a4fc90cc14": [["items"], " e ", ["last"]],
   "645318050ff9cf71": "Raciocínio",
   "fa44b4c161a9e427": ["Raciocínio (×", ["count"], ")"],
   "db156f54150910d9": [
@@ -6640,7 +6659,6 @@
       }
     ]
   ],
-  "35ce79a90e2c6309": "By client",
   "e45dcf348dd8213e": "Esta conexão não pode alterar threads.",
   "4cf9f622f256004d": "Pasta de trabalho ausente",
   "4a57287a5c4bd4c6": "Preparando a máquina",
@@ -7932,9 +7950,6 @@
   "985e9f1dac7c604e": "Pesquisar projetos",
   "c5411f9b4e5753a8": "Pesquisar projetos...",
   "a39800db88f2d5c6": ["Configurações do projeto ", ["project"]],
-  "2214216c366ba87a": "Expand Unsorted section",
-  "b2c09a13433fed2f": "Collapse Unsorted section",
-  "eede950568cad6d0": "Unsorted",
   "67869bdb794465ef": "Resultados da pesquisa de threads",
   "234faf7d865dd9e7": "Não foi possível pesquisar nas mensagens das threads",
   "783b07af89f80cc1": "Nenhuma thread encontrada",
@@ -8480,6 +8495,8 @@
   "455a49ba1fb24aef": "Novo terminal",
   "cbbd08753f9cc234": ["Fechar terminal (", ["shortcut"], ")"],
   "c058cbab7f260701": "Fechar terminal",
+  "f438fadd0a448d3c": ["Ocultar terminal (", ["shortcut"], ")"],
+  "e78f574e0e98f656": "Ocultar terminal",
   "9b1326a11cfe3308": "Ainda não há sessões de terminal nesta thread.",
   "f49a87f1d9610d58": "Executado quando uma thread em worktree começa e quando a pasta dela é restaurada",
   "98afc858aabb8604": "Executado quando o worktree de uma thread é removido",
@@ -9469,7 +9486,8 @@
   "d3287679a6193a80": "Executando",
   "2188eee8f81b0f51": "Abrir subagente",
   "b90e87f4b7125237": "Detalhes",
-  "16dc67f5429d8bae": "Trabalho em segundo plano",
+  "d95c0ec500affcbd": "Ocultar",
+  "a3a757da09429992": "Trabalho em segundo plano",
   "cd4d7b3556bc9fdf": "A imagem colada ainda não terminou de ser copiada. Cole novamente em instantes.",
   "3a630343c380cc91": "A saída do terminal não pode ser adicionada à resposta de uma pergunta.",
   "f18898795b277134": "Responda ou dispense a pergunta primeiro e depois adicione ao chat.",
@@ -11392,6 +11410,8 @@
   "8adb8d5bf0dd8021": "Carga da máquina",
   "65ffeb57c792abf4": "Linhagem e conversas paralelas",
   "be81ceabbb653b72": ["Editando ", ["label"]],
+  "0f8f5455c3cd666f": ["Criou ", ["label"]],
+  "e33b2780c2056117": ["Editou ", ["label"]],
   "42f51f3ddf0d05fa": ["Pesquisando ", ["label"], " na web"],
   "d5e49858274cf431": ["Pesquisando ", ["label"]],
   "d68b45e475008816": [["text"], " Mais na thread."],
@@ -12408,6 +12428,7 @@
   "56d3f4a265db57b9": "Atualizando…",
   "17b6d4a362afabc4": "Atualizar arquivos",
   "3e7ac644de5ef747": "Pesquisar arquivos",
+  "fa7de5b27d4622aa": "Abrir em uma nova aba",
   "c505637f45050dc1": "Abrir pré-visualização",
   "9b06e8601b5b3727": "Copiar menção",
   "b0e67819483ba238": "Falha ao copiar a menção",
@@ -15440,6 +15461,7 @@
   "7b11edc242a29002": "Revisando",
   "5fdab46eb9ca236f": "De sua autoria",
   "bfe64d19a9ab2aa8": "Pronto para merge",
+  "414c9ade40857df8": "Número",
   "b6edb2d330721604": "Aguardando você",
   "331f9006b4859f9c": "Mais recentes",
   "982b7558f3bba684": "Mais antigos",
@@ -17495,6 +17517,9 @@
   "7e162f5e585f704e": "Thread: parar",
   "fc6b079f314157b8": "Thread: anterior",
   "1c49865d3474a6fc": "Thread: próxima",
+  "b81f5fc9003057ee": "Thread: turno anterior",
+  "173fd40dfa216f55": "Thread: próximo turno",
+  "30d79ff11cedf981": "Thread: alternar entre lida e não lida",
   "f3d8f81de0f3f663": "Thread: concluir",
   "81af34b9e2bb4ed7": "Thread: fixar",
   "8298dd9ebe225f36": "Thread: gerar título novamente",
@@ -20723,7 +20748,10 @@
   "c8d5543577ecec87": "Redefinir as instruções de título da thread para o padrão",
   "4a1a459e284d0d3e": "Mantenha os títulos com poucas palavras. Comece pelo assunto principal.",
   "66029954dc3532cb": "Servidores MCP",
-  "c5f83d20a9dc96d6": "Servidores MCP se aplicam a todo o ambiente. Selecione Todos os projetos para alterá-los.",
+  "1ed037385c0ab77b": "Servidores deste projeto",
+  "c05d6d0dace18dc4": "Só os agentes que trabalham neste projeto os recebem.",
+  "a9a28873cfcc18bd": "Estes servidores se aplicam a todo o ambiente. Selecione Todos os projetos para alterá-los.",
+  "87fb3f6be3f8e816": ["Revogar a aprovação de ", ["tool"]],
   "f0636125267e255b": ["Não foi possível sair de ", ["server"]],
   "7f29049c25857579": ["Você saiu de ", ["server"]],
   "50c4ca8304c74866": ["Não foi possível remover ", ["server"]],
@@ -20759,8 +20787,10 @@
   "56f2dbd498ad43c7": "Não foi possível acessá-lo para verificar se pede login.",
   "6e26e63dc5feafca": "Usa cabeçalhos",
   "f32721eb9465ffc3": "Usa os cabeçalhos definidos aqui. Todo agente o recebe.",
+  "2c61b7165fa9c4bb": "Usa os cabeçalhos definidos aqui. Todo agente deste projeto o recebe.",
   "599789f783e8fee1": "Sem login",
   "9eac33b5dfe37339": "Não precisa de login. Todo agente o recebe.",
+  "c81395b5770debd2": "Não precisa de login. Todo agente deste projeto o recebe.",
   "df44fd2648fe2216": "Roda nesta máquina; os agentes o iniciam por conta própria.",
   "9707bea3eb79cb1a": "HTTP sem criptografia para outra máquina; o T3 Code não envia login para ele.",
   "87f474254f5564fe": "Desativado nas configurações.",
@@ -20887,6 +20917,7 @@
   "635dac88b4f0e978": ["Cancelar o download de ", ["name"]],
   "0387aace40c65bee": ["Parar de usar seu arquivo ", ["name"], "; o arquivo continua no disco"],
   "d810ec7c6078968a": ["Excluir ", ["name"]],
+  "929573e3cfc82ae9": "Só é possível baixar ou alterar um modelo por vez. Aguarde a conclusão do atual e tente novamente.",
   "07eef13e9bd59a25": "Adicione palavras separadas por vírgulas",
   "79bd76f73cb78738": ["Adicionar uma palavra ou frase ao ", ["label"]],
   "77c7740b0f77268b": ["Alias de ", ["term"]],
@@ -21520,7 +21551,6 @@
   "ed6d7d499e49f776": ", trabalhando",
   "e2d530b6975f1016": "Dispensar aviso de atualização do provedor",
   "3cef7762c22f5fb1": "Dispensar até o status do provedor mudar",
-  "5eb415026abffd9a": ["Changes (", ["count"], ")"],
   "0d3c18666db35887": ["Ações do grupo ", ["name"]],
   "e63f39d2dec63ede": "Desafixar grupo",
   "9f574222c0dc9b59": "Fixar grupo",
@@ -21666,32 +21696,6 @@
       }
     ]
   ],
-  "48b69105734eb42f": [
-    [
-      "count",
-      "plural",
-      {
-        "one": "Settled 1 chat.",
-        "other": ["Settled ", ["count"], " chats."]
-      }
-    ]
-  ],
-  "95f181c76e422bda": "Dismiss settled notice",
-  "d0cdfe9802dfbb7f": [
-    [
-      "count",
-      "plural",
-      {
-        "one": "This chat looks finished:",
-        "other": ["These ", ["count"], " chats look finished:"]
-      }
-    ]
-  ],
-  "f510356291976f4f": "Undo",
-  "3966d953ff44e0c4": "Settling…",
-  "9ef56e58fc40c4ca": "Settle them",
-  "d95c0ec500affcbd": "Hide",
-  "ae3086d4ac2c391d": "See which ones",
   "74285ef9addd8e87": ["reinicia em ", ["seconds"], " s"],
   "c277f3ed47d88909": "reiniciando",
   "5d4ce58a69bafd3b": "baixando",
@@ -21823,27 +21827,6 @@
   "3d9a2f6b9c114039": "Provedores",
   "f4baf8deafbb227d": "Ignorado",
   "f938bb483eb3d189": "reinicia por último",
-  "3e549220acbfed45": ["Your “", ["title"], "” chat moved to Settled."],
-  "db55829c28cb6b7e": "your list",
-  "20a3396be154246d": [
-    "Your “",
-    ["title"],
-    "” chat came back to ",
-    ["section"],
-    " (",
-    ["reason"],
-    ")."
-  ],
-  "9257bc30a14454a8": ["Your “", ["title"], "” chat returned to ", ["section"], "."],
-  "94e1b59d62817038": ["Your “", ["title"], "” chat moved to Snoozed."],
-  "2f6da8d57f38e2fc": ["Your “", ["title"], "” chat woke back up."],
-  "82be37d5705151d4": ["Your “", ["title"], "” chat moved to Archived."],
-  "a3104697abec6234": ["Your “", ["title"], "” chat returned from Archived."],
-  "9ac767e62c4b5424": ["Your “", ["title"], "” chat moved from ", ["from"], " to ", ["to"], "."],
-  "4db42c5ead5a6919": ["Your chat “", ["from"], "” was renamed to “", ["to"], "”."],
-  "715795882962d7ce": "By you",
-  "d4c092f5183d4db2": "By T3",
-  "b8f234d2d278258c": ["By ", ["actor"]],
   "c7a96a282279387e": "atualize o T3 Code nessa máquina",
   "4a537961b4c9ed6d": "não conectado",
   "b65827a0bb2842d9": "precisa de atualização manual",
@@ -23856,14 +23839,8 @@
   "11bfdfe91f5b3b7e": "Todas as conversas pendentes",
   "9c998ab344a3c3b5": ["Follow-up (", ["count"], ")"],
   "eaf782a43e86a473": "Recent chat filters",
-  "459c5abadde5132f": "Just opened",
-  "fb2b68b3628dd85f": [["actor"], " · ", ["when"], " CT"],
-  "57f2aa7db0330556": "Recent chats",
   "dbb729c061777ecf": "Show settled",
-  "2185bdee82bd8b00": "Just opened",
-  "54fedd346ab27240": "No sidebar changes recorded yet.",
   "cfd227dea396eab4": "Marked for follow-up",
-  "b9708ec561a84866": ["Back: ", ["reason"]],
   "dba65b0858322329": "Loading archived threads",
   "bb307f4432c5d1bf": "Go to section",
   "49bbd13c6979012e": "Loading emoji…",
@@ -23948,9 +23925,6 @@
   "44f42ee76896fc00": "This question changed. Read it again.",
   "da9d5ea82799e310": "Open the chat to answer this one.",
   "13bf9789a6242ea3": "Sent",
-  "b428d9b149f29536": "Dismiss chat moved notice",
-  "c83f1ad21b3a50d4": "Putting back…",
-  "8f2b3152cd1a0a98": "Put it back",
   "534cf1494fc4e8bd": "Ainda não há conversas nesta seção",
   "a959d634705a5dc5": "New chat",
   "f60c1e3872705016": "Starting chat",
@@ -24081,6 +24055,150 @@
   "f370724d9843cb0f": ["Não lidas a partir daqui · ", ["count"], " novas"],
   "661d217e254bf7b9": "Marcar como lidas",
   "6d92b479022389de": "Ir para a primeira não lida",
+  "b4ed5e8267765416": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Definiu um widget da Tela de Início ", ["count"], " vez"],
+        "other": ["Definiu widgets da Tela de Início ", ["count"], " vezes"]
+      }
+    ]
+  ],
+  "47aa325158f38dbc": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentou definir um widget da Tela de Início ", ["count"], " vez"],
+        "other": ["Tentou definir widgets da Tela de Início ", ["count"], " vezes"]
+      }
+    ]
+  ],
+  "b987a78de71290c0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Listou os widgets da Tela de Início ", ["count"], " vez"],
+        "other": ["Listou os widgets da Tela de Início ", ["count"], " vezes"]
+      }
+    ]
+  ],
+  "a08fea400d088350": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentou listar os widgets da Tela de Início ", ["count"], " vez"],
+        "other": ["Tentou listar os widgets da Tela de Início ", ["count"], " vezes"]
+      }
+    ]
+  ],
+  "08021c171417a26b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Excluiu um widget da Tela de Início ", ["count"], " vez"],
+        "other": ["Excluiu widgets da Tela de Início ", ["count"], " vezes"]
+      }
+    ]
+  ],
+  "e80093ecda79faa5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentou excluir um widget da Tela de Início ", ["count"], " vez"],
+        "other": ["Tentou excluir widgets da Tela de Início ", ["count"], " vezes"]
+      }
+    ]
+  ],
+  "c9dfe145a351c5d0": "Widget da Tela de Início",
+  "f50e3d0a2b067ba7": "Widgets da Tela de Início não são compatíveis com esta plataforma. A próxima versão do app T3 Code para celular poderá adicionar este widget.",
+  "a0a40e4f3b7652dd": ["Entradas do ", ["label"]],
+  "6bfbb7478e35f0f6": "dicionário",
+  "08af79b31299d04c": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": [
+        " via ",
+        {
+          "i": 3,
+          "v": "v"
+        }
+      ]
+    }
+  ],
+  "1d39176684bf17b3": "Não foi possível inserir as instruções da habilidade. Escolha um arquivo de habilidade local completo e legível.",
+  "215ec8bfe5df602c": "Ainda inserindo as instruções da habilidade nesta mensagem.",
+  "3f03e263cdc77407": "Envie novamente quando elas aparecerem no rascunho.",
+  "35ce79a90e2c6309": "By client",
+  "2214216c366ba87a": "Expand Unsorted section",
+  "b2c09a13433fed2f": "Collapse Unsorted section",
+  "eede950568cad6d0": "Unsorted",
+  "5eb415026abffd9a": ["Changes (", ["count"], ")"],
+  "48b69105734eb42f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Settled 1 chat.",
+        "other": ["Settled ", ["count"], " chats."]
+      }
+    ]
+  ],
+  "95f181c76e422bda": "Dismiss settled notice",
+  "d0cdfe9802dfbb7f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "This chat looks finished:",
+        "other": ["These ", ["count"], " chats look finished:"]
+      }
+    ]
+  ],
+  "f510356291976f4f": "Undo",
+  "3966d953ff44e0c4": "Settling…",
+  "9ef56e58fc40c4ca": "Settle them",
+  "ae3086d4ac2c391d": "See which ones",
+  "3e549220acbfed45": ["Your “", ["title"], "” chat moved to Settled."],
+  "db55829c28cb6b7e": "your list",
+  "20a3396be154246d": [
+    "Your “",
+    ["title"],
+    "” chat came back to ",
+    ["section"],
+    " (",
+    ["reason"],
+    ")."
+  ],
+  "9257bc30a14454a8": ["Your “", ["title"], "” chat returned to ", ["section"], "."],
+  "94e1b59d62817038": ["Your “", ["title"], "” chat moved to Snoozed."],
+  "2f6da8d57f38e2fc": ["Your “", ["title"], "” chat woke back up."],
+  "82be37d5705151d4": ["Your “", ["title"], "” chat moved to Archived."],
+  "a3104697abec6234": ["Your “", ["title"], "” chat returned from Archived."],
+  "9ac767e62c4b5424": ["Your “", ["title"], "” chat moved from ", ["from"], " to ", ["to"], "."],
+  "4db42c5ead5a6919": ["Your chat “", ["from"], "” was renamed to “", ["to"], "”."],
+  "715795882962d7ce": "By you",
+  "d4c092f5183d4db2": "By T3",
+  "b8f234d2d278258c": ["By ", ["actor"]],
+  "459c5abadde5132f": "Just opened",
+  "fb2b68b3628dd85f": [["actor"], " · ", ["when"], " CT"],
+  "57f2aa7db0330556": "Recent chats",
+  "2185bdee82bd8b00": "Just opened",
+  "54fedd346ab27240": "No sidebar changes recorded yet.",
+  "b9708ec561a84866": ["Back: ", ["reason"]],
+  "b428d9b149f29536": "Dismiss chat moved notice",
+  "c83f1ad21b3a50d4": "Putting back…",
+  "8f2b3152cd1a0a98": "Put it back",
   "f0ede725cea62602": ["Back to ", ["label"]],
   "5f136b8de22c11aa": "Dismiss back button",
   "e5232ded70d33379": "new chat",

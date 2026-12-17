@@ -5642,8 +5642,10 @@ describe("AntigravityAdapterV2 mid-turn restart recovery", () => {
           (event) => event.type === "provider_thread.updated",
         );
         assert.deepEqual(
+          // The wake turn drops the finished command when it starts, so the
+          // end-of-turn update may omit the roster rather than repeat an empty one.
           threadAtTurn3End?.type === "provider_thread.updated"
-            ? threadAtTurn3End.providerThread.pendingBackgroundTasks
+            ? (threadAtTurn3End.providerThread.pendingBackgroundTasks ?? [])
             : undefined,
           [],
         );

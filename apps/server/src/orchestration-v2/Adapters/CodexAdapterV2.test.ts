@@ -75,13 +75,16 @@ import type * as ProviderContinuationRequests from "@t3tools/provider-core/serve
 import * as ModelManifest from "../../provider/ModelManifest.ts";
 import * as PortScanner from "../../preview/PortScanner.ts";
 import { resolveProviderCompatibility } from "../../provider/providerCompatibility.ts";
+import * as ServerSettings from "../../serverSettings.ts";
 import * as CodexAdapterV2 from "./CodexAdapterV2.ts";
 import { withCodexReplayChildMetadata } from "./CodexAdapterV2.testkit.ts";
 import * as CodexAdapterV2Testkit from "./CodexAdapterV2.testkit.ts";
 
-const layerAdapterTest = Layer.mergeAll(IdAllocator.layer, McpProviderSessions.layer).pipe(
-  Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-);
+const layerAdapterTest = Layer.mergeAll(
+  IdAllocator.layer,
+  McpProviderSessions.layer,
+  ServerSettings.layerTest().pipe(Layer.orDie),
+).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
 
 const replayTranscriptJson = Schema.fromJsonString(CodexReplay.CodexAppServerReplayTranscript);
 const encodeReplayTranscriptJson = Schema.encodeEffect(replayTranscriptJson);
@@ -2919,15 +2922,20 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             "shell_environment_policy.set.T3CODE_ENVIRONMENT_ID": "environment-codex-mcp",
             "shell_environment_policy.set.T3CODE_PROVIDER_INSTANCE_ID": "codex",
             "mcp_servers.envprobe.env.T3CODE_THREAD_ID": `thread-${scenario}`,
+            "mcp_servers.envprobe.env.T3CODE_MCP_SERVER": "1",
             "mcp_servers.shared": {
               command: "node",
               args: ["shared.js"],
-              env: { SOURCE: "pilot", T3CODE_THREAD_ID: `thread-${scenario}` },
+              env: {
+                SOURCE: "pilot",
+                T3CODE_THREAD_ID: `thread-${scenario}`,
+                T3CODE_MCP_SERVER: "1",
+              },
             },
             "mcp_servers.managed": {
               command: "node",
               args: [],
-              env: { T3CODE_THREAD_ID: `thread-${scenario}` },
+              env: { T3CODE_THREAD_ID: `thread-${scenario}`, T3CODE_MCP_SERVER: "1" },
             },
             "mcp_servers.switched": { url: "https://example.com/mcp", http_headers: {} },
             "mcp_servers.remote.enabled": false,
@@ -3356,6 +3364,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
               params: {
                 threadId: nativeThreadId,
                 expectedTurnId: nativeTurnId,
+                turnTrigger: "automation",
                 prompt: PROMPT_SUGGESTION_INSTRUCTION,
                 effort: "low",
               },
@@ -5759,7 +5768,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           : Math.min(2_000 * 2 ** (retryAttempt - 1), 30_000);
         assert.deepEqual(milestone.turnItem.retry, {
           attempt: retryAttempt,
-          maxAttempts: retryStartup ? 3 : isInterrupt(attempt - 1) ? 1 : 5,
+          maxAttempts: retryStartup ? 3 : isInterrupt(attempt - 1) ? 2 : 5,
           retryDelayMs,
         });
         assert.isEmpty(harness.terminalEvents());
@@ -12703,11 +12712,12 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         const pausesGoal = other === true || stopped === true;
         const turnId = (late ? 5 : 4) + (active ? 1 : 0) + (pausesGoal ? 1 : 0);
         const restartText = "Continue where you left off.";
+        // Without an active goal the restart still sends its continue prompt.
         const text = other
           ? "What is the status?"
           : active
             ? `${restartText}\n\nThis thread's goal was not paused or changed, and it is still active. Do not call create_goal. For context, the goal is: ${objective}`
-            : undefined;
+            : restartText;
         const turnStart = yield* CodexAdapterV2.buildCodexTurnStartParams({
           nativeThreadId,
           codexInput: text === undefined ? [] : [{ type: "text", text }],
@@ -12919,9 +12929,12 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         const text =
           pauseFails === "turn" || reloads
             ? "What is the status?"
-            : ends || unsupported || pauseFails !== undefined
-              ? undefined
-              : goalMessage;
+            : ends || unsupported
+              ? // Without an active goal the restart still sends its continue prompt.
+                restartText
+              : pauseFails !== undefined
+                ? undefined
+                : goalMessage;
         const turnStart = yield* CodexAdapterV2.buildCodexTurnStartParams({
           nativeThreadId,
           codexInput: text === undefined ? [] : [{ type: "text", text }],
@@ -13391,16 +13404,21 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           fileChanges[0]?.diffStr,
           [
             'diff --git "a//w/c.ts" "b//w/d.ts"',
+            "similarity index 0%",
+            "rename from /w/c.ts",
+            "rename to /w/d.ts",
             '--- "a//w/c.ts"',
             '+++ "b//w/d.ts"',
             "@@",
             'diff --git "a//w/e.ts" "b//w/e.ts"',
+            "deleted file mode 100644",
             '--- "a//w/e.ts"',
             "+++ /dev/null",
             "@@ -1,1 +0,0 @@",
             "-gone",
             "\\ No newline at end of file",
             'diff --git "a//w/a.ts" "b//w/a.ts"',
+            "new file mode 100644",
             "--- /dev/null",
             '+++ "b//w/a.ts"',
             "@@ -0,0 +1,1 @@",
@@ -13433,6 +13451,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         assert.deepEqual(diffStrs, [
           [
             'diff --git "a//w/note.patch" "b//w/note.patch"',
+            "new file mode 100644",
             "--- /dev/null",
             '+++ "b//w/note.patch"',
             "@@ -0,0 +1,4 @@",

@@ -78,6 +78,9 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import * as ProjectionMaintenance from "./ProjectionMaintenance.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
+import * as DelegateLaunches from "./DelegateLaunches.ts";
+import * as ProjectStore from "./ProjectStore.ts";
+import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as ProviderTurnStart from "./ProviderTurnStartService.ts";
@@ -178,6 +181,14 @@ function startWithMissingWorktree(
   const listLocalBranchNames = vi.fn(() => Effect.succeed(["feature/restore"]));
   const layer = ProviderTurnStart.layer.pipe(
     Layer.provide(BackgroundCompactionService.layer),
+    // Delegated launches only admit a delegated thread's start. Without a project record the
+    // start skips the checkout reservation, which these cases do not cover.
+    Layer.provide(
+      Layer.mergeAll(
+        DelegateLaunches.layer.pipe(Layer.provide(ProviderInstanceRegistry.layerEmpty)),
+        Layer.mock(ProjectStore.ProjectStoreV2)({ get: () => Effect.succeedNone }),
+      ),
+    ),
     Layer.provide(Layer.mock(ProcessRunner.ProcessRunner)({})),
     Layer.provide(
       Layer.mergeAll(
@@ -1569,6 +1580,14 @@ function makeLocalCommandHarness(input: {
   let allocatedPositionCount = 0;
   const layer = ProviderTurnStart.layer.pipe(
     Layer.provide(BackgroundCompactionService.layer),
+    // Delegated launches only admit a delegated thread's start. Without a project record the
+    // start skips the checkout reservation, which these cases do not cover.
+    Layer.provide(
+      Layer.mergeAll(
+        DelegateLaunches.layer.pipe(Layer.provide(ProviderInstanceRegistry.layerEmpty)),
+        Layer.mock(ProjectStore.ProjectStoreV2)({ get: () => Effect.succeedNone }),
+      ),
+    ),
     Layer.provide(
       Layer.mock(ProcessRunner.ProcessRunner)({
         run: () =>
@@ -1650,6 +1669,15 @@ function makeLocalCommandHarness(input: {
           getTurnStartContext,
           getTurnItem: () => Effect.succeed(null),
           getInheritedBackgroundTurnItems,
+          // The same history getTurnStartHistory serves, narrowed like the store's query.
+          getNodeErrorItems: (_threadId, runId, nodeId) =>
+            Effect.succeed(
+              (input.recoveryAfterRollback === true ? recoveryHistoryItems : []).flatMap((item) =>
+                item.type === "error" && item.runId === runId && item.nodeId === nodeId
+                  ? [item]
+                  : [],
+              ),
+            ),
           getThread,
           getRun,
           getTurnStartHistory: () =>

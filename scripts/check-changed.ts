@@ -29,6 +29,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Clock from "effect/Clock";
 import * as Config from "effect/Config";
 import * as Console from "effect/Console";
+import { directoryCandidateNames } from "@t3tools/shared/directoryEntries";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
@@ -589,7 +590,9 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
       for (const pkg of packages) yield* copy(`${pkg.dir}/package.json`);
       const modulesDir = "apps/mobile/modules";
       if (yield* fs.exists(inRoot(modulesDir))) {
-        for (const entry of yield* fs.readDirectory(inRoot(modulesDir))) {
+        for (const entry of directoryCandidateNames(
+          yield* fs.readDirectoryEntries(inRoot(modulesDir)),
+        )) {
           const manifest = `${modulesDir}/${entry}/package.json`;
           if (yield* fs.exists(inRoot(manifest))) yield* copy(manifest);
         }
@@ -659,6 +662,9 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     ...graphql.map((dir) =>
       command(`graphql (${dir})`, ["run", "--filter", `./${dir}`, "generate", "--check"]),
     ),
+    ...(affected.includes("@t3tools/shared") || files.includes("scripts/generate-html-render.ts")
+      ? [command("HTML preview assets", ["run", "html-render:generate", "--check"])]
+      : []),
     ...(runI18n ? [command("i18n", ["run", "i18n:check"])] : []),
     ...(affected.includes("@t3tools/marketing")
       ? [command("astro check", ["run", "--filter", "@t3tools/marketing", "typecheck"])]
@@ -671,8 +677,10 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
               "test",
               "run",
               "--passWithNoTests",
+              `--maxWorkers=${concurrency}`,
               ...vitestTests,
             ]),
+            weight: concurrency,
             serial: true,
           },
         ]
@@ -763,7 +771,7 @@ export const checkChangedCommand = Command.make(
     ),
     concurrency: Flag.Int("concurrency").pipe(
       Flag.withDescription(
-        "Budget of parallel steps and typecheck workers; also CHECK_CHANGED_CONCURRENCY. Defaults to one per two cores and per 6 GiB of available memory.",
+        "Budget of parallel steps, test workers and typecheck workers; also CHECK_CHANGED_CONCURRENCY. Defaults to one per two cores and per 6 GiB of available memory.",
       ),
       Flag.optional,
     ),

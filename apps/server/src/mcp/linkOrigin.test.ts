@@ -19,6 +19,7 @@ import {
   ThreadId,
   type ThreadGroup,
   TurnItemId,
+  withMessageSenderNote,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -116,7 +117,16 @@ const layerLaunches = Layer.effect(
             ...(input.delegatedFrom === undefined ? {} : { delegatedFrom: input.delegatedFrom }),
             createdBy: input.createdBy,
             creationSource: input.creationSource,
-          })
+            // The task's first message rides on the create, as the real launch sends it.
+            ...(input.initialMessage === undefined
+              ? {}
+              : {
+                  initialMessage: {
+                    ...input.initialMessage,
+                    workspaceStrategy: input.workspaceStrategy ?? { type: "root" },
+                  },
+                }),
+          } as Parameters<ThreadManagement.ThreadManagementService["Service"]["dispatch"]>[0])
           .pipe(
             Effect.flatMap(() => threads.getThreadProjection(input.threadId!)),
             Effect.map((projection) => ({
@@ -424,6 +434,28 @@ it.layer(Layer.provideMerge(layerTools, layerOrchestration))("work a link starts
       assert.deepEqual((yield* projections.getThreadShell(task))?.delegatedFrom, delegatedFrom);
       const claimed = yield* launch(claudeCode, "Claims a parent", { delegatedFrom });
       assert.equal((yield* projections.getThreadShell(claimed))?.delegatedFrom, undefined);
+    }),
+  );
+
+  it.effect("names the linked thread that delegated a task in its first message", () =>
+    Effect.gen(function* () {
+      const sender = {
+        environmentId: EnvironmentId.make("environment-laptop"),
+        threadId: ThreadId.make("thread:laptop-parent"),
+        title: "Laptop parent",
+      };
+      const delegating = { ...laptop, client: { ...laptop.client!, senderThread: sender } };
+      const task = yield* launch(delegating, "Delegated with a brief", {
+        delegatedFrom: sender,
+        message: "Do the work.",
+      });
+      const threads = yield* ThreadManagement.ThreadManagementService;
+      const [first] = (yield* threads.getThreadProjection(task)).messages;
+      assert.isDefined(first);
+      assert.equal(
+        withMessageSenderNote(first!, first!.text),
+        '[T3 Code: the agent in T3 thread "thread:laptop-parent" on linked environment "environment-laptop" sent this message, not the user.]\n\nDo the work.',
+      );
     }),
   );
 
@@ -772,6 +804,25 @@ it.layer(Layer.provideMerge(layerTools, layerOrchestration))("work a link starts
         );
       yield* linked(Effect.void);
       yield* linked(Effect.void);
+      assert.equal(joins, 1);
+      // A subagent made while subagents still inherited groups keeps its parent's; its launch joins none.
+      const asOldSubagent: typeof threads = {
+        ...threads,
+        getThreadShell: (threadId) =>
+          threads.getThreadShell(threadId).pipe(
+            Effect.map(
+              (shell) =>
+                shell && {
+                  ...shell,
+                  lineage: { ...shell.lineage, relationshipToParent: "subagent" as const },
+                },
+            ),
+          ),
+      };
+      assert.isNotNull(yield* groupOf(parent));
+      yield* SpawnGroup.groupSpawnedThread(agent(true), asOldSubagent, parent, () =>
+        Effect.sync(() => void joins++),
+      );
       assert.equal(joins, 1);
       // A machine that cannot group the new thread leaves an ungrouped parent ungrouped.
       yield* setGroup(parent, null);

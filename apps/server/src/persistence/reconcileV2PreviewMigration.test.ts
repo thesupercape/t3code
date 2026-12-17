@@ -133,6 +133,10 @@ describe("V2 preview upgrade", () => {
         [151, "SubagentResultTransferIndex"],
         [152, "EffectOutboxPruneIndex"],
         [153, "WorkflowStepThreadIndex"],
+        [154, "HomeWidgets"],
+        [155, "HomeWidgetInlineWorkOutput"],
+        [156, "ActiveThreadGroupIndex"],
+        [157, "WebhookTaskDueIndex"],
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
       assert.deepStrictEqual(yield* sql`SELECT * FROM orchestration_v2_legacy_imports`, imports);
@@ -309,6 +313,10 @@ describe("V2 preview upgrade", () => {
         [151, "SubagentResultTransferIndex"],
         [152, "EffectOutboxPruneIndex"],
         [153, "WorkflowStepThreadIndex"],
+        [154, "HomeWidgets"],
+        [155, "HomeWidgetInlineWorkOutput"],
+        [156, "ActiveThreadGroupIndex"],
+        [157, "WebhookTaskDueIndex"],
       ]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );

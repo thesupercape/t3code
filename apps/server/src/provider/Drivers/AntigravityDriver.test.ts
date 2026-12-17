@@ -1032,9 +1032,16 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
     "shows a missing Node.js runtime on the provider instead of asking for the API key",
     () =>
       Effect.gen(function* () {
+        // The driver appends the vendor CLI folder $HOME/.local/bin to PATH, and a developer
+        // machine often has node there; point HOME at an empty folder so none is found.
+        const fs = yield* FileSystem.FileSystem;
+        const emptyHome = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-node-free-home-" });
         const h = yield* makeHarness({
           config: { authMethod: "gemini-api-key", apiKey: "test-key" },
-          environment: [{ name: "PATH", value: "/nonexistent-t3-node-free-bin" }],
+          environment: [
+            { name: "PATH", value: "/nonexistent-t3-node-free-bin" },
+            { name: "HOME", value: emptyHome },
+          ],
         });
         yield* h.instance.snapshot.refresh;
         const error = yield* h

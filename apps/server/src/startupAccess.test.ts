@@ -5,6 +5,7 @@ import type * as NodeOS from "node:os";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -18,6 +19,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
 import * as ServerConfig from "./config.ts";
 import * as DirectEndpoints from "./environment/DirectEndpoints.ts";
+import { resolveBaseDir } from "./os-jank.ts";
 import {
   acceptsPrivateNetworkConnection,
   closeNonPrivateNetworkConnections,
@@ -193,12 +195,16 @@ describe("closeNonPrivateNetworkConnections", () => {
 });
 
 describe("headlessServeOutput", () => {
-  const output = (serviceManaged: boolean) =>
+  const output = (
+    serviceManaged: boolean,
+    configOverrides: Partial<ServerConfig.ServerConfig["Service"]> = {},
+  ) =>
     Effect.gen(function* () {
       let issued = 0;
       const text = yield* headlessServeOutput({ serviceManaged }).pipe(
         Effect.provide(
           Layer.mergeAll(
+            NodeServices.layer,
             Layer.mock(EnvironmentAuth.EnvironmentAuth)({
               issueStartupPairingCredential: () =>
                 Effect.sync(() => {
@@ -214,8 +220,18 @@ describe("headlessServeOutput", () => {
               address: NetAddress.inetAddressFromIpStringUnsafe("127.0.0.1", 3773),
             }),
             Layer.mock(DirectEndpoints.DirectEndpoints)({}),
-            ServerConfig.layerTest(process.cwd(), { prefix: "t3code-startup-access-test-" }).pipe(
-              Layer.provide(NodeServices.layer),
+            Layer.effect(
+              ServerConfig.ServerConfig,
+              Effect.map(ServerConfig.ServerConfig, (config) => ({
+                ...config,
+                ...configOverrides,
+              })),
+            ).pipe(
+              Layer.provide(
+                ServerConfig.layerTest(process.cwd(), {
+                  prefix: "t3code-startup-access-test-",
+                }).pipe(Layer.provide(NodeServices.layer)),
+              ),
             ),
           ),
         ),
@@ -238,6 +254,7 @@ describe("headlessServeOutput", () => {
       const text = yield* headlessServeOutput({ serviceManaged: false }).pipe(
         Effect.provide(
           Layer.mergeAll(
+            NodeServices.layer,
             Layer.mock(EnvironmentAuth.EnvironmentAuth)({
               issueStartupPairingCredential: () =>
                 Effect.succeed({
@@ -283,6 +300,7 @@ describe("headlessServeOutput", () => {
       }).pipe(
         Effect.provide(
           Layer.mergeAll(
+            NodeServices.layer,
             Layer.mock(EnvironmentAuth.EnvironmentAuth)({
               issueStartupPairingCredential: () =>
                 Effect.succeed({
@@ -349,7 +367,9 @@ describe("headlessServeOutput", () => {
 
   it.effect("prints the address and the pair command for the background service", () =>
     Effect.gen(function* () {
-      const { text, issued } = yield* output(true);
+      const { text, issued } = yield* output(true, {
+        baseDir: yield* resolveBaseDir(undefined),
+      });
       expect(issued).toBe(0);
       expect(text).not.toContain("oken");
       expect(text).toBe(
@@ -360,6 +380,16 @@ describe("headlessServeOutput", () => {
           "",
         ].join("\n"),
       );
-    }),
+    }).pipe(
+      Effect.provide(NodeServices.layer),
+      Effect.provideService(HostProcess.HomeDirectory, "/home/tester"),
+    ),
+  );
+
+  it.effect("names the service's T3 home in the pair command when it is not the default", () =>
+    Effect.gen(function* () {
+      const { text } = yield* output(true, { baseDir: "/srv/t3 home" });
+      expect(text).toContain("Run `t3 pair --base-dir '/srv/t3 home'` on this machine");
+    }).pipe(Effect.provideService(HostProcess.HomeDirectory, "/home/tester")),
   );
 });

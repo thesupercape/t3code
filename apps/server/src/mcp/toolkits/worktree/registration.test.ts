@@ -61,6 +61,7 @@ import * as McpSessionRegistry from "../../McpSessionRegistry.ts";
 import * as PreviewAutomationBroker from "../../PreviewAutomationBroker.ts";
 import * as PreviewBrowser from "../../../preview/PreviewBrowser.ts";
 import { EnvironmentThemeService } from "../../../environmentTheme.ts";
+import * as HomeWidgets from "../../../homeWidgets.ts";
 
 const layerStubServices = Layer.mergeAll(
   Layer.mock(WorkspaceFolders)({}),
@@ -110,6 +111,7 @@ const layerStubServices = Layer.mergeAll(
   Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
   Layer.mock(ThreadSearch.ThreadSearch)({}),
   Layer.mock(EnvironmentThemeService)({}),
+  Layer.mock(HomeWidgets.HomeWidgetService)({}),
 );
 
 const ToolsListPayload = Schema.fromJsonString(

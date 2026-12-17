@@ -23,7 +23,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { BookmarkIcon, PencilIcon, ReplyIcon, Trash2Icon } from "lucide-react";
 import { useGT } from "gt-react";
 import { captureAssistantMessageOpening } from "~/lib/assistantTextSelection";
-import { openAssistantCitation } from "~/lib/assistantCitationNavigation";
+import { openAssistantCitation, sideChatParentId } from "~/lib/assistantCitationNavigation";
 import { observeResize } from "~/lib/observeResize";
 import { responseContextRecord } from "~/lib/composerContextRecords";
 import { readResponseSubagents, readThreadShell, useQuietThreadProjection } from "~/state/entities";
@@ -280,7 +280,11 @@ function BookmarkMenu({
   };
   const jump = (mark: ThreadBookmark) => {
     close();
-    openAssistantCitation(navigate, bookmarkCitation(thread, mark), readThreadShell(thread));
+    openAssistantCitation(
+      navigate,
+      bookmarkCitation(thread, mark),
+      sideChatParentId(readThreadShell(thread)),
+    );
   };
   return (
     <div className="absolute left-1 z-40" style={{ bottom: Math.max(12, composerInset + 4) }}>
@@ -481,7 +485,7 @@ export function BookmarkRail({
                     openAssistantCitation(
                       navigate,
                       bookmarkCitation(thread, mark),
-                      readThreadShell(thread),
+                      sideChatParentId(readThreadShell(thread)),
                     )
                   }
                 />

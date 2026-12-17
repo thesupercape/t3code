@@ -2343,7 +2343,15 @@
   "fa8574804caba656": ["在 ", ["step"], " 休眠中"],
   "2f83677044ff3a39": ["正在排队等待 ", ["pool"]],
   "9857884318f5d36c": ["运行 ", ["run"]],
-  "b587ba15d20394a8": [["count"], " 个运行进行中"],
+  "9be4e622660e62f6": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["count"], " 个运行进行中"]
+      }
+    ]
+  ],
   "6826ad7049c1da32": "等待中",
   "3f4c4394275ba960": ["正在等待 ", ["step"]],
   "96e261ec462ae465": "已完成",
@@ -2997,6 +3005,8 @@
     "。"
   ],
   "bea831d808c58a30": "服务器更新失败：",
+  "806f44c2bf6a1aa6": "T3 Code 工具",
+  "4794fd5ae2302a97": ["始终允许 ", ["count"], " 项"],
   "7d58eea9b7b3617b": "无法同步环境数据。",
   "1f18ce565b54190e": [
     [
@@ -3176,6 +3186,7 @@
     ]
   ],
   "a413c99814db28ad": "推送钩子审批",
+  "c28f422543af48ca": "在此项目中始终允许",
   "a27e1df3756e7612": "运行此仓库的推送钩子？",
   "cd0fd292769f4198": "钩子文件",
   "86fd5e56fce46f08": "已配置的钩子",
@@ -3393,11 +3404,19 @@
   "9993eae2878cea04": "正在压缩上下文",
   "652d49a870f94e28": ["上下文已压缩：", ["before"], " → ", ["after"], " token"],
   "16c02d4e869171fd": "上下文已压缩",
+  "5ef0f0c490befdec": ["已拒绝 · ", ["label"]],
+  "dd7a0e610bf902ea": ["已停止 · ", ["label"]],
+  "9853fc48123a72bc": ["失败 · ", ["label"]],
   "72161971be7a78f6": "正在运行命令",
   "0ab0a23e9ef2d537": "命令失败",
   "f1a5c9265c6696b0": "已拒绝命令",
   "0e2fac3a29f00795": "已停止命令",
   "88a050751d858e0e": "已运行命令",
+  "07376fb60aafbb40": ["已拒绝 · ", ["path"]],
+  "fab434b13ad60559": ["已停止 · ", ["path"]],
+  "ab679a5ba95bf9b2": ["未能创建 ", ["label"]],
+  "ff98175d9ea0ed3b": ["未能编辑 ", ["label"]],
+  "2c35be7a859941f0": ["正在创建 ", ["label"]],
   "c86bded629290a45": [
     [
       "count",
@@ -3473,7 +3492,6 @@
     ]
   ],
   "55be5bf2ac6ed38e": [["first"], " 和 ", ["second"]],
-  "b3b574a4fc90cc14": [["items"], " 和 ", ["last"]],
   "645318050ff9cf71": "已思考",
   "fa44b4c161a9e427": ["已思考（×", ["count"], "）"],
   "db156f54150910d9": [
@@ -6011,7 +6029,6 @@
       }
     ]
   ],
-  "35ce79a90e2c6309": "By client",
   "e45dcf348dd8213e": "此连接无法修改会话。",
   "4cf9f622f256004d": "找不到工作区文件夹",
   "4a57287a5c4bd4c6": "正在准备机器",
@@ -7272,9 +7289,6 @@
   "985e9f1dac7c604e": "搜索项目",
   "c5411f9b4e5753a8": "搜索项目…",
   "a39800db88f2d5c6": [["project"], " 的项目设置"],
-  "2214216c366ba87a": "Expand Unsorted section",
-  "b2c09a13433fed2f": "Collapse Unsorted section",
-  "eede950568cad6d0": "Unsorted",
   "67869bdb794465ef": "会话搜索结果",
   "234faf7d865dd9e7": "无法搜索会话消息",
   "783b07af89f80cc1": "未找到会话",
@@ -7703,6 +7717,8 @@
   "455a49ba1fb24aef": "新建终端",
   "cbbd08753f9cc234": ["关闭终端（", ["shortcut"], "）"],
   "c058cbab7f260701": "关闭终端",
+  "f438fadd0a448d3c": ["隐藏终端（", ["shortcut"], "）"],
+  "e78f574e0e98f656": "隐藏终端",
   "9b1326a11cfe3308": "此会话还没有终端。",
   "f49a87f1d9610d58": "在工作树线程启动时以及其文件夹被恢复时运行",
   "98afc858aabb8604": "在线程的工作树被移除时运行",
@@ -8622,7 +8638,8 @@
   "d3287679a6193a80": "运行中",
   "2188eee8f81b0f51": "打开子智能体",
   "b90e87f4b7125237": "详情",
-  "16dc67f5429d8bae": "后台任务",
+  "d95c0ec500affcbd": "隐藏",
+  "a3a757da09429992": "后台任务",
   "cd4d7b3556bc9fdf": "粘贴的图片尚未复制完成。请稍后再粘贴一次。",
   "3a630343c380cc91": "终端输出无法添加到问题回答中。",
   "f18898795b277134": "先回答或关闭问题，再将其添加到聊天中。",
@@ -10473,6 +10490,8 @@
   "8adb8d5bf0dd8021": "机器负载",
   "65ffeb57c792abf4": "谱系和侧边聊天",
   "be81ceabbb653b72": ["正在编辑 ", ["label"]],
+  "0f8f5455c3cd666f": ["已创建 ", ["label"]],
+  "e33b2780c2056117": ["已编辑 ", ["label"]],
   "42f51f3ddf0d05fa": ["正在网上搜索 ", ["label"]],
   "d5e49858274cf431": ["正在搜索 ", ["label"]],
   "d68b45e475008816": [["text"], " 更多内容见会话。"],
@@ -11422,6 +11441,7 @@
   "56d3f4a265db57b9": "正在刷新…",
   "17b6d4a362afabc4": "刷新文件",
   "3e7ac644de5ef747": "搜索文件",
+  "fa7de5b27d4622aa": "在新标签页中打开",
   "c505637f45050dc1": "打开预览",
   "9b06e8601b5b3727": "复制提及",
   "b0e67819483ba238": "复制提及失败",
@@ -14278,6 +14298,7 @@
   "7b11edc242a29002": "我审查的",
   "5fdab46eb9ca236f": "我创建的",
   "bfe64d19a9ab2aa8": "合并就绪状态",
+  "414c9ade40857df8": "编号",
   "b6edb2d330721604": "等我处理",
   "331f9006b4859f9c": "最新在前",
   "982b7558f3bba684": "最早在前",
@@ -16215,6 +16236,9 @@
   "7e162f5e585f704e": "会话：停止",
   "fc6b079f314157b8": "会话：上一个",
   "1c49865d3474a6fc": "会话：下一个",
+  "b81f5fc9003057ee": "会话：上一轮",
+  "173fd40dfa216f55": "会话：下一轮",
+  "30d79ff11cedf981": "会话：切换已读和未读",
   "f3d8f81de0f3f663": "会话：搞定",
   "81af34b9e2bb4ed7": "会话：置顶",
   "8298dd9ebe225f36": "会话：重新生成标题",
@@ -19331,7 +19355,10 @@
   "c8d5543577ecec87": "重置会话标题说明为默认值",
   "4a1a459e284d0d3e": "标题保持简短，开头点明主题。",
   "66029954dc3532cb": "MCP 服务器",
-  "c5f83d20a9dc96d6": "MCP 服务器适用于整个环境。选择“所有项目”即可更改。",
+  "1ed037385c0ab77b": "此项目的服务器",
+  "c05d6d0dace18dc4": "只有在此项目中工作的智能体才会获取它们。",
+  "a9a28873cfcc18bd": "这些服务器适用于整个环境。选择“所有项目”即可更改。",
+  "87fb3f6be3f8e816": ["撤销对 ", ["tool"], " 的批准"],
   "f0636125267e255b": ["无法退出登录：", ["server"]],
   "7f29049c25857579": ["已退出登录：", ["server"]],
   "50c4ca8304c74866": ["无法移除 ", ["server"]],
@@ -19367,8 +19394,10 @@
   "56f2dbd498ad43c7": "无法连接到它以检查是否需要登录。",
   "6e26e63dc5feafca": "使用标头",
   "f32721eb9465ffc3": "使用此处设置的标头。每个智能体都会获取它。",
+  "2c61b7165fa9c4bb": "使用此处设置的标头。此项目中的每个智能体都会获取它。",
   "599789f783e8fee1": "无需登录",
   "9eac33b5dfe37339": "无需登录。每个智能体都会获取它。",
+  "c81395b5770debd2": "无需登录。此项目中的每个智能体都会获取它。",
   "df44fd2648fe2216": "在本机运行，由智能体自行启动。",
   "9707bea3eb79cb1a": "通往其他机器的未加密 HTTP，T3 Code 不会向其发送登录信息。",
   "87f474254f5564fe": "已在设置中关闭。",
@@ -19490,6 +19519,7 @@
   "635dac88b4f0e978": ["取消 ", ["name"], " 下载"],
   "0387aace40c65bee": ["停止使用你的 ", ["name"], " 文件；文件会保留在磁盘上"],
   "d810ec7c6078968a": ["删除 ", ["name"]],
+  "929573e3cfc82ae9": "一次只能下载或更改一个模型。请等待当前操作完成后重试。",
   "07eef13e9bd59a25": "添加词语，以逗号分隔",
   "79bd76f73cb78738": ["向 ", ["label"], " 添加词语或短语"],
   "77c7740b0f77268b": [["term"], " 的别名"],
@@ -20073,7 +20103,6 @@
   "ed6d7d499e49f776": "，运行中",
   "e2d530b6975f1016": "忽略提供方更新提示",
   "3cef7762c22f5fb1": "忽略直到提供方状态变化",
-  "5eb415026abffd9a": ["Changes (", ["count"], ")"],
   "0d3c18666db35887": ["分组「", ["name"], "」的操作"],
   "e63f39d2dec63ede": "取消置顶分组",
   "9f574222c0dc9b59": "置顶分组",
@@ -20213,32 +20242,6 @@
       }
     ]
   ],
-  "48b69105734eb42f": [
-    [
-      "count",
-      "plural",
-      {
-        "one": "Settled 1 chat.",
-        "other": ["Settled ", ["count"], " chats."]
-      }
-    ]
-  ],
-  "95f181c76e422bda": "Dismiss settled notice",
-  "d0cdfe9802dfbb7f": [
-    [
-      "count",
-      "plural",
-      {
-        "one": "This chat looks finished:",
-        "other": ["These ", ["count"], " chats look finished:"]
-      }
-    ]
-  ],
-  "f510356291976f4f": "Undo",
-  "3966d953ff44e0c4": "Settling…",
-  "9ef56e58fc40c4ca": "Settle them",
-  "d95c0ec500affcbd": "Hide",
-  "ae3086d4ac2c391d": "See which ones",
   "74285ef9addd8e87": [["seconds"], " 秒后重启"],
   "c277f3ed47d88909": "正在重启",
   "5d4ce58a69bafd3b": "正在下载",
@@ -20356,27 +20359,6 @@
   "3d9a2f6b9c114039": "智能体提供方",
   "f4baf8deafbb227d": "已跳过",
   "f938bb483eb3d189": "最后重启",
-  "3e549220acbfed45": ["Your “", ["title"], "” chat moved to Settled."],
-  "db55829c28cb6b7e": "your list",
-  "20a3396be154246d": [
-    "Your “",
-    ["title"],
-    "” chat came back to ",
-    ["section"],
-    " (",
-    ["reason"],
-    ")."
-  ],
-  "9257bc30a14454a8": ["Your “", ["title"], "” chat returned to ", ["section"], "."],
-  "94e1b59d62817038": ["Your “", ["title"], "” chat moved to Snoozed."],
-  "2f6da8d57f38e2fc": ["Your “", ["title"], "” chat woke back up."],
-  "82be37d5705151d4": ["Your “", ["title"], "” chat moved to Archived."],
-  "a3104697abec6234": ["Your “", ["title"], "” chat returned from Archived."],
-  "9ac767e62c4b5424": ["Your “", ["title"], "” chat moved from ", ["from"], " to ", ["to"], "."],
-  "4db42c5ead5a6919": ["Your chat “", ["from"], "” was renamed to “", ["to"], "”."],
-  "715795882962d7ce": "By you",
-  "d4c092f5183d4db2": "By T3",
-  "b8f234d2d278258c": ["By ", ["actor"]],
   "c7a96a282279387e": "请在该机器上更新 T3 Code",
   "4a537961b4c9ed6d": "未连接",
   "b65827a0bb2842d9": "需要手动更新",
@@ -22244,14 +22226,8 @@
   "11bfdfe91f5b3b7e": "所有未完成的聊天",
   "9c998ab344a3c3b5": ["Follow-up (", ["count"], ")"],
   "eaf782a43e86a473": "Recent chat filters",
-  "459c5abadde5132f": "Just opened",
-  "fb2b68b3628dd85f": [["actor"], " · ", ["when"], " CT"],
-  "57f2aa7db0330556": "Recent chats",
   "dbb729c061777ecf": "Show settled",
-  "2185bdee82bd8b00": "Just opened",
-  "54fedd346ab27240": "No sidebar changes recorded yet.",
   "cfd227dea396eab4": "Marked for follow-up",
-  "b9708ec561a84866": ["Back: ", ["reason"]],
   "dba65b0858322329": "Loading archived threads",
   "bb307f4432c5d1bf": "Go to section",
   "49bbd13c6979012e": "Loading emoji…",
@@ -22336,9 +22312,6 @@
   "44f42ee76896fc00": "This question changed. Read it again.",
   "da9d5ea82799e310": "Open the chat to answer this one.",
   "13bf9789a6242ea3": "Sent",
-  "b428d9b149f29536": "Dismiss chat moved notice",
-  "c83f1ad21b3a50d4": "Putting back…",
-  "8f2b3152cd1a0a98": "Put it back",
   "534cf1494fc4e8bd": "此分区中还没有聊天",
   "a959d634705a5dc5": "New chat",
   "f60c1e3872705016": "Starting chat",
@@ -22469,6 +22442,145 @@
   "f370724d9843cb0f": ["从这里开始未读 · ", ["count"], " 条新消息"],
   "661d217e254bf7b9": "标为已读",
   "6d92b479022389de": "跳到第一条未读消息",
+  "b4ed5e8267765416": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["已设置主屏幕小组件 ", ["count"], " 次"]
+      }
+    ]
+  ],
+  "47aa325158f38dbc": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["尝试设置主屏幕小组件 ", ["count"], " 次"]
+      }
+    ]
+  ],
+  "b987a78de71290c0": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["已列出主屏幕小组件 ", ["count"], " 次"]
+      }
+    ]
+  ],
+  "a08fea400d088350": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["尝试列出主屏幕小组件 ", ["count"], " 次"]
+      }
+    ]
+  ],
+  "08021c171417a26b": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["已删除主屏幕小组件 ", ["count"], " 次"]
+      }
+    ]
+  ],
+  "e80093ecda79faa5": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["尝试删除主屏幕小组件 ", ["count"], " 次"]
+      }
+    ]
+  ],
+  "c9dfe145a351c5d0": "主屏幕小组件",
+  "f50e3d0a2b067ba7": "此平台不支持主屏幕小组件。下一版 T3 Code 手机应用可以添加此小组件。",
+  "a0a40e4f3b7652dd": [["label"], "条目"],
+  "6bfbb7478e35f0f6": "词典",
+  "08af79b31299d04c": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": [
+        "（经由 ",
+        {
+          "i": 3,
+          "v": "v"
+        },
+        "）"
+      ]
+    }
+  ],
+  "1d39176684bf17b3": "无法插入技能说明。请选择完整且可读的本地技能文件。",
+  "215ec8bfe5df602c": "仍在把技能说明插入这条消息。",
+  "3f03e263cdc77407": "说明出现在草稿中后请再次发送。",
+  "35ce79a90e2c6309": "By client",
+  "2214216c366ba87a": "Expand Unsorted section",
+  "b2c09a13433fed2f": "Collapse Unsorted section",
+  "eede950568cad6d0": "Unsorted",
+  "5eb415026abffd9a": ["Changes (", ["count"], ")"],
+  "48b69105734eb42f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Settled 1 chat.",
+        "other": ["Settled ", ["count"], " chats."]
+      }
+    ]
+  ],
+  "95f181c76e422bda": "Dismiss settled notice",
+  "d0cdfe9802dfbb7f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "This chat looks finished:",
+        "other": ["These ", ["count"], " chats look finished:"]
+      }
+    ]
+  ],
+  "f510356291976f4f": "Undo",
+  "3966d953ff44e0c4": "Settling…",
+  "9ef56e58fc40c4ca": "Settle them",
+  "ae3086d4ac2c391d": "See which ones",
+  "3e549220acbfed45": ["Your “", ["title"], "” chat moved to Settled."],
+  "db55829c28cb6b7e": "your list",
+  "20a3396be154246d": [
+    "Your “",
+    ["title"],
+    "” chat came back to ",
+    ["section"],
+    " (",
+    ["reason"],
+    ")."
+  ],
+  "9257bc30a14454a8": ["Your “", ["title"], "” chat returned to ", ["section"], "."],
+  "94e1b59d62817038": ["Your “", ["title"], "” chat moved to Snoozed."],
+  "2f6da8d57f38e2fc": ["Your “", ["title"], "” chat woke back up."],
+  "82be37d5705151d4": ["Your “", ["title"], "” chat moved to Archived."],
+  "a3104697abec6234": ["Your “", ["title"], "” chat returned from Archived."],
+  "9ac767e62c4b5424": ["Your “", ["title"], "” chat moved from ", ["from"], " to ", ["to"], "."],
+  "4db42c5ead5a6919": ["Your chat “", ["from"], "” was renamed to “", ["to"], "”."],
+  "715795882962d7ce": "By you",
+  "d4c092f5183d4db2": "By T3",
+  "b8f234d2d278258c": ["By ", ["actor"]],
+  "459c5abadde5132f": "Just opened",
+  "fb2b68b3628dd85f": [["actor"], " · ", ["when"], " CT"],
+  "57f2aa7db0330556": "Recent chats",
+  "2185bdee82bd8b00": "Just opened",
+  "54fedd346ab27240": "No sidebar changes recorded yet.",
+  "b9708ec561a84866": ["Back: ", ["reason"]],
+  "b428d9b149f29536": "Dismiss chat moved notice",
+  "c83f1ad21b3a50d4": "Putting back…",
+  "8f2b3152cd1a0a98": "Put it back",
   "f0ede725cea62602": ["Back to ", ["label"]],
   "5f136b8de22c11aa": "Dismiss back button",
   "e5232ded70d33379": "new chat",

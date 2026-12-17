@@ -1,7 +1,7 @@
 import {
   EnvironmentId,
   NodeId,
-  type OrchestratorMcpThreadReadResult,
+  OrchestratorMcpThreadReadResult,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadShell,
   ProjectId,
@@ -18,6 +18,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Metric from "effect/Metric";
+import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { expect, it } from "vite-plus/test";
@@ -42,6 +43,7 @@ const layerOrchestratorService = OrchestratorMcpService.layer.pipe(
   Layer.provide(Layer.mock(GitVcsDriver.GitVcsDriver)({})),
 );
 
+const encodeThreadRead = Schema.encodeEffect(OrchestratorMcpThreadReadResult);
 const environmentId = EnvironmentId.make("environment-mcp-orchestrator-detail");
 const projectId = ProjectId.make("project-mcp-orchestrator-detail");
 const parentThreadId = ThreadId.make("thread-mcp-orchestrator-parent");
@@ -132,14 +134,17 @@ it("readThread preserves caller access errors and matches shell status and lates
     activeRunId,
     activityRunStatus: "running",
   };
+  const earlierRunId = RunId.make("run-mcp-earlier");
   let pendingBackgroundTasks: OrchestrationV2ThreadShell["pendingBackgroundTasks"] = [
     {
       taskId: "task-subagent",
+      runId: earlierRunId,
       kind: "subagent",
       parentTaskId: "task-parent",
       providerInstanceId: parentInstanceId,
       childThreadId,
     },
+    { taskId: "legacy", kind: "command" },
   ];
   const pullRequestLink = (number: number, state: "open" | "merged", watched: boolean) => ({
     host: "github.com",
@@ -271,8 +276,10 @@ it("readThread preserves caller access errors and matches shell status and lates
     expect(result.recentRuns.map((run) => run.ordinal)).toEqual([2]);
     expect(result.thread.pinned).toBe(true);
     expect(result.thread.blockedOnThreadWait).toBe(true);
-    expect(result.thread.pendingBackgroundTasks).toEqual([
-      { taskId: "task-subagent", kind: "subagent", childThreadId },
+    const encoded = yield* encodeThreadRead(result);
+    expect(encoded.thread.pendingBackgroundTasks).toEqual([
+      { taskId: "task-subagent", runId: earlierRunId, kind: "subagent", childThreadId },
+      { taskId: "legacy", kind: "command" },
     ]);
     // Every page read must not repeat each linked PR, and an open PR shows whether it is watched.
     // A thread with many open PRs previews a few, watched first, then newest.
@@ -442,6 +449,8 @@ it("readThread keeps pages compact without splitting an emoji across pages", asy
         output: {
           webhookUrl: `https://relay.test/v1/hooks/0123456789abcdef/task-1/${webhookToken}`,
           path: `/api/hooks/task-1/${webhookToken}`,
+          escaped: "/api/hooks/task-2/example".replaceAll("/", "\\/"),
+          encoded: "/api/hooks/task-3/%41bc%44?test=1",
         },
       },
     },
@@ -584,6 +593,8 @@ it("readThread keeps pages compact without splitting an emoji across pages", asy
     const webhookToolText = webhookTool.items[0]?.text ?? "";
     expect(webhookToolText).toContain("/v1/hooks/0123456789abcdef/task-1/[withheld]");
     expect(webhookToolText).toContain("/api/hooks/task-1/[withheld]");
+    expect(webhookToolText).toContain("task-2\\\\/[withheld]");
+    expect(webhookToolText).toContain("/api/hooks/task-3/[withheld]?test=1");
     expect(webhookToolText).not.toContain(webhookToken);
     expect(webhookToolText).not.toContain('"s3"');
     expect(webhookToolText).not.toContain('\n  "');
@@ -738,18 +749,21 @@ it("readThread keeps an activity page within an MCP client's output limit and pa
     subagents: [],
     updatedAt: now,
   } as unknown as OrchestrationV2ThreadProjection;
+  const input = "echo /api/hooks/task/token\nprintf '😀'";
+  const output = "😀a".repeat(30_000);
   const rows = Array.from({ length: 60 }, (_, position) => ({
     position,
     visibility: "visible",
     sourceThreadId: parentThreadId,
     sourceItemId: TurnItemId.make(`turn-item-mcp-reasoning-${position}`),
     item: {
-      type: "reasoning",
       runId: activeRunId,
       status: "completed",
       // Command titles can carry a whole command.
       title: position === 1 ? "標".repeat(60_000) : null,
-      text: position === 0 ? "😀a".repeat(30_000) : `${position} `.padEnd(3_000, "x"),
+      ...(position === 0
+        ? { type: "command_execution" as const, input, output }
+        : { type: "reasoning" as const, text: `${position} `.padEnd(3_000, "x") }),
       updatedAt: now,
     },
   }));
@@ -818,8 +832,10 @@ it("readThread keeps an activity page within an MCP client's output limit and pa
     }
     expect(positions).toEqual(rows.map((row) => row.position));
 
-    const longText = rows[0]!.item.text;
+    const redacted = input.replace("token", "[withheld]");
     const pages: Array<string> = [];
+    const inputs: Array<string> = [];
+    const outputs: Array<string> = [];
     let textOffset: number | null = 0;
     while (textOffset !== null) {
       const result: OrchestratorMcpThreadReadResult = yield* service.readThread(makeScope(), {
@@ -833,10 +849,14 @@ it("readThread keeps an activity page within an MCP client's output limit and pa
       const [item] = result.items;
       expect(item?.text?.isWellFormed()).toBe(true);
       pages.push(item!.text!);
+      inputs.push(item!.commandInput!);
+      outputs.push(item!.commandOutput ?? "");
       textOffset = item!.nextTextOffset ?? null;
     }
     expect(pages.length).toBeGreaterThan(1);
-    expect(pages.join("")).toBe(longText);
+    expect(pages.join("")).toBe(`$ ${redacted}\n${output}`);
+    expect(inputs.join("")).toBe(redacted);
+    expect(outputs.join("")).toBe(output);
 
     (projection.thread as { title: string }).title = "標".repeat(30_000);
     const underHugeTitle = yield* service.readThread(makeScope(), {
