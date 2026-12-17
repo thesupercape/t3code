@@ -3014,6 +3014,19 @@ export function OrlaTriageCard({
     }
   }
 
+  // Open chats tied to this client's items, and how many are running right now.
+  function chatActivity(box: RankedBox) {
+    const open = new Map<string, boolean>();
+    for (const p of [...box.open, ...box.waiting, ...box.snoozed]) {
+      if (!p.thread || !p.link) continue;
+      const progress = classifyOrlaRailThread(p.thread);
+      if (!progress.isOpen) continue;
+      const key = scopedThreadKey(p.link);
+      open.set(key, Boolean(open.get(key)) || progress.kind === "running");
+    }
+    return { chats: open.size, running: [...open.values()].filter(Boolean).length };
+  }
+
   function renderBox(box: RankedBox, lane = "", expanded = true) {
     const panel = JSON.stringify([lane, box.id]);
     const show =
@@ -3158,6 +3171,20 @@ export function OrlaTriageCard({
               {badge.label}
             </span>
           ))}
+          {live &&
+            (() => {
+              const activity = chatActivity(entire);
+              if (!activity.chats) return null;
+              return (
+                <span
+                  data-client-chats={activity.chats}
+                  className={cn(pill, activity.running ? tint.blue : tint.neutral)}
+                >
+                  {activity.chats === 1 ? "1 open chat" : activity.chats + " open chats"}
+                  {activity.running ? " · " + activity.running + " working now" : ""}
+                </span>
+              );
+            })()}
           {!!settled.length && (
             <span className={cn(pill, green)}>
               {settled.length}/{all.length} settled
@@ -3506,6 +3533,25 @@ export function OrlaTriageCard({
   }
   const activeGroups = groups.filter((g) => g.clients.length);
   const secondaryGroups = activeGroups.filter((g) => g.label !== "Needs you");
+  // A chat's "Triage" chip asks for one item: open its lane and details, then bring it into view.
+  const [focusId, setFocusId] = useTriageValue<string | null>("triage:focus", null);
+  const focusLane =
+    live && !limit && focusId
+      ? groups.find((g) => g.clients.some((b) => b.open.some((p) => p.id === focusId)))?.label
+      : undefined;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- One-shot jump requested from a chat header.
+  useEffect(() => {
+    if (!focusId || !focusLane) return;
+    setFocusId(null);
+    if (focusLane !== "Needs you") setOpenLanes((prev) => ({ ...prev, [focusLane]: true }));
+    setDetails(focusId);
+    const timer = window.setTimeout(() => {
+      rootSectionRef.current
+        ?.querySelector<HTMLElement>('[data-triage-item="' + CSS.escape(focusId) + '"]')
+        ?.scrollIntoView({ block: "center" });
+    }, 150);
+    return () => window.clearTimeout(timer);
+  }, [focusId, focusLane, setFocusId, setOpenLanes, setDetails]);
   const visibleBumpedNeeds = bumpedNeedsClients.slice(0, limit);
   const visibleDoFirstBoxes = doFirstBoxes.slice(
     0,

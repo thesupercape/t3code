@@ -46,6 +46,7 @@ import {
   writeTriageWithMeta,
 } from "./TodayTriageWrite.ts";
 import { readConnectTriage } from "./TodayConnect.ts";
+import { defaultFrontdeskDb, linkChatsToTriage } from "./TodayChatLinks.ts";
 import { applyTriageEnrichment } from "./TodayTriageEnrich.ts";
 import { resolveStaleTriageConflict } from "./TodayTriageConflict.ts";
 import {
@@ -649,6 +650,10 @@ export const todayClientDirectory = Effect.fn("Today.clientDirectory")(function*
   session: AuthenticatedSession,
 ) {
   if (!todayUser(session) || todayMachine() !== "Mavis" || !isLiveHome(config)) return [];
+  return yield* readConnectDirectory;
+});
+
+const readConnectDirectory = Effect.gen(function* () {
   const http = yield* HttpClient.HttpClient;
   const request = HttpClientRequest.get(
     "http://127.0.0.1:3462/api/bootstrap?mode=real&view=navigation",
@@ -664,6 +669,14 @@ export const todayClientDirectory = Effect.fn("Today.clientDirectory")(function*
   return withClientAliases(clients);
 });
 
+class ChatLinkError extends Schema.TaggedError<ChatLinkError>()("ChatLinkError", {
+  message: Schema.String,
+}) {}
+
+// The linker runs outside the request path, so it fetches the directory on its own client.
+const fetchConnectDirectory = () =>
+  Effect.runPromise(readConnectDirectory.pipe(Effect.provide(FetchHttpClient.layer)));
+
 export const startTodayWarmup = Effect.fn("Today.startWarmup")(function* (config: TodayConfig) {
   const mac = todayMachine();
   if (!mac || !isLiveHome(config)) return;
@@ -675,6 +688,26 @@ export const startTodayWarmup = Effect.fn("Today.startWarmup")(function* (config
     triggerRefresh(store, config, mac, refreshNow);
   }).pipe(Effect.ignore);
   yield* Effect.forkScoped(warmOnce.pipe(Effect.repeat(EffectSchedule.spaced("45 seconds"))));
+  // Tie each of her work chats to its client's triage box. Reads T3 read-only and writes only FrontDesk loops.
+  const linkOnce = Effect.gen(function* () {
+    const now = yield* Clock.currentTimeMillis;
+    const { result } = yield* Effect.tryPromise({
+      try: () =>
+        linkChatsToTriage(
+          { t3Db: config.dbPath, frontdeskDb: defaultFrontdeskDb() },
+          fetchConnectDirectory,
+          now,
+        ),
+      catch: (cause) => new ChatLinkError({ message: String(cause) }),
+    });
+    if (result.applied.length || result.skipped.length) {
+      yield* Effect.logInfo("today chat links", {
+        applied: result.applied.length,
+        skipped: result.skipped.length,
+      });
+    }
+  }).pipe(Effect.catchCause((cause) => Effect.logWarning("today chat links failed", cause)));
+  yield* Effect.forkScoped(linkOnce.pipe(Effect.repeat(EffectSchedule.spaced("30 seconds"))));
 });
 
 export function markTodayTriageSeen(

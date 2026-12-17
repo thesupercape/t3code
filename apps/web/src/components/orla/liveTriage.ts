@@ -473,7 +473,11 @@ export function liveTriageBoard(input: {
       (!chat || chat.environmentId === destination.project.environmentId)
         ? destination
         : undefined;
-    const linked = owner && sameScope && target?.key === keyOf(owner) ? owner : undefined;
+    // An item that names its chat links to it wherever the chat sits in the sidebar.
+    const linked =
+      owner && ((sameScope && target?.key === keyOf(owner)) || (!chat && rawThread === owner.id))
+        ? owner
+        : undefined;
     const facts = row.triage?.facts ?? row.review?.facts;
     const fact = (prefix: RegExp) =>
       facts
