@@ -7,6 +7,7 @@ import { Link } from "@tanstack/react-router";
 import { ArrowUpRightIcon, ChevronRightIcon } from "lucide-react";
 import type {
   TriageChange,
+  TriageChangeOutcome,
   TodayDragon,
   TodayEntry,
   TodayPreferencesChange,
@@ -59,13 +60,14 @@ const triageHeading = new Intl.DateTimeFormat("en-US", {
   day: "numeric",
 });
 const areas = [
-  { id: "needs", label: "Needs you", empty: "Nothing needs you right now 🐉" },
+  { id: "needs", label: "Needs you", empty: "No open chat prompts or review items here." },
   { id: "working", label: "Working and scheduled", empty: "A quiet schedule for now." },
   { id: "done", label: "Done today", empty: "Finished work will show up here." },
 ] as const;
 
 export type TodayPageProps = {
-  changeTriage?: (change: TriageChange) => Promise<string | null>;
+  changeTriage?: (change: TriageChange) => Promise<TriageChangeOutcome | string | null>;
+  markTriageSeen?: (itemIds: readonly string[]) => Promise<boolean>;
   rows: readonly TodayEntry[];
   projects: readonly EnvironmentProject[];
   threads: readonly EnvironmentThreadShell[];
@@ -129,14 +131,14 @@ function RowLink({ row, connected }: { row: TodayEntry; connected: ReadonlySet<s
       );
     }
     return (
-      <a className="today-open" href={href}>
+      <a className="today-open" href={href} target="_blank" rel="noopener noreferrer">
         {label} <ArrowUpRightIcon />
       </a>
     );
   }
   if (row.url)
     return (
-      <a className="today-open" href={row.url} rel="noreferrer">
+      <a className="today-open" href={row.url} target="_blank" rel="noopener noreferrer">
         {label} <ArrowUpRightIcon />
       </a>
     );
@@ -349,6 +351,14 @@ export function TodayPage(props: TodayPageProps) {
     watchDay === day ? watchedRuns : new Set<string>(),
   );
   const [reward, setReward] = useState<ReturnType<typeof advanceTodayRewards>["reward"]>(null);
+  const triageNeedsCount = (props.progress?.entries ?? []).filter(
+    (entry) =>
+      Boolean(entry.triage) &&
+      entry.area === "needs" &&
+      !entry.triage?.outcome &&
+      !entry.triage?.assignedElsewhere &&
+      !entry.triage?.blockedBy,
+  ).length;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Observe live snapshots and show newly confirmed completions.
   useEffect(() => {
     if (props.loading || props.liveReady === false) return;
@@ -363,6 +373,7 @@ export function TodayPage(props: TodayPageProps) {
         unavailable: props.unavailable,
         connectedEnvironmentIds: props.connected,
         needsComplete: props.connected.size > 0,
+        triageNeedsCount,
         ...(props.progress?.reviewProgress
           ? { reviewProgress: props.progress.reviewProgress }
           : {}),
@@ -388,6 +399,7 @@ export function TodayPage(props: TodayPageProps) {
     props.loading,
     props.liveReady,
     props.progress,
+    triageNeedsCount,
   ]);
   const progressByClient = reviewProgressByClient(props.progress?.reviewProgress);
   const pinnedClientKeys = new Set((props.progress?.preferences?.pins ?? []).map((pin) => pin.key));
@@ -466,7 +478,7 @@ export function TodayPage(props: TodayPageProps) {
               {showToday && dayProgress ? (
                 <div className="today-day-progress">
                   <Progress
-                    label={`Today: ${dayProgress.done} of ${dayProgress.total} jobs done`}
+                    label={`Scheduled jobs: ${dayProgress.done} of ${dayProgress.total} ran today`}
                     value={dayProgress.done}
                     total={dayProgress.total}
                   />
@@ -578,9 +590,22 @@ export function TodayPage(props: TodayPageProps) {
               ) : null}
               <section aria-label={area.label} className="today-groups">
                 {groups.length === 0 && !props.loading ? (
-                  <p className="today-empty">
-                    {props.unavailable.length ? "No other items to show." : area.empty}
-                  </p>
+                  areaId === "needs" && triageNeedsCount > 0 ? (
+                    <div className="today-empty">
+                      <p>
+                        {triageNeedsCount} triage{" "}
+                        {triageNeedsCount === 1 ? "item still needs" : "items still need"} your
+                        answer.
+                      </p>
+                      <Button size="sm" variant="default" onClick={() => setShowToday(false)}>
+                        Back to Live triage
+                      </Button>
+                    </div>
+                  ) : (
+                    <p className="today-empty">
+                      {props.unavailable.length ? "No other items to show." : area.empty}
+                    </p>
+                  )
                 ) : null}
                 {areaId === "needs" && needs.chats.length ? (
                   <section className="today-timeline">

@@ -22,6 +22,7 @@ import { WS_METHODS } from "./rpc.ts";
 export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.todayOpenReview]: AuthAccessReadScope,
   [WS_METHODS.todayChangeTriage]: AuthOrchestrationOperateScope,
+  [WS_METHODS.todayMarkTriageSeen]: AuthSettingsWriteScope,
   [WS_METHODS.todaySetPreferences]: AuthSettingsWriteScope,
   [WS_METHODS.spokenCommand]: AuthOrchestrationOperateScope,
   [WS_METHODS.messageFeedbackSet]: AuthOrchestrationOperateScope,

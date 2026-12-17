@@ -223,6 +223,7 @@ describe("triageFormat", () => {
     expect(classifyQuestionMode(explicitChoices)).toEqual({
       mode: "choice",
       choices: ["Use ACH", "Use check"],
+      choicesExplicit: true,
     });
 
     const plainConseq = buildConsequences(twoPart, "Millie", true, "Thu 8 AM");
@@ -238,5 +239,61 @@ describe("triageFormat", () => {
 
     expect(formatApproxMinutes(14)).toBe("about 14 min");
     expect(formatApproxMinutes(43)).toBe("about 45 min");
+
+    // Suggested answers from enrichment become one-tap choice buttons (marked non-explicit) without breaking binary Yes/No
+    expect(
+      classifyQuestionMode({
+        id: "6",
+        question: "Should we use Connect alone or Canopy for client files?",
+        text: "Choose file system",
+        choices: ["Yes", "No"],
+        suggestedAnswers: ["Connect alone", "Canopy"],
+      }),
+    ).toEqual({
+      mode: "choice",
+      choices: ["Connect alone", "Canopy"],
+      choicesExplicit: false,
+    });
+    expect(
+      classifyQuestionMode({
+        id: "7",
+        question: "Should we approve this invoice?",
+        text: "Approve invoice",
+        suggestedAnswers: ["Yes", "No"],
+      }),
+    ).toEqual({
+      mode: "yes_no",
+      choices: [],
+    });
+    // Generated suggestedAnswers must never bypass required payment dates, details, or self-tasks
+    expect(
+      classifyQuestionMode({
+        ...twoPart,
+        suggestedAnswers: ["Yes, proceed", "Hold for now"],
+      }),
+    ).toEqual({
+      mode: "yes_no_date",
+      choices: [],
+    });
+    expect(
+      classifyQuestionMode({
+        id: "8",
+        question: "What payment date can we give the vendor?",
+        text: "Give payment date",
+        suggestedAnswers: ["Pay this Friday", "Pay next week"],
+      }),
+    ).toEqual({
+      mode: "reply_date",
+      choices: [],
+    });
+    expect(
+      classifyQuestionMode({
+        ...reconnect,
+        suggestedAnswers: ["Yes, proceed", "Hold for now"],
+      }),
+    ).toEqual({
+      mode: "self_task",
+      choices: [],
+    });
   });
 });

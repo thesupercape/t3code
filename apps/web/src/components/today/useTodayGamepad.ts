@@ -32,6 +32,8 @@ export function focusTodayWithArrows(event: ReactKeyboardEvent<HTMLDivElement>) 
     (key !== "ArrowLeft" && key !== "ArrowRight" && key !== "ArrowUp" && key !== "ArrowDown") ||
     !(target instanceof HTMLElement) ||
     !event.currentTarget.contains(target) ||
+    ((key === "ArrowUp" || key === "ArrowDown") &&
+      target.closest("[data-triage-keyboard-scope]") !== null) ||
     !target.matches(controlsSelector)
   ) {
     return;

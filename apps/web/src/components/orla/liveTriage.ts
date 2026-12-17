@@ -224,8 +224,9 @@ export function rankPoint(
   const wake = !!mark && !point.done && (asked || changed || dueSince);
   const settled = point.done || (!wake && mark?.state === "settled");
   const followUp =
-    point.owner === "Client contact" &&
-    (point.status === "Client replied" || (!!point.remind && point.remind <= triageDay(now)));
+    Boolean(point.waitingReturned) ||
+    (point.owner === "Client contact" &&
+      (point.status === "Client replied" || (!!point.remind && point.remind <= triageDay(now))));
   const waiting =
     !settled &&
     !followUp &&
@@ -503,7 +504,19 @@ export function liveTriageBoard(input: {
       answeredOwner: row.triage?.answeredOwner,
       answeredAt: row.triage?.answeredAt,
       waitingOn: row.triage?.waitingOn,
+      blockedBy: row.triage?.blockedBy,
       remind: row.triage?.remind,
+      waitingReturned: row.triage?.waitingReturned,
+      waitingReturnReason: row.triage?.waitingReturnReason,
+      nudgedOwner: row.triage?.nudgedOwner,
+      nudgedAt: row.triage?.nudgedAt,
+      suggestedAnswers: row.triage?.suggestedAnswers,
+      suggestedPrompts: row.triage?.suggestedPrompts,
+      whatWeThink: row.triage?.whatWeThink,
+      whatHappened: row.triage?.whatHappened,
+      recommendedAction: row.triage?.recommendedAction,
+      whatsNext: row.triage?.whatsNext,
+      expectedNextSteps: row.triage?.expectedNextSteps,
       threadId: chat?.threadId || rawThread,
       outcome: row.triage?.outcome,
       text: row.title,

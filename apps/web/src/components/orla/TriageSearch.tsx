@@ -45,10 +45,16 @@ export function TriageSearch({
           <Input
             type="search"
             size="lg"
+            data-triage-search=""
             aria-label="Search triage"
-            placeholder="Search triage"
+            placeholder="Search triage (press /)"
             value={filter.query}
             onChange={(e) => change({ query: e.target.value })}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") {
+                e.currentTarget.blur();
+              }
+            }}
           />
         </label>
         <Button

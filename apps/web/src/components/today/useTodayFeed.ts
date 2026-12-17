@@ -1,9 +1,6 @@
 import { useEffect, useState } from "react";
 import { useAtomValue } from "@effect/atom-react";
-import {
-  createEnvironmentRpcCommand,
-  createEnvironmentRpcSubscriptionAtomFamily,
-} from "@t3tools/client-runtime/state/runtime";
+import { createEnvironmentRpcCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   WS_METHODS,
   type TodayCollection,
@@ -27,7 +24,8 @@ import { useEnvironments, usePrimaryEnvironmentId } from "../../state/environmen
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useEnvironmentQuery } from "../../state/query";
 
-const TODAY_SUBSCRIPTION_IDLE_TTL_MS = 5 * 60_000;
+import { todayViewAtomFamily } from "./todayViewAtom";
+
 const LAST_TODAY_ENV_KEY = "t3code:today-last-env:v1";
 
 function readLastTodayEnvironmentId(): string | null {
@@ -48,11 +46,7 @@ function writeLastTodayEnvironmentId(environmentId: string): void {
   }
 }
 
-const today = createEnvironmentRpcSubscriptionAtomFamily(connectionAtomRuntime, {
-  label: "today",
-  tag: WS_METHODS.todayView,
-  idleTtlMs: TODAY_SUBSCRIPTION_IDLE_TTL_MS,
-});
+const today = todayViewAtomFamily;
 
 const openReview = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "today-open-review",
@@ -62,6 +56,10 @@ const openReview = createEnvironmentRpcCommand(connectionAtomRuntime, {
 const triage = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "today-change-triage",
   tag: WS_METHODS.todayChangeTriage,
+});
+const markTriageSeen = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "today-mark-triage-seen",
+  tag: WS_METHODS.todayMarkTriageSeen,
 });
 const setPreferences = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "today-set-preferences",
@@ -87,6 +85,8 @@ export function useTodayFeed(): TodayPageProps {
   const open = useAtomCommand(openReview);
   const canChange = useAtomValue(triage.permissionAtom(primary));
   const change = useAtomCommand(triage);
+  const canMarkSeen = useAtomValue(markTriageSeen.permissionAtom(primary));
+  const recordSeen = useAtomCommand(markTriageSeen);
   const canSetPreferences = useAtomValue(setPreferences.permissionAtom(primary));
   const save = useAtomCommand(setPreferences);
   const [saved, setSaved] = useState<ReadonlyMap<string, SavedToday>>(() => new Map());
@@ -202,6 +202,17 @@ export function useTodayFeed(): TodayPageProps {
           changeTriage: async (input: import("@t3tools/contracts").TriageChange) => {
             const result = await change({ environmentId: primary, input });
             return result._tag === "Success" ? result.value : null;
+          },
+        }
+      : {}),
+    ...(primary && hasLiveSnapshot && !query.error && canMarkSeen && connected.has(primary)
+      ? {
+          markTriageSeen: async (itemIds: readonly string[]) => {
+            const result = await recordSeen({
+              environmentId: primary,
+              input: { itemIds: [...itemIds] },
+            });
+            return result._tag === "Success" && result.value;
           },
         }
       : {}),

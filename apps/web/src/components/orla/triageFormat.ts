@@ -15,6 +15,7 @@ export type QuestionMode =
 interface DecisionConsequences {
   mode: QuestionMode;
   choices: readonly string[];
+  choicesExplicit?: boolean | undefined;
   yesEffect?: string | undefined;
   noEffect?: string | undefined;
   defaultNote: string;
@@ -372,19 +373,35 @@ export function formatDecisionTitle(point: Point, isNeedsYou: boolean): string {
 export function classifyQuestionMode(point: Point): {
   mode: QuestionMode;
   choices: readonly string[];
+  choicesExplicit?: boolean | undefined;
 } {
-  if (point.choices?.length && point.choices.length <= 3) {
-    const cleanChoices = point.choices
+  const classifyChoices = (
+    rawChoices: readonly string[] | undefined,
+    isExplicit: boolean,
+  ): { mode: QuestionMode; choices: readonly string[]; choicesExplicit?: boolean } | null => {
+    if (!rawChoices?.length) return null;
+    const nonEmptyChoices = rawChoices
       .map((choice) => cleanBookkeeperWords(choice))
-      .filter((choice) => choice.length > 0 && choice.length <= 48);
+      .filter((choice) => choice.length > 0);
     // Plain Yes/No choice lists fall through so two-part payment questions and optional-No-reason work properly.
     const isBinaryYesNo =
-      cleanChoices.length === 2 &&
-      cleanChoices.every((choice) => /^(?:yes|no)$/i.test(choice.trim()));
-    if (cleanChoices.length >= 2 && !isBinaryYesNo) {
-      return { mode: "choice", choices: cleanChoices };
+      nonEmptyChoices.length === 2 &&
+      nonEmptyChoices.every((choice) => /^(?:yes|no)$/i.test(choice.trim()));
+    if (nonEmptyChoices.length >= 2 && !isBinaryYesNo) {
+      const shortChoices = nonEmptyChoices.filter((choice) => choice.length <= 48);
+      if (shortChoices.length === nonEmptyChoices.length && shortChoices.length <= 6) {
+        return { mode: "choice", choices: shortChoices, choicesExplicit: isExplicit };
+      }
+      if (isExplicit) {
+        return { mode: "reply", choices: [] };
+      }
     }
-  }
+    return null;
+  };
+
+  // Explicit Connect choices take top priority.
+  const explicitResult = classifyChoices(point.choices, true);
+  if (explicitResult) return explicitResult;
 
   const q = cleanBookkeeperWords(point.question || point.text || "");
 
@@ -398,6 +415,7 @@ export function classifyQuestionMode(point: Point): {
     return { mode: "self_task", choices: [] };
   }
 
+  // Required payment-date or detail questions must never be bypassed by generated suggestions.
   if (
     /^(?:should|may|can|could|do|does|approve)\b[^?]*\b(?:and\s+)?what\s+(?:payment\s+)?(?:date|timing|day)\b/i.test(
       q,
@@ -413,6 +431,10 @@ export function classifyQuestionMode(point: Point): {
   if (/^what\s+(?:payment\s+)?(?:date|timing)\s+can\s+we\s+give\b/i.test(q)) {
     return { mode: "reply_date", choices: [] };
   }
+
+  // Generated one-tap choices apply to A-or-B and open-ended items after required-detail checks.
+  const suggestedResult = classifyChoices(point.suggestedAnswers, false);
+  if (suggestedResult) return suggestedResult;
 
   const openEnded = /^(?:what\b|who\b|which\b|how\b)/i.test(q);
   if (
@@ -433,7 +455,7 @@ export function buildConsequences(
   canSnooze: boolean,
   snoozeReturnLabel: string,
 ): DecisionConsequences {
-  const { mode, choices } = classifyQuestionMode(point);
+  const { mode, choices, choicesExplicit } = classifyQuestionMode(point);
   const yesEffect = point.yesEffect ? cleanBookkeeperWords(point.yesEffect) : undefined;
   const noEffect = point.noEffect ? cleanBookkeeperWords(point.noEffect) : undefined;
   const defaultNote = `Goes to ${routeTo}. Nothing moves money or emails a client on its own.`;
@@ -441,6 +463,7 @@ export function buildConsequences(
   return {
     mode,
     choices,
+    ...(choicesExplicit !== undefined ? { choicesExplicit } : {}),
     yesEffect,
     noEffect,
     defaultNote,

@@ -38,27 +38,37 @@ export function threadNotificationTag(environmentId: EnvironmentId, threadId: Th
 
 let originalFavicon: HTMLLinkElement | undefined;
 let badgeFavicon: HTMLLinkElement | undefined;
+let chatBadgeCount = 0;
+let triageBadgeCount = 0;
 
-export function setNotificationBadge(count: number) {
+function renderBadgeImage(count: number): string | null {
+  if (count <= 0) return null;
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = 64;
+  const context = canvas.getContext("2d");
+  if (!context) return null;
+  context.fillStyle = "#e5484d";
+  context.beginPath();
+  context.arc(32, 32, 28, 0, Math.PI * 2);
+  context.fill();
+  context.fillStyle = "white";
+  context.font = `600 ${count > 9 ? 30 : 40}px "Segoe UI", sans-serif`;
+  context.textAlign = "center";
+  context.textBaseline = "middle";
+  context.fillText(count > 9 ? "9+" : String(count), 32, 34);
+  return canvas.toDataURL("image/png");
+}
+
+function flushNotificationBadge() {
+  const count = chatBadgeCount + triageBadgeCount;
   const bridge = window.desktopBridge;
-  let image: string | null = null;
-  if (count > 0 && (!bridge || bridge.getClientPlatform() === "win32")) {
-    const canvas = document.createElement("canvas");
-    canvas.width = canvas.height = 64;
-    const context = canvas.getContext("2d");
-    if (context) {
-      context.fillStyle = "#e5484d";
-      context.beginPath();
-      context.arc(32, 32, 28, 0, Math.PI * 2);
-      context.fill();
-      context.fillStyle = "white";
-      context.font = `600 ${count > 9 ? 30 : 40}px "Segoe UI", sans-serif`;
-      context.textAlign = "center";
-      context.textBaseline = "middle";
-      context.fillText(count > 9 ? "9+" : String(count), 32, 34);
-      image = canvas.toDataURL("image/png");
-    }
-  }
+  const needsImage = !bridge || bridge.getClientPlatform() === "win32";
+  const image = needsImage ? renderBadgeImage(count) : null;
+  const persistentImage = needsImage
+    ? triageBadgeCount === count
+      ? image
+      : renderBadgeImage(triageBadgeCount)
+    : null;
   if (!bridge) {
     if (image) {
       if (!badgeFavicon) {
@@ -78,7 +88,24 @@ export function setNotificationBadge(count: number) {
       originalFavicon = undefined;
     }
   }
-  void bridge?.setNotificationBadge({ count, image }).catch(() => undefined);
+  void bridge
+    ?.setNotificationBadge({
+      count,
+      persistentCount: triageBadgeCount,
+      image,
+      ...(persistentImage !== null ? { persistentImage } : {}),
+    })
+    .catch(() => undefined);
+}
+
+export function setNotificationBadge(count: number) {
+  chatBadgeCount = Number.isFinite(count) ? Math.max(0, Math.floor(count)) : 0;
+  flushNotificationBadge();
+}
+
+export function setTriageNotificationBadge(count: number) {
+  triageBadgeCount = Number.isFinite(count) ? Math.max(0, Math.floor(count)) : 0;
+  flushNotificationBadge();
 }
 
 let audioContext: AudioContext | undefined;

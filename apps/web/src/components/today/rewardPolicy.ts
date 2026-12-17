@@ -11,6 +11,7 @@ export type TodayRewardSnapshot = Pick<
   rows: readonly TodayEntry[];
   connectedEnvironmentIds?: ReadonlySet<string>;
   needsComplete?: boolean;
+  triageNeedsCount?: number;
 };
 
 export type TodayRewardActions = {
@@ -241,8 +242,10 @@ export function advanceTodayRewards(
   }
 
   const milestones: string[] = [];
+  const hasOpenTriageNeeds = (next.triageNeedsCount ?? 0) > 0;
   if (
     completeNeeds &&
+    !hasOpenTriageNeeds &&
     nextNeeds.length === 0 &&
     ((previousNeeds.length > 0 && previousNeeds.every((row) => rewardedRows.has(row))) ||
       lastWaitingCleared)
