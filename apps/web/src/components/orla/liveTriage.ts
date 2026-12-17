@@ -71,22 +71,94 @@ function statedDeadline(text: string, at: number) {
     : undefined;
 }
 
+export function systemNote(text: string) {
+  return /(?:^\s*(?:system(?: message| status)?[:\]]|\[system\]|(?:Mavis|Millie) · Check T3|T3 held this work|Fix or escalate\.|Two consecutive successes|Verified staff installation|\/(?:root|agent)\b)|\b(?:tool_call|turn_aborted|heartbeat ok|runtime request id|auto[- ]resume|exit code \d+|subagent notification)\b)/i.test(
+    text,
+  );
+}
+export function displayTitle(point: Point) {
+  const text = point.text.trim().replace(/\s+/g, " ");
+  if (/(?:^|\s),\d{3}/.test(text)) return "Verify the payment amount";
+  if (systemNote(text)) return "Review the follow-up";
+  if (/stop before filing/i.test(text) && /confirmed|accepted|filed/i.test(point.detail ?? ""))
+    return "Verify the return status";
+  const topic =
+    /\b(?:payroll|sales tax|income tax|bank statements?|statements?|invoices?|deposits?|payments?|bank feed|financials|billing|reconciliation|close meeting|1099|access|drafts?|follow-up)\b/i.exec(
+      [text, point.detail, point.fix].join(" "),
+    )?.[0];
+  const fallback = topic
+    ? "Review " + topic.toLowerCase()
+    : point.done
+      ? "Completed follow-up"
+      : "Review the client request";
+  if (
+    !text ||
+    /^(?:Check this item in Connect|Review the client follow-up|Is that possible\??|when would an agent|ok\b|i (?:want|need)|we need|please make sure|can you please)/i.test(
+      text,
+    ) ||
+    text.length > 145
+  )
+    return fallback;
+  const words = text
+    .replace(/\?.*$/, "")
+    .replace(
+      /^(?:can you|could you|please|should we|may we|how should we|what should we|do we need to)\s+/i,
+      "",
+    );
+  if (!words) return fallback;
+  if (/^(?:can|could) you (?:verify|confirm|check|review|see) /i.test(text))
+    return "Check " + words.replace(/^(?:see|verify|confirm|check|review) /i, "");
+  if (/^(?:do we need to|should we|may we|can you|could you) /i.test(text))
+    return "Decide whether to " + words;
+  if (text.includes("?") && /^(?:approve|send|pay|file|submit|post|transfer|delete)\b/i.test(words))
+    return "Review whether to " + words;
+  if (/^was .*sign-in/i.test(text)) return "Confirm " + words.slice(4).replace(/ yours$/i, "");
+  if (/^does .*need to restart payroll/i.test(text)) return "Confirm whether to restart payroll";
+  if (/^is .*ready for you to send/i.test(text))
+    return "Review " + words.slice(3).replace(/ ready for you to send/i, "");
+  if (/^what timing can we give/i.test(text))
+    return words.replace(/^what timing can we give/i, "Confirm timing for");
+  if (/^what payment date can we give/i.test(text))
+    return words.replace(/^what payment date can we give/i, "Choose a payment date for");
+  if (/^what should we tell/i.test(text)) return "Decide what to " + words;
+  if (/^how should we /i.test(text)) return "Decide how to " + words;
+  const title =
+    /^(?:what|when|where|why|which|who|how|is|does|do|was|are|should|can|would|have|has|will)\b/i.test(
+      words,
+    )
+      ? "Review " + words[0]!.toLowerCase() + words.slice(1)
+      : words[0]!.toUpperCase() + words.slice(1);
+  return title.length > 95 ? title.slice(0, 95).replace(/\s+\S*$/, "") + "…" : title;
+}
+
 export function triageProgress(point: Point) {
   if (point.outcome === "answered" || (point.done && point.id.startsWith("review:")))
     return "Answered";
   if (point.outcome === "not_needed") return "Closed";
   if (point.outcome === "proved_done") return "Done";
-  if (point.assignedElsewhere) return "Assigned";
+  if (point.done) return "Done";
+  if (point.owner === "Client contact")
+    return "Waiting on " + (point.waitingOn || "client").toLowerCase();
   if (point.thread) {
     const status = classifyOrlaRailThread(point.thread);
-    if (status.kind === "running") return "Working…";
-    if (status.kind === "needs_you" || status.kind === "error") return "Needs your check";
-    if (status.kind === "settled" || status.label === "Done") return "Done";
+    if (status.kind === "needs_you") return point.assignedElsewhere ? "Assigned" : "Waiting on you";
+    if (
+      point.thread.paused ||
+      point.thread.blockedOnThreadWait ||
+      point.thread.runtime?.status === "waiting"
+    )
+      return "On hold";
+    if (status.kind === "running")
+      return ["queued", "starting", "preparing"].includes(point.thread.runtime?.status ?? "")
+        ? "Queued"
+        : "Working now";
+    if (status.kind === "error") return "Needs attention";
+    if (status.kind === "settled" || status.label === "Done")
+      return point.assignedElsewhere ? "Agent finished" : "Finished · Ready for your check";
   }
-  if (point.done) return "Done";
-  if (point.thread) return "";
-  if (point.needs) return "Needs your check";
-  return point.link && !point.thread ? "Starting…" : "Not started";
+  if (point.assignedElsewhere) return "Assigned";
+  if (point.needs) return "Waiting on you";
+  return point.link && !point.thread ? "Starting…" : "";
 }
 
 export function reviewBoundary(point: Point) {
@@ -162,7 +234,7 @@ export function rankPoint(
     /\b(payroll (?:cutoff|deadline)|sales tax due|call (?:today|this (?:morning|afternoon))|today.s call)\b/i.test(
       text,
     );
-  const needs = point.needs || triageProgress(point) === "Needs your check";
+  const needs = point.needs || triageProgress(point) === "Waiting on you";
   const monthly = /\bmonthly\b/i.test(point.cadence || text);
   const cleanup = /\b(?:quarterly|annually|annual|year.end)\b/i.test(point.cadence || text);
   const hot = asked && bump >= now - dayMs;
@@ -373,6 +445,7 @@ export function liveTriageBoard(input: {
       aliases.get(name) ??
       matchTriageSection(byClient, { clientCode: code, title: client }) ??
       undefined;
+    if (systemNote(row.title) && row.area !== "needs") continue;
     const rawThread = row.triage?.threadId;
     const chat = row.chat;
     const owner = chat
@@ -491,6 +564,8 @@ export function liveTriageBoard(input: {
   }
   for (const thread of visible) {
     const target = byKey.get(keyOf(thread));
+    if (systemNote(thread.title) && !thread.hasPendingApprovals && !thread.hasPendingUserInput)
+      continue;
     const progress = classifyOrlaRailThread(thread);
     const activity = reference(thread, visits);
     if (!target && progress.kind !== "needs_you" && progress.kind !== "running" && !activity.unread)

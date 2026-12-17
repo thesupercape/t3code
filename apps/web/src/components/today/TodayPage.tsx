@@ -410,7 +410,13 @@ export function TodayPage(props: TodayPageProps) {
     ...rawNeeds,
     reviews: orderReviewClients(rawNeeds.reviews, pinnedClientKeys),
   };
-  const freshness = formatFreshnessNote(props.updatedAt, Boolean(props.refreshing), props.now);
+  const freshness = showToday
+    ? formatFreshnessNote(props.updatedAt, Boolean(props.refreshing), props.now)
+    : props.unavailable.includes("Connect") || !props.liveReady
+      ? "Connect unavailable"
+      : props.progress?.connectAt
+        ? "Connect · " + formatFreshnessNote(props.progress.connectAt, false, props.now)
+        : "Checking Connect…";
   const rowProps: RowProps = {
     now: props.now,
     connected: props.connected,
@@ -434,8 +440,7 @@ export function TodayPage(props: TodayPageProps) {
       {isElectron ? <WorkspacePageHeader electron /> : null}
       <div className="today-scroll" ref={gamepadRoot} onKeyDown={focusTodayWithArrows}>
         <div ref={scroll} className={visibleSidebar ? "today-page" : "today-page today-menu-inset"}>
-          {!showToday && <div ref={setSearchBar} />}
-          <header className="today-heading">
+          <header className={showToday ? "today-heading" : "today-heading triage-heading"}>
             <div className="today-heading-copy">
               <div className="flex flex-wrap items-center gap-3">
                 <h1>{showToday ? "Today" : "Triage"}</h1>
@@ -485,9 +490,11 @@ export function TodayPage(props: TodayPageProps) {
               aria-pressed={showToday}
               onClick={() => setShowToday(true)}
             >
-              My clients &amp; schedule
+              <span className="max-sm:hidden">My clients &amp; schedule</span>
+              <span className="sm:hidden">Schedule</span>
             </Button>
           </div>
+          {!showToday && <div ref={setSearchBar} className="triage-search" />}
           {!showToday ? (
             <TriageFeed feed={props} searchBar={searchBar} />
           ) : (

@@ -127,7 +127,7 @@ it("omits private Connect items and keeps paths, IDs, accounts and secrets out o
   );
   expect(entries).toHaveLength(1);
   expect(entries[0]).toMatchObject({
-    title: "Check this item in Connect",
+    title: "Review the client follow-up",
     detail: "",
     status: "",
     client: "",
@@ -197,10 +197,31 @@ it("retains parked dismissed loops as not_needed in the Connect projection scrip
   expect(script).toContain("if (r['status'] == 'parked' and not dismissed)");
 });
 
-it("limits handoffs to complete plain answers on the matching Connect owner and item", async () => {
+it("limits handoffs to plain answers on matching Connect items, allows partial and unlinked item-bound answers, and rejects broken dollar amounts", async () => {
+  const unlinked = { ...base, id: "loop:millie", threadId: "Millie" };
+  const privateOwner = { ...base, id: "loop:priv", threadId: "thread-priv", hasLocalThread: true };
+  const privateDelegated = {
+    ...base,
+    id: "loop:del-priv",
+    threadId: "thread:delegated-task:priv",
+    hasLocalThread: true,
+  };
+  const safeDelegated = {
+    ...base,
+    id: "loop:del-safe",
+    threadId: "thread:delegated-task:safe",
+    delegatedSafe: true,
+  };
+  const unknownOwner = { ...base, id: "loop:unknown-tid", threadId: "unknown-thread-1" };
+  const loops = [base, unlinked, privateOwner, privateDelegated, safeDelegated, unknownOwner];
   const snapshot = await readConnectTriage(async () =>
-    JSON.stringify({ loops: [base], decisions: [], resolved: [] }),
+    JSON.stringify({ loops, decisions: [], resolved: [] }),
   );
+  // Genuinely unlinked items clear non-thread role labels from triage.threadId; real/excluded owners keep theirs.
+  expect(snapshot.entries[1]!.triage!.threadId).toBe("");
+  expect(snapshot.entries[2]!.triage!.threadId).toBe("thread-priv");
+  expect(snapshot.entries[4]!.triage!.threadId).toBe("");
+  expect(snapshot.entries[5]!.triage!.threadId).toBe("unknown-thread-1");
   const answer = {
     revision: snapshot.entries[0]!.triage!.revision,
     savedAt: "2026-12-16T19:05:00Z",
@@ -209,23 +230,69 @@ it("limits handoffs to complete plain answers on the matching Connect owner and 
     sectionId: "books",
     item: snapshot.entries[0]!.id,
     title: "",
-    think: "Two hours were missed.",
+    think: "Two hours were missed on invoice 2021214 ($2,858.00).",
     fix: "Use Friday’s time sheet.",
     changed: "Added two hours.",
     unchecked: "Verify the next pay stub.",
   };
+  const partial = { ...answer, unchecked: "" };
+  const itemBound = {
+    ...answer,
+    revision: snapshot.entries[1]!.triage!.revision,
+    item: snapshot.entries[1]!.id,
+    threadId: "",
+    projectId: "",
+    sectionId: "",
+    fix: "",
+    unchecked: "",
+  };
+  const delegatedItemBound = {
+    ...itemBound,
+    revision: snapshot.entries[4]!.triage!.revision,
+    item: snapshot.entries[4]!.id,
+  };
   const result = await readConnectTriage(async () =>
     JSON.stringify({
-      loops: [base],
+      loops,
       decisions: [],
       resolved: [],
       answers: [
         answer,
+        partial,
+        itemBound,
+        delegatedItemBound,
+        // Item-bound answer MUST NOT attach to thread-owned, private-owner, private-delegated or unknown-owner items
+        {
+          ...itemBound,
+          item: snapshot.entries[0]!.id,
+          revision: snapshot.entries[0]!.triage!.revision,
+        },
+        {
+          ...itemBound,
+          item: snapshot.entries[2]!.id,
+          revision: snapshot.entries[2]!.triage!.revision,
+        },
+        {
+          ...itemBound,
+          item: snapshot.entries[3]!.id,
+          revision: snapshot.entries[3]!.triage!.revision,
+        },
+        {
+          ...itemBound,
+          item: snapshot.entries[5]!.id,
+          revision: snapshot.entries[5]!.triage!.revision,
+        },
         { ...answer, threadId: "other" },
         { ...answer, savedAt: "2026-12-15T12:00:00Z" },
+        { ...itemBound, savedAt: "2026-12-15T12:00:00Z" },
         { ...answer, item: "unknown" },
+        { ...itemBound, item: "unknown" },
         { ...answer, revision: "previous" },
-        { ...answer, unchecked: "" },
+        { ...itemBound, revision: "previous" },
+        { ...answer, think: "", fix: "", changed: "", unchecked: "" },
+        { ...answer, think: "Verify ,870 Ohio sales tax debit." },
+        { ...answer, think: "Paid ,870, then filed." },
+        { ...answer, think: "Total:,858.00" },
         { ...answer, think: "Open /Users/test/private.md" },
         { ...answer, changed: "See 1ab23ef" },
         { ...answer, fix: "`code`" },
@@ -233,7 +300,12 @@ it("limits handoffs to complete plain answers on the matching Connect owner and 
       ],
     }),
   );
-  expect(decodeSnapshot(result).triageAnswers).toEqual([answer]);
+  expect(decodeSnapshot(result).triageAnswers).toEqual([
+    answer,
+    partial,
+    itemBound,
+    delegatedItemBound,
+  ]);
 });
 
 const frontDesk = "Codex_Workroom/Projects/FrontDesk";

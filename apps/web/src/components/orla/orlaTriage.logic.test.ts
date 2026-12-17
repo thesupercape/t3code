@@ -1,4 +1,11 @@
-import { comparePriority, pointRevision, rankPoint, reviewBoundary } from "./liveTriage";
+import {
+  displayTitle,
+  systemNote,
+  comparePriority,
+  pointRevision,
+  rankPoint,
+  reviewBoundary,
+} from "./liveTriage";
 import type { Point } from "./orlaTriage.logic";
 import { describe, expect, it } from "vite-plus/test";
 import { clientMatcher } from "./clientMessages";
@@ -229,4 +236,34 @@ describe("bookkeeping priority", () => {
     expect(matchTriageSection(targets, { label: "General / RSQ Ops" })).toBe(targets[7]);
     expect(matchTriageSection(targets, { clientCode: "HT ITA" })).toBe(targets[5]);
   });
+});
+
+it("keeps decisions conditional and refuses dictated and system titles", () => {
+  const title = (text: string) => displayTitle({ id: "test", text });
+  expect(title("Do we need to file?")).toBe("Decide whether to file");
+  expect(title("Can you approve payroll?")).toContain("Decide whether");
+  expect(title("Should we send the draft?")).toContain("Decide whether");
+  expect(title("Verify $29,870 payment")).toBe("Verify $29,870 payment");
+  expect(title("Check this item in Connect")).not.toContain("Connect");
+  expect(title("when would an agent be on that to process those?")).not.toContain("agent");
+  expect(systemNote("Mavis · Check T3 nightly update")).toBe(true);
+});
+it("wakes a waiting item at Central midnight or on a new reply", () => {
+  const item = {
+    id: "task",
+    text: "Request bank statement",
+    owner: "Client contact",
+    remind: "2026-12-16",
+    assignedElsewhere: true,
+  };
+  const start = Date.parse("2026-12-16T06:00:00Z");
+  expect(rankPoint(item, "blue", undefined, 0, start - 1).waiting).toBe(true);
+  expect(rankPoint(item, "blue", undefined, 0, start)).toMatchObject({
+    waiting: false,
+    followUp: true,
+    tone: "red",
+  });
+  expect(
+    rankPoint({ ...item, status: "Client replied" }, "blue", undefined, 0, start - 1).waiting,
+  ).toBe(false);
 });

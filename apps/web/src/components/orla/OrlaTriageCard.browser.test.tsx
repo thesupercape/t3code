@@ -3,6 +3,7 @@ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { StartThreadTurnInput } from "@t3tools/client-runtime/operations";
 import {
   DEFAULT_SERVER_SETTINGS,
+  MessageId,
   ORLA_THREAD_ID,
   RunId,
   RuntimeRequestId,
@@ -356,18 +357,11 @@ it("keeps the exact live chat, queues the reply and promotes it above urgent ite
   await expect.element(first).toHaveAccessibleName("HT DRL DeepRed");
   const ally = screen.getByRole("article", { name: "HT ITA IT Ally" });
   await ally.getByRole("button", { name: "Check missing pay" }).click();
-  for (const title of [
-    "What we think",
-    "The fix",
-    "What it changes",
-    "Not checked yet",
-    "Missing hours",
-    "Correct hours",
-    "Adds two hours",
-    "Verify the total",
-  ])
-    await expect.element(ally.getByText(title, { exact: true })).toBeVisible();
-  await expect.element(ally.getByRole("button", { name: /Working… · Open in chat/ })).toBeVisible();
+  await expect.element(ally.getByText("Missing hours")).toBeVisible();
+  await expect.element(ally.getByText("Not checked yet")).not.toBeInTheDocument();
+  await expect
+    .element(ally.getByRole("button", { name: /Working now · Open in chat/ }))
+    .toBeVisible();
   await ally.getByRole("button", { name: "Start chat for Check missing pay" }).click();
   await expect.element(ally.getByRole("button", { name: "Start a new chat" })).toBeVisible();
   await ally.getByRole("button", { name: "Message existing chat" }).click();
@@ -385,8 +379,9 @@ it("keeps the exact live chat, queues the reply and promotes it above urgent ite
   await screen.rerender(<div />);
   await screen.rerender(view());
   await expect.element(first).toHaveAccessibleName("HT ITA IT Ally");
-  await ally.getByRole("button", { name: "Message agent about AP" }).click();
-  await ally.getByRole("textbox").fill("AP update");
+  await screen.getByRole("searchbox").fill("AP");
+  await screen.getByRole("button", { name: "Message agent about AP" }).click();
+  await screen.getByRole("textbox").fill("AP update");
   await userEvent.keyboard("{Enter}");
   expect(send.mock.calls[1]![0].input).toMatchObject({ threadId: "ap", dispatchMode: "auto" });
 });
@@ -436,13 +431,15 @@ it("keeps the Connect owner and proof independent of a linked chat approval", as
       triage: { ...row.triage!, assignedElsewhere: true, unchecked: "" },
     }),
   );
-  const ally = screen.getByRole("article", { name: "HT ITA IT Ally" });
+  await screen.getByRole("button", { name: "Expand all" }).click();
+  const ally = screen.getByRole("article", { name: "HT ITA IT Ally · Agents handling" });
   await ally.getByRole("button", { name: "Check missing pay" }).click();
-  await expect.element(ally.getByText("For your information")).toBeVisible();
+  await expect.element(screen.getByText("For your information")).toBeVisible();
   await expect.element(ally.getByText("Not checked yet")).not.toBeInTheDocument();
 });
 
 it("separates Waiting, wakes on a revised Connect item, surfaces the next point and respects proof", async () => {
+  await page.viewport(1000, 900);
   using stack = new DisposableStack();
   const { view, row } = liveFixture(stack);
   await using screen = await render(view());
@@ -460,18 +457,18 @@ it("separates Waiting, wakes on a revised Connect item, surfaces the next point 
       },
     }),
   );
-  await expect.element(ally.getByRole("button", { name: "Waiting (1)" })).toBeVisible();
-  await expect.element(ally.getByRole("checkbox", { name: "AP" })).not.toBeInTheDocument();
-  await expect.element(ally.getByText(/Settled \(/)).not.toBeInTheDocument();
+  await expect.element(screen.getByText("Waiting on client or vendor · 1")).toBeVisible();
+  await expect.element(screen.getByRole("checkbox", { name: "AP" })).not.toBeInTheDocument();
+  await expect.element(screen.getByText(/Settled \(/)).not.toBeInTheDocument();
   await screen.rerender(
     view({ status: "Client replied", triage: { ...row.triage!, revision: "2" } }),
   );
   await expect.element(ally.getByRole("checkbox").nth(1)).toHaveAccessibleName("Check missing pay");
-  await expect.element(ally.getByText("Waiting (1)")).not.toBeInTheDocument();
+  await expect.element(screen.getByText("Waiting on client or vendor · 1")).not.toBeInTheDocument();
   await screen.rerender(
     view({ area: "done", status: "Completed", triage: { ...row.triage!, outcome: "proved_done" } }),
   );
-  await ally.getByRole("button", { name: "Settled (1)" }).click();
+  await screen.getByRole("search").getByRole("button", { name: "Done" }).click();
   await expect.element(ally.getByRole("checkbox", { name: "Check missing pay" })).toBeDisabled();
   await ally.getByRole("button", { name: "Check missing pay" }).click();
   await expect.element(ally.getByText("Proved / FYI")).toBeVisible();
@@ -496,7 +493,7 @@ it("links a unique same-day title in the right section before starting a chat", 
   const buttons = ally.getByRole("button", { name: "Start chat for Missing payroll" });
   expect(buttons.all()).toHaveLength(1);
   using navigate = vi.spyOn(screen.router!, "navigate").mockResolvedValue(undefined);
-  await ally.getByRole("button", { name: /Working… · Open in chat/ }).click();
+  await ally.getByRole("button", { name: /Working now · Open in chat/ }).click();
   expect(navigate).toHaveBeenCalledWith(
     expect.objectContaining({ params: { environmentId, threadId: "pay" } }),
   );
@@ -669,8 +666,10 @@ it("summarizes bulk review once and excludes routines", () => {
 it("returns from a linked chat to the same scroll position and open details", async () => {
   using stack = new DisposableStack();
   const { view } = liveFixture(stack);
+  let inserted = 0;
   const board = () => (
     <div className="h-64 overflow-y-auto">
+      <div style={{ height: inserted }} />
       <div className="h-96" />
       {view()}
       <div className="h-96" />
@@ -679,7 +678,7 @@ it("returns from a linked chat to the same scroll position and open details", as
   await using screen = await render(board());
   using navigate = vi.spyOn(screen.router!, "navigate").mockResolvedValue(undefined);
   await screen.getByRole("button", { name: "Check missing pay" }).click();
-  const open = screen.getByRole("button", { name: /Working… · Open in chat/ });
+  const open = screen.getByRole("button", { name: /Working now · Open in chat/ });
   open.element().scrollIntoView({ block: "center" });
   const top = screen.container.firstElementChild!.scrollTop;
   expect(top).toBeGreaterThan(0);
@@ -688,9 +687,10 @@ it("returns from a linked chat to the same scroll position and open details", as
     expect.objectContaining({ params: { environmentId, threadId: "pay" } }),
   );
   await screen.rerender(<div>Chat</div>);
+  inserted = 105;
   await screen.rerender(board());
-  await expect.element(screen.getByText("Correct hours")).toBeVisible();
-  expect(screen.container.firstElementChild!.scrollTop).toBe(top);
+  await expect.element(screen.getByText("Missing hours")).toBeVisible();
+  expect(screen.container.firstElementChild!.scrollTop).toBe(top + inserted);
 });
 
 it("undoes a newer check on an unmounted board before the visible board", async () => {
@@ -791,6 +791,7 @@ const handoff = {
 };
 
 it("expands Done, restores the search and sends only to the same chat", async () => {
+  await page.viewport(1000, 900);
   using stack = new DisposableStack();
   using toast = vi.spyOn(toastManager, "add").mockReturnValue("test");
   const { view, send, row } = liveFixture(stack);
@@ -831,7 +832,67 @@ it("expands Done, restores the search and sends only to the same chat", async ()
   expect(toast).toHaveBeenCalledWith(expect.objectContaining({ title: "Question sent" }));
 });
 
+it("displays partial item-bound answers on unlinked items without bypassing a linked local chat", async () => {
+  using stack = new DisposableStack();
+  const { view, row } = liveFixture(stack);
+  const itemBound = {
+    revision: "1",
+    savedAt: "2026-12-16T19:10:00Z",
+    threadId: "",
+    projectId: "",
+    sectionId: "",
+    item: row.id,
+    title: "",
+    think: "Millie confirmed the $2,858.00 Ohio sales tax filing matched QuickBooks.",
+    fix: "",
+    changed: "Recorded the $2,858.00 confirmation on Connect.",
+    unchecked: "",
+  };
+  await using screen = await render(
+    view(
+      {
+        area: "done",
+        triage: { ...row.triage!, outcome: "proved_done", threadId: "" },
+      },
+      [itemBound],
+    ),
+  );
+  await screen.getByRole("searchbox").fill("Check missing pay");
+  const article = screen.getByRole("article", { name: "HT ITA IT Ally" });
+  await article.getByRole("button", { name: "Done", exact: true }).click();
+  await expect.element(article.getByText("What we think")).toBeVisible();
+  await expect.element(article.getByText(itemBound.think)).toBeVisible();
+  await expect.element(article.getByText("What changed")).toBeVisible();
+  await expect.element(article.getByText(itemBound.changed)).toBeVisible();
+  await expect.element(article.getByText("The fix", { exact: true })).not.toBeInTheDocument();
+  await expect
+    .element(article.getByText("Not checked yet", { exact: true }))
+    .not.toBeInTheDocument();
+  // When the item IS linked to a local T3 chat (visible OR invisible/excluded), an item-bound record must not bypass thread binding
+  await screen.rerender(
+    view(
+      {
+        area: "done",
+        triage: { ...row.triage!, outcome: "proved_done", threadId: "pay" },
+      },
+      [itemBound],
+    ),
+  );
+  await expect.element(article.getByText(itemBound.changed)).not.toBeInTheDocument();
+  await screen.rerender(
+    view(
+      {
+        area: "done",
+        triage: { ...row.triage!, outcome: "proved_done", threadId: "hidden-private-owner" },
+      },
+      [itemBound],
+    ),
+  );
+  await expect.element(article.getByText(itemBound.changed)).not.toBeInTheDocument();
+});
+
 it("keeps an open task out of Done when an agent finishes", async () => {
+  await page.viewport(1000, 900);
   using stack = new DisposableStack();
   const { view, threads } = liveFixture(stack);
   threads[1] = makeThreadFixture({
@@ -927,7 +988,7 @@ it("hides empty sections and keeps the linked question usable without a report",
     await expect.element(item.getByText(label, { exact: true })).not.toBeInTheDocument();
   await screen.rerender(view(done, [empty]));
   expect(item.element().querySelector("dl")).toBeNull();
-  await expect.element(item.getByText("Settled / FYI")).not.toBeInTheDocument();
+  await expect.element(item.getByText("Missing hours")).toBeVisible();
   await expect.element(item.getByText("Review Open Items (Connect)")).not.toBeInTheDocument();
   const missing = {
     detail: "No update recorded yet.",
@@ -941,7 +1002,7 @@ it("hides empty sections and keeps the linked question usable without a report",
       triage: { ...missing.triage, facts: [boilerplate, "Friday was omitted."] },
     }),
   );
-  await expect.element(item.getByText("Friday was omitted.")).toBeVisible();
+  await expect.element(item.getByText("Two hours missing.")).toBeVisible();
   await expect.element(item.getByText(boilerplate)).not.toBeInTheDocument();
   await screen.rerender(
     view({ ...done, ...missing, triage: { ...missing.triage, threadId: "unlinked" } }),
@@ -961,4 +1022,54 @@ it("hides empty sections and keeps the linked question usable without a report",
   await screen.rerender(view(missing));
   expect(item.element().querySelector("dl")).toBeNull();
   await expect.element(item.getByRole("textbox", { name: "Ask a question" })).toBeVisible();
+});
+
+it("shows a real chat update when the report is blank and ignores completion checklists", async () => {
+  using stack = new DisposableStack();
+  const { view, threads } = liveFixture(stack);
+  const pay = threads[1]!;
+  threads[1] = {
+    ...pay,
+    source: {
+      ...pay.source,
+      latestVisibleMessage: {
+        id: MessageId.make("latest"),
+        updatedAt: DateTime.makeUnsafe("2026-12-16T19:00:00Z"),
+        text: "The corrected report is ready.",
+        role: "assistant",
+      },
+    },
+  };
+  await using screen = await render(
+    view({}, [
+      { ...handoff, think: "", changed: "", fix: "", unchecked: "Report saved and verified" },
+    ]),
+  );
+  await screen.getByRole("button", { name: "Check missing pay" }).click();
+  await expect.element(screen.getByText("Latest update")).toBeVisible();
+  await expect.element(screen.getByText(/The corrected report is ready/)).toBeVisible();
+  await expect.element(screen.getByText("Not checked yet")).not.toBeInTheDocument();
+});
+
+it("keeps the first task in reach with large text on a phone", async () => {
+  using stack = new DisposableStack();
+  const { view } = liveFixture(stack);
+  await page.viewport(390, 844);
+  const root = document.documentElement;
+  const size = root.style.fontSize;
+  try {
+    root.style.fontSize = "21px";
+    await using screen = await render(view());
+    const first = screen.getByRole("button", { name: "Invoice 413" });
+    expect(first.element().getBoundingClientRect().bottom).toBeLessThan(innerHeight);
+    await screen.getByRole("button", { name: "Filters" }).click();
+    await expect.element(screen.getByRole("button", { name: "Due date" })).toBeVisible();
+    await screen.getByRole("button", { name: "Collapse all" }).click();
+    await expect.element(first).not.toBeInTheDocument();
+    await screen.getByRole("button", { name: "Expand all" }).click();
+    await expect.element(first).toBeVisible();
+  } finally {
+    root.style.fontSize = size;
+    await page.viewport(1000, 900);
+  }
 });

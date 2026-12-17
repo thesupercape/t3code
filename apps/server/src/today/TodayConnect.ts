@@ -53,8 +53,16 @@ for r in rows:
     outcome = ('proved_done' if r['status']=='proved_done' else
                'not_needed' if dismissed else 'answered' if rec['answered'] else '')
     wait = re.match(r'^Triage: Waiting on (Client|Vendor) until ([0-9-]{10})$',r['summary'],re.M) if r['owner']=='Client contact' else None
+    title=r['title']
+    # Only recover a single broken amount from a unique complete value on that record.
+    broken=list(re.finditer(r'(?<!\\S)(?:,[0-9]{3})+(?:[.][0-9]{2})?(?![0-9]|[,.][0-9])',title))
+    if len(broken)==1:
+        amounts=set(re.findall(r'[$][0-9]{1,3}(?:,[0-9]{3})+(?:[.][0-9]{2})?(?![0-9]|[,.][0-9])',r['summary']))
+        part=broken[0]
+        if len(amounts)==1 and next(iter(amounts)).endswith(part[0]):
+            title=title[:part.start()]+next(iter(amounts))+title[part.end():]
     row = dict(readOnly=bool(rec.get('read_only')),owner=r['owner'], waitingOn=wait[1] if wait else '', remind=wait[2] if wait else '', id='loop:'+r['id'], client=r['client_name'] or r['client_code'], clientCode=r['client_code'],
-        title=review.masked(r['title']), status=rec['label'] or r['status'].replace('_',' '),
+        title=review.masked(title), status=rec['label'] or r['status'].replace('_',' '),
         priority=r['priority'], at=r['updated_at'], due=r['due_at'], threadId=r['owner_thread_id'],
         cadence=cadences.get(r['client_id'], ''),
         detail=review.masked(rec['changed']), unchecked=review.masked(rec['left']),
@@ -94,15 +102,67 @@ for key, row in loops.items():
 def handoffs():
     import re, sqlite3
     path = Path.home()/'.t3/orla/triage-answers.sqlite3'
-    if not path.is_file():
-        return
     try:
-        with closing(review.read_db(path)) as saved:
-            records = [r[0] for r in saved.execute(
-                "select body from answers where length(body)<=16384 order by rowid desc limit 1000")]
-        if not records:
-            return
         with closing(review.read_db(review.CHAT)) as db:
+            local_ids = {r[0] for r in db.execute(
+                "select thread_id from orchestration_v2_projection_threads "
+                "where thread_id <> 'orla-main'")}
+            delegated_ok = {r[0] for r in db.execute("""
+                select t.thread_id
+                from orchestration_v2_projection_threads t
+                join projection_projects p on p.project_id=t.project_id
+                where t.thread_id like 'thread:delegated-task:%'
+                  and t.archived_at is null and t.deleted_at is null
+                  and p.archived_at is null and p.deleted_at is null
+                  and lower(coalesce(t.title,'')) not like '%[private]%'
+                  and not exists(
+                      select 1 from orchestration_v2_projection_messages m
+                      where m.thread_id=t.thread_id and lower(coalesce(m.payload_json,'')) like '%[private]%'
+                  )
+                  and not exists(
+                      select 1 from json_each(coalesce(t.payload_json,'{}'),'$.tags')
+                      where value='otis-infrastructure'
+                  )
+                  and not exists(
+                      select 1 from json_each(coalesce(p.sections_json,'[]')) s
+                      where json_extract(s.value,'$.id')=json_extract(t.payload_json,'$.sectionId')
+                        and json_extract(s.value,'$.name')='Otis work'
+                  )
+            """)}
+            for row in (*loops.values(), *decisions):
+                tid = (row.get('threadId') or '').strip()
+                if tid.startswith('thread:delegated-task:'):
+                    if tid in delegated_ok:
+                        row['delegatedSafe'] = True
+                    else:
+                        row['hasLocalThread'] = True
+                elif tid in local_ids or tid == 'otis-main' or tid.startswith('thread:subagent:'):
+                    row['hasLocalThread'] = True
+            if not path.is_file():
+                return
+            with closing(review.read_db(path)) as saved:
+                records = [r[0] for r in saved.execute(
+                    "select body from answers where length(body)<=16384 order by rowid desc limit 1000")]
+            if not records:
+                return
+            threaded = []
+            for raw in records:
+                try:
+                    parsed = json.loads(raw)
+                except ValueError:
+                    continue
+                if not isinstance(parsed, dict):
+                    continue
+                if (not parsed.get('threadId') and not parsed.get('projectId')
+                        and not parsed.get('sectionId') and not parsed.get('title')
+                        and isinstance(parsed.get('item'), str) and parsed['item'].startswith('connect:')):
+                    if not any('[private]' in str(parsed.get(k, '')).lower()
+                               for k in ('think', 'fix', 'changed', 'unchecked')):
+                        yield parsed
+                else:
+                    threaded.append(raw)
+            if not threaded:
+                return
             for body, title in db.execute("""
                 select a.value, t.title
                 from json_each(?) a join orchestration_v2_projection_threads t
@@ -132,7 +192,7 @@ def handoffs():
                   and lower(t.title) not like '%[private]%'
                   and lower(u.payload_json) not like '%[private]%'
                   and u.created_at<=json_extract(a.value,'$.savedAt')
-                """, ('['+','.join(records)+']',)):
+                """, ('['+','.join(threaded)+']',)):
                 answer = json.loads(body)
                 label = re.sub(r'^\\d{1,2}/\\d{1,2}(?:/\\d{2,4})?\\s+', '', title).strip()
                 if answer.get('title') and answer['title'].casefold()!=label.casefold():
@@ -141,7 +201,7 @@ def handoffs():
     except (sqlite3.Error, ValueError, OSError):
         return
 
-print(json.dumps(dict(loops=list(loops.values()), decisions=decisions, answers=list(handoffs()),
+print(json.dumps(dict(answers=list(handoffs()), loops=list(loops.values()), decisions=decisions,
                       resolved=['loop:'+key for key in resolved_keys])))
 `;
 
@@ -168,6 +228,8 @@ const rowSchema = Schema.Struct({
   at: optionalText,
   due: optionalText,
   threadId: optionalText,
+  hasLocalThread: Schema.optionalKey(Schema.Boolean),
+  delegatedSafe: Schema.optionalKey(Schema.Boolean),
   fix: optionalText,
   changes: optionalText,
   unchecked: optionalText,
@@ -215,12 +277,33 @@ function opaque(value: string) {
 }
 
 const isAnswer = Schema.is(TriageAnswer);
+const brokenDollar = /(?:^|[^\d,])(?:,\d{3})+(?:\.\d{2})?(?!\d|,\d{3})/;
+const hexHash = /\b(?=[0-9a-f]{7,}\b)(?=[0-9a-f]*[a-f])(?=[0-9a-f]*\d)[0-9a-f]{7,}\b/i;
+const nonThreadOwners = new Set([
+  "",
+  "orla",
+  "orla-main",
+  "christine",
+  "millie",
+  "wanda",
+  "tricia",
+  "micky",
+  "client contact",
+]);
+
+function allowsItemBound(row: typeof rowSchema.Type) {
+  if (row.hasLocalThread) return false;
+  const tid = (row.threadId ?? "").trim();
+  if (tid.startsWith("thread:delegated-task:")) return Boolean(row.delegatedSafe);
+  return nonThreadOwners.has(tid.toLowerCase());
+}
 
 function connectEntries(output: string) {
   const { loops, decisions, resolved, answers = [] } = decode(output);
   const covered = new Set(resolved);
   for (const decision of decisions) if (decision.loopId) covered.add(decision.loopId);
   const entries: TodayEntry[] = [];
+  const itemBoundEligible = new Set<string>();
   const prompts = new Set(decisions);
   for (const row of [...decisions, ...loops.filter((loop) => !covered.has(loop.id))]) {
     if (
@@ -249,11 +332,14 @@ function connectEntries(output: string) {
       !row.outcome &&
       loop.startsWith("loop:") &&
       decisions.filter((d) => d.loopId === loop).length <= 1;
+    const entryId = "connect:" + opaque(row.id);
+    const itemBoundAllowed = allowsItemBound(row);
+    if (itemBoundAllowed) itemBoundEligible.add(entryId);
     entries.push({
       ...emptyEntry,
-      id: "connect:" + opaque(row.id),
+      id: entryId,
       client: plain(row.client),
-      title: plain(row.title) || "Check this item in Connect",
+      title: plain(row.title) || "Review the client follow-up",
       status:
         reply &&
         !row.outcome &&
@@ -288,6 +374,7 @@ function connectEntries(output: string) {
         cadence: plain(row.cadence),
         revision: opaque(JSON.stringify([row.revision, at, reply])),
         threadId:
+          !itemBoundAllowed &&
           row.threadId &&
           /^[\w:-]+$/.test(row.threadId) &&
           !/^(?:T-[a-z0-9]{3,}|\d{9,})$|\b(?:private|token|password|secret)\b/i.test(row.threadId)
@@ -304,7 +391,12 @@ function connectEntries(output: string) {
   for (const record of answers) {
     if (!isAnswer(record) || !stamp(record.savedAt)) continue;
     const { threadId, projectId, sectionId, item, title } = record;
-    if (!threadId || !projectId || !sectionId || (!item && (title || record.revision))) continue;
+    const itemBound = Boolean(item && !threadId && !projectId && !sectionId && !title);
+    if (
+      !itemBound &&
+      (!threadId || !projectId || !sectionId || (!item && (title || record.revision)))
+    )
+      continue;
     if (item) {
       const target = entries.find((row) => row.id === item);
       if (
@@ -312,19 +404,33 @@ function connectEntries(output: string) {
         !record.revision ||
         target.triage.revision !== record.revision ||
         Date.parse(target.lastAt ?? "") > Date.parse(record.savedAt) ||
-        (title ? target.title !== title || !plain(title) : target.triage.threadId !== threadId)
+        (itemBound
+          ? !itemBoundEligible.has(item)
+          : title
+            ? target.title !== title || !plain(title)
+            : target.triage.threadId !== threadId)
       )
         continue;
     }
+    let rejected = false;
     const [think, fix, changed, unchecked] = [
       record.think,
       record.fix,
       record.changed,
       record.unchecked,
-    ].map((value) =>
-      value.length > 400 || /[\x60{}<>]|\b[\da-f]{7,}\b/i.test(value) ? "" : plain(value),
-    );
-    if (think && fix && changed && unchecked)
+    ].map((value) => {
+      if (!value.trim()) return "";
+      const cleaned =
+        value.length > 400 ||
+        /[\x60{}<>]/.test(value) ||
+        hexHash.test(value) ||
+        brokenDollar.test(value)
+          ? ""
+          : plain(value);
+      if (!cleaned) rejected = true;
+      return cleaned;
+    });
+    if (!rejected && (think || fix || changed || unchecked))
       triageAnswers.push({
         savedAt: record.savedAt,
         revision: record.revision,
@@ -333,10 +439,10 @@ function connectEntries(output: string) {
         sectionId,
         item,
         title,
-        think,
-        fix,
-        changed,
-        unchecked,
+        think: think ?? "",
+        fix: fix ?? "",
+        changed: changed ?? "",
+        unchecked: unchecked ?? "",
       });
   }
   return { entries, triageAnswers };

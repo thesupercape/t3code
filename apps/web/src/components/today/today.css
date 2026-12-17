@@ -988,3 +988,68 @@
     animation: none;
   }
 }
+
+.today-page .triage-heading {
+  min-height: 5rem;
+  padding: 0.75rem 1rem;
+  margin-bottom: 0.5rem;
+}
+.triage-heading .today-header-dragon {
+  height: 100%;
+  width: auto;
+}
+.triage-heading .today-heading-copy {
+  width: 78%;
+}
+.triage-heading h1 {
+  font-size: 2rem;
+}
+.triage-search {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  background: var(--today-paper);
+  padding-block: 0.35rem;
+}
+@media (max-width: 42rem) {
+  .today-scroll .today-page:has(.triage-heading) {
+    padding: 0.5rem;
+  }
+  .today-page .triage-heading {
+    padding: 0.4rem 0.65rem;
+    min-height: 0;
+  }
+  .triage-heading .today-heading-copy {
+    width: 100%;
+  }
+  .triage-heading .today-header-dragon,
+  .triage-heading::before {
+    display: none;
+  }
+  .triage-heading h1 {
+    font-size: 1.4rem;
+  }
+  .triage-heading .today-heading-copy > p {
+    font-size: 0.72rem;
+    margin-top: 0;
+  }
+  .triage-search [role="search"] {
+    gap: 0.25rem;
+    padding: 0;
+  }
+  .triage-search [role="search"] > div {
+    gap: 0.2rem;
+  }
+}
+@media (pointer: coarse), (max-width: 42rem) {
+  .triage-search :is(input, button, select),
+  [data-live-triage] :is(button, input, select) {
+    min-height: 44px;
+  }
+  [data-live-triage] input[type="checkbox"] {
+    width: 44px;
+    height: 44px;
+    clip-path: inset(0);
+    padding: 0;
+  }
+}
