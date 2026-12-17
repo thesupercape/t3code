@@ -8,7 +8,13 @@ import { TodaySnapshot, type TriageChange } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { readConnectTriage } from "./TodayConnect.ts";
 import { execute } from "./TodayT3.ts";
-import { syncHeldBackQueues, writeTriage } from "./TodayTriageWrite.ts";
+import {
+  StaleTriageWriteError,
+  TriageAlreadyHandledError,
+  syncHeldBackQueues,
+  writeTriage,
+  writeTriageWithMeta,
+} from "./TodayTriageWrite.ts";
 
 const decodeSnapshot = Schema.decodeSync(TodaySnapshot);
 const base = {
@@ -648,6 +654,73 @@ orla_loops.initialize(sqlite3.connect(root / "var/frontdesk.db"))
       status: "parked",
       decision: "not_needed",
     });
+
+    // Nudge asks the owner agent to draft a follow-up for Christine's approval without sending, and Undo reverses it cleanly.
+    db.prepare(
+      "update orla_loops set status='watching', owner='Client contact', summary='Triage: Waiting on Client until 2026-12-15\nWaiting on installment' where id='payroll'",
+    ).run();
+    const nudgeToken = await write({
+      action: "nudge",
+      keys: [await payrollKey()],
+      routeTo: "Millie",
+    });
+    expect(nudgeToken).toEqual(expect.any(String));
+    const nudgedRow = readRow("payroll")!;
+    expect(nudgedRow.summary).toContain("Triage nudge (");
+    expect(nudgedRow.summary).toContain("asked Millie to draft follow-up");
+    expect(nudgedRow.summary).toContain("do not send without approval");
+    const nudgeHandoffs = readByWorkKind("triage_answer_queue").filter((r) =>
+      String(r.title).includes("Draft follow-up"),
+    );
+    expect(nudgeHandoffs).toHaveLength(1);
+    expect(nudgeHandoffs[0]!.owner).toBe("Millie");
+    expect(await write({ action: "undo", token: nudgeToken! })).toBe("restored");
+    expect(readRow("payroll")!.summary).not.toContain("Triage nudge (");
+    expect(
+      readByWorkKind("triage_answer_queue").filter((r) =>
+        String(r.title).includes("Draft follow-up"),
+      ),
+    ).toHaveLength(0);
+
+    // Putting a returned Follow-up due item back into Waiting demotes the old Follow-up due line cleanly.
+    db.prepare(
+      "update orla_loops set status='ready_for_signoff', owner='Christine', action_owner='Tricia', summary='Triage: Follow-up due (was waiting on Client until 2026-12-15)\nOriginal summary' where id='payroll'",
+    ).run();
+    const rewaitToken = await write({
+      action: "wait",
+      keys: [await payrollKey()],
+      who: "Client",
+      date: "2099-12-25",
+    });
+    expect(rewaitToken).toEqual(expect.any(String));
+    const rewaitSummary = String(readRow("payroll")!.summary);
+    expect(rewaitSummary).toMatch(/^Triage: Waiting on Client until 2099-12-25\n/);
+    expect(rewaitSummary).toContain("Previous Triage: Follow-up due (");
+    expect(rewaitSummary).not.toMatch(/^Triage: Follow-up due \(/m);
+
+    // Stale key write throws StaleTriageWriteError (distinct from generic subprocess errors).
+    const staleKey = await payrollKey();
+    db.prepare("update orla_loops set updated_at='2026-12-17T04:00:00Z' where id='payroll'").run();
+    await expect(
+      write({ action: "nudge", keys: [staleKey], routeTo: "Millie" }),
+    ).rejects.toBeInstanceOf(StaleTriageWriteError);
+
+    // Updated action_owner on the row takes precedence over a stale routeTo, returns routedTo, and a second nudge is rejected as already_handled before duplicating proof or handoffs.
+    const nudgedMeta = await writeTriageWithMeta(
+      { action: "nudge", keys: [await payrollKey()], routeTo: "Millie" },
+      run,
+    );
+    expect(nudgedMeta?.routedTo).toBe("Tricia");
+    const proofAfterFirstNudge = String(readRow("payroll")!.proof_text);
+    await expect(
+      write({ action: "nudge", keys: [await payrollKey()], routeTo: "Millie" }),
+    ).rejects.toBeInstanceOf(TriageAlreadyHandledError);
+    expect(String(readRow("payroll")!.proof_text)).toBe(proofAfterFirstNudge);
+    const dedupedNudgeHandoffs = readByWorkKind("triage_answer_queue").filter((r) =>
+      String(r.title).includes("Draft follow-up"),
+    );
+    expect(dedupedNudgeHandoffs).toHaveLength(1);
+    expect(dedupedNudgeHandoffs[0]!.owner).toBe("Tricia");
   },
 );
 

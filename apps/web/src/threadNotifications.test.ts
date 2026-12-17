@@ -59,3 +59,29 @@ describe("playNotificationSound", () => {
     expect(audio.started).toBe(2);
   });
 });
+
+describe("setTriageNotificationBadge", () => {
+  it("composes triage Needs-you count with transient chat badge count on desktopBridge", async () => {
+    const setBadge = vi.fn(async () => undefined);
+    vi.stubGlobal("window", {
+      desktopBridge: {
+        getClientPlatform: () => "darwin",
+        setNotificationBadge: setBadge,
+      },
+    });
+    const notifications = await import("./threadNotifications");
+    notifications.setTriageNotificationBadge(6);
+    expect(setBadge).toHaveBeenLastCalledWith({ count: 6, persistentCount: 6, image: null });
+
+    notifications.setNotificationBadge(2);
+    expect(setBadge).toHaveBeenLastCalledWith({ count: 8, persistentCount: 6, image: null });
+
+    // Clearing transient chat notifications keeps the persistent triage count.
+    notifications.setNotificationBadge(0);
+    expect(setBadge).toHaveBeenLastCalledWith({ count: 6, persistentCount: 6, image: null });
+
+    // Clearing triage items drops both to 0.
+    notifications.setTriageNotificationBadge(0);
+    expect(setBadge).toHaveBeenLastCalledWith({ count: 0, persistentCount: 0, image: null });
+  });
+});

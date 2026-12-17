@@ -97,3 +97,121 @@ it.effect("validates IPC and clears on native focus, quit, and disposal", () =>
     expect(handlers.size).toBe(0);
   }),
 );
+
+it.effect("keeps persistent Needs-you triage badge across window focus and clears on quit", () =>
+  Effect.gen(function* () {
+    const handlers = new Map<string, DesktopIpc.DesktopIpcHandleListener>();
+    yield* Effect.scoped(
+      Effect.gen(function* () {
+        yield* installNotificationBadge();
+        const handler = handlers.get("desktop:set-notification-badge")!;
+        const event = { sender: { id: 1 } };
+
+        // Focused window still displays the persistent triage Needs-you count.
+        native.getFocusedWindow.mockReturnValue({});
+        yield* Effect.promise(() =>
+          Promise.resolve(handler(event, { count: 7, persistentCount: 7, image: null })),
+        );
+        expect(native.setBadgeCount).toHaveBeenLastCalledWith(7);
+
+        // Focusing again keeps the persistent triage count while clearing transient chat alerts.
+        native.listeners.get("browser-window-focus")!();
+        expect(native.setBadgeCount).toHaveBeenLastCalledWith(7);
+
+        // Unfocused window shows combined count (triage + transient chat).
+        native.getFocusedWindow.mockReturnValue(null);
+        yield* Effect.promise(() =>
+          Promise.resolve(handler(event, { count: 9, persistentCount: 7, image: null })),
+        );
+        expect(native.setBadgeCount).toHaveBeenLastCalledWith(9);
+
+        // Clearing persistent count to 0 clears the dock badge immediately.
+        native.getFocusedWindow.mockReturnValue({});
+        yield* Effect.promise(() =>
+          Promise.resolve(handler(event, { count: 0, persistentCount: 0, image: null })),
+        );
+        expect(native.setBadgeCount).toHaveBeenLastCalledWith(0);
+
+        // Quit always resets badge to 0 even when persistent count is active.
+        yield* Effect.promise(() =>
+          Promise.resolve(handler(event, { count: 4, persistentCount: 4, image: null })),
+        );
+        expect(native.setBadgeCount).toHaveBeenLastCalledWith(4);
+        native.listeners.get("before-quit")!();
+        expect(native.setBadgeCount).toHaveBeenLastCalledWith(0);
+      }),
+    ).pipe(
+      Effect.provideService(HostProcess.Platform, "darwin"),
+      Effect.provide([
+        ElectronApp.layer,
+        DesktopIpc.layerTest({
+          handle: (channel, handler) => {
+            handlers.set(channel, handler);
+          },
+          removeHandler: (channel) => {
+            handlers.delete(channel);
+          },
+          on: vi.fn(),
+          removeAllListeners: vi.fn(),
+        }),
+      ]),
+    );
+  }),
+);
+
+it.effect(
+  "preserves distinct persistentImage on win32 when focus clears transient chat count",
+  () =>
+    Effect.gen(function* () {
+      const handlers = new Map<string, DesktopIpc.DesktopIpcHandleListener>();
+      const combinedImg = "data:image/png;base64,QUFBQQ==";
+      const persistentImg = "data:image/png;base64,QkJCQg==";
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          yield* installNotificationBadge();
+          const handler = handlers.get("desktop:set-notification-badge")!;
+          const event = { sender: { id: 1 } };
+
+          native.getFocusedWindow.mockReturnValue(null);
+          yield* Effect.promise(() =>
+            Promise.resolve(
+              handler(event, {
+                count: 9,
+                persistentCount: 7,
+                image: combinedImg,
+                persistentImage: persistentImg,
+              }),
+            ),
+          );
+          expect(native.createFromDataURL).toHaveBeenLastCalledWith(combinedImg);
+          expect(native.setOverlayIcon).toHaveBeenLastCalledWith(
+            native.image,
+            "9 items needing attention",
+          );
+
+          native.getFocusedWindow.mockReturnValue({});
+          native.listeners.get("browser-window-focus")!();
+          expect(native.createFromDataURL).toHaveBeenLastCalledWith(persistentImg);
+          expect(native.setOverlayIcon).toHaveBeenLastCalledWith(
+            native.image,
+            "7 items needing attention",
+          );
+        }),
+      ).pipe(
+        Effect.provideService(HostProcess.Platform, "win32"),
+        Effect.provide([
+          ElectronApp.layer,
+          DesktopIpc.layerTest({
+            handle: (channel, handler) => {
+              handlers.set(channel, handler);
+            },
+            removeHandler: (channel) => {
+              handlers.delete(channel);
+            },
+            on: vi.fn(),
+            removeAllListeners: vi.fn(),
+          }),
+        ]),
+      );
+    }),
+);

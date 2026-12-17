@@ -1150,7 +1150,12 @@ export interface DesktopBridge {
   getPathForFile: (file: File) => string;
   getClientPlatform: () => string;
   restartAudioService?: () => Promise<boolean>;
-  setNotificationBadge: (badge: { count: number; image: string | null }) => Promise<void>;
+  setNotificationBadge: (badge: {
+    count: number;
+    image: string | null;
+    persistentCount?: number;
+    persistentImage?: string | null;
+  }) => Promise<void>;
   onNotificationBadgeClear: (listener: () => void) => () => void;
   onSystemResume: (listener: () => void) => () => void;
   onTrackpadScrollBegin: (listener: () => void) => () => void;

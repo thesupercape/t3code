@@ -2,7 +2,10 @@
 import * as NodeCrypto from "node:crypto";
 import { TriageAnswer, type TodayEntry, type TriageHeldBack } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
-import { emptyEntry, execute } from "./TodayT3.ts";
+import { centralDay, emptyEntry, execute } from "./TodayT3.ts";
+import { evaluateWaitingReturn } from "./TodayWaitingReturn.ts";
+import { applyTriageEnrichment, detectExternalBlocker } from "./TodayTriageEnrich.ts";
+export { detectExternalBlocker };
 
 // Use the same read-only projection and reviewed wording as /dragon-review/live-cards.
 // Review.page also includes private history and opens a writable database. Read just
@@ -163,6 +166,9 @@ for r in rows:
     m_ask = re.search(r'^Triage question \\(asked (Orla|Millie|Tricia|Wanda|Micky) at ([^)\\r\\n]+)\\):\\s*(.+)$', summary_text, re.M)
     matched_reply = _latest_matching_reply(summary_text, m_ask.group(1), m_ask.group(2)) if m_ask else ''
     m_ans = re.search(r'^Triage answer \\(([^)·\\r\\n]+?)(?:\\s*·\\s*sent to (Orla|Millie|Tricia|Wanda|Micky))?\\):\\s*(.+)$', summary_text, re.M)
+    m_nudge = re.search(r'^Triage nudge \\(([^)·\\r\\n]+?)\\s*·\\s*asked (Orla|Millie|Tricia|Wanda|Micky)[^)\\r\\n]*\\):', summary_text, re.M)
+    m_due_return = re.search(r'^Triage: Follow-up due \\(([^)\\r\\n]+)\\)', summary_text, re.M)
+    manual_return = bool(re.search(r'^Triage: Returned to Needs you \\([^)\\r\\n]+\\)', summary_text, re.M))
     title=r['title']
     # Only recover a single broken amount from a unique complete value on that record.
     broken=list(re.finditer(r'(?<!\\S)(?:,[0-9]{3})+(?:[.][0-9]{2})?(?![0-9]|[,.][0-9])',title))
@@ -187,6 +193,10 @@ for r in rows:
         answeredAt=m_ans.group(1).strip() if m_ans else '',
         answeredOwner=(m_ans.group(2) or acting_owner or 'Orla') if m_ans else '',
         answeredText=review.masked(m_ans.group(3).strip()) if m_ans else '',
+        nudgedAt=m_nudge.group(1).strip() if m_nudge else '',
+        nudgedOwner=m_nudge.group(2) if m_nudge else '',
+        followUpDueLabel=review.masked(m_due_return.group(1).strip()) if m_due_return else '',
+        manualReturn=manual_return,
         waitingOn=wait[1] if wait else '', remind=wait[2] if wait else '', id='loop:'+r['id'], client=r['client_name'] or r['client_code'], clientCode=r['client_code'],
         title=review.masked(title), actionTitle=review.masked(title), question=review.masked(r.get('decision_prompt') or ''),
         rawQuestion=r.get('decision_prompt') or '', rawTitle=title, rawSummary=summary_text,
@@ -391,6 +401,10 @@ const rowSchema = Schema.Struct({
   answeredAt: optionalText,
   answeredOwner: optionalText,
   answeredText: optionalText,
+  nudgedAt: optionalText,
+  nudgedOwner: optionalText,
+  followUpDueLabel: optionalText,
+  manualReturn: Schema.optionalKey(Schema.Boolean),
   waitingOn: optionalText,
   remind: optionalText,
   assignedElsewhere: Schema.optionalKey(Schema.Boolean),
@@ -735,8 +749,57 @@ function connectEntries(output: string) {
     const unchecked = plain(row.unchecked);
     const reply = stamp(row.replyAt);
     const at = stamp(row.at);
-    // A new reply is urgent, but only an actual decision belongs on Christine's list.
-    const assignedElsewhere = row.assignedElsewhere && !isPrompt && !row.outcome;
+    // oxlint-disable-next-line effecttsgo/global-date -- Compare due waiting items against today's Central calendar day.
+    const todayCentral = centralDay(Date.now());
+    const waitingEval =
+      !row.outcome && row.owner === "Client contact"
+        ? evaluateWaitingReturn(
+            {
+              id: row.id,
+              owner: row.owner,
+              status: "watching",
+              dueAt: row.due,
+              snoozeUntil: row.snoozedUntil,
+              title: row.rawTitle ?? row.title,
+              summary: row.rawSummary ?? "",
+              remind: row.remind,
+              waitingOn: row.waitingOn,
+            },
+            todayCentral,
+          )
+        : null;
+    const hasFutureWaitingReminder = Boolean(
+      row.owner === "Client contact" &&
+      row.remind &&
+      /^\d{4}-\d\d-\d\d$/.test(row.remind) &&
+      row.remind > todayCentral,
+    );
+    const waitingReturned = Boolean(
+      !row.outcome &&
+      !hasFutureWaitingReminder &&
+      (waitingEval?.shouldReturn || plain(row.followUpDueLabel)),
+    );
+    const waitingReturnReason = waitingEval?.shouldReturn
+      ? waitingEval.label
+      : plain(row.followUpDueLabel)
+        ? `Follow-up due (${plain(row.followUpDueLabel)})`
+        : "";
+    const blockedBy =
+      !row.outcome &&
+      !waitingReturned &&
+      !row.manualReturn &&
+      !reply &&
+      !row.assignedElsewhere &&
+      (row.owner === "Christine" || row.needs || isPrompt) &&
+      row.owner !== "Client contact"
+        ? detectExternalBlocker(plain(row.question), plain(row.title))
+        : "";
+    // A new reply or overdue waiting item returns to Christine's Needs-you lane.
+    // Items blocked on someone else belong in Waiting, labeled with who.
+    const assignedElsewhere =
+      row.assignedElsewhere && !isPrompt && !row.outcome && !waitingReturned;
+    const effectiveOwner = blockedBy ? "Client contact" : plain(row.owner);
+    const effectiveWaitingOn = blockedBy || plain(row.waitingOn);
     const loop = row.loopId || row.id;
     const singleLoopDecision = decisions.filter((d) => d.loopId === loop).length <= 1;
     const actionable =
@@ -748,7 +811,12 @@ function connectEntries(output: string) {
     const answerKey =
       actionable &&
       !assignedElsewhere &&
-      (isPrompt || row.needs || row.owner === "Christine" || Boolean(row.snoozedUntil))
+      !blockedBy &&
+      (isPrompt ||
+        row.needs ||
+        waitingReturned ||
+        row.owner === "Christine" ||
+        Boolean(row.snoozedUntil))
         ? loopVersionKey
         : !row.outcome && !row.readOnly && row.cardId && row.cardVersion
           ? "card:" + opaque(row.cardId) + "." + opaque(row.cardVersion)
@@ -767,9 +835,19 @@ function connectEntries(output: string) {
         !row.outcome &&
         (row.owner !== "Client contact" || Date.parse(reply) > Date.parse(at ?? ""))
           ? "Client replied"
-          : plain(row.status),
+          : blockedBy
+            ? `Waiting on ${blockedBy}`
+            : waitingReturned
+              ? "Follow-up due"
+              : plain(row.status),
       detail: plain(row.detail),
-      area: row.outcome ? "done" : !assignedElsewhere && (row.needs || reply) ? "needs" : "working",
+      area: row.outcome
+        ? "done"
+        : blockedBy
+          ? "working"
+          : !assignedElsewhere && (row.needs || waitingReturned || reply)
+            ? "needs"
+            : "working",
       nextAction: unchecked,
       nextAt: stamp(row.due),
       lastAt: at,
@@ -784,7 +862,7 @@ function connectEntries(output: string) {
         ...(safeChoices.length ? { choices: safeChoices } : {}),
         ...(plain(row.sourceLabel) ? { sourceLabel: plain(row.sourceLabel) } : {}),
         ...(stamp(row.sourceAt) ? { sourceAt: stamp(row.sourceAt)! } : {}),
-        owner: plain(row.owner),
+        owner: effectiveOwner,
         ...(plain(row.actingOwner) ? { actingOwner: plain(row.actingOwner) } : {}),
         ...(plain(row.yesEffect) ? { yesEffect: plain(row.yesEffect) } : {}),
         ...(plain(row.noEffect) ? { noEffect: plain(row.noEffect) } : {}),
@@ -796,8 +874,13 @@ function connectEntries(output: string) {
         ...(plain(row.answeredText) ? { answeredText: plain(row.answeredText) } : {}),
         ...(plain(row.answeredOwner) ? { answeredOwner: plain(row.answeredOwner) } : {}),
         ...(plain(row.answeredAt) ? { answeredAt: plain(row.answeredAt) } : {}),
-        waitingOn: plain(row.waitingOn),
+        waitingOn: effectiveWaitingOn,
+        ...(blockedBy ? { blockedBy } : {}),
         remind: plain(row.remind),
+        ...(waitingReturned ? { waitingReturned: true } : {}),
+        ...(waitingReturnReason ? { waitingReturnReason } : {}),
+        ...(plain(row.nudgedOwner) ? { nudgedOwner: plain(row.nudgedOwner) } : {}),
+        ...(plain(row.nudgedAt) ? { nudgedAt: plain(row.nudgedAt) } : {}),
         ...(row.outcome ? { outcome: row.outcome } : {}),
         ...(assignedElsewhere ? { assignedElsewhere: true } : {}),
         clientCode: plain(row.clientCode),
@@ -879,7 +962,20 @@ function connectEntries(output: string) {
   return { entries, triageAnswers, ...(heldBack.length ? { heldBack } : {}) };
 }
 
-export async function readConnectTriage(read = execute) {
+export async function readConnectTriage(
+  read = execute,
+  enrichmentOptions?: {
+    readonly enableBackgroundHaiku?: boolean;
+    readonly onCacheUpdated?: () => void;
+  },
+) {
   const output = await read("/usr/bin/python3", ["-I", "-B", "-c", projection], undefined, 30_000);
-  return { ...connectEntries(output), unavailable: [] };
+  const parsed = connectEntries(output);
+  const enriched = applyTriageEnrichment(parsed, enrichmentOptions);
+  return {
+    ...parsed,
+    entries: enriched.entries,
+    triageAnswers: enriched.triageAnswers,
+    unavailable: [],
+  };
 }

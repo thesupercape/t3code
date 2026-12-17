@@ -238,6 +238,14 @@ describe("Today rewards", () => {
       advanceTodayRewards(newNeed.state, done, { resolvedRequestIds }).reward?.messages,
     ).toEqual(["Waiting chat cleared!"]);
   });
+
+  it("never praises All caught up while Connect triage items still need Christine", () => {
+    const open = snapshot([waiting], { triageNeedsCount: 4 });
+    const done = snapshot([], { triageNeedsCount: 4 });
+    const result = transition(open, done, { resolvedRequestIds });
+    expect(result.reward?.messages).toEqual(["Waiting chat cleared!"]);
+    expect(result.reward?.messages).not.toContain("All caught up!");
+  });
 });
 
 describe("Today hatches", () => {

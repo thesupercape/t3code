@@ -7,6 +7,7 @@ import {
   isMavisLocalHostname,
   MAVIS_T3_ORIGIN,
   type TriageChange,
+  type TriageChangeOutcome,
   type TodayClient,
   type TodayCollection,
   type TodayPreferences,
@@ -36,13 +37,31 @@ import {
   type DragonWork,
 } from "./TodayDragonCollection.ts";
 import { readDragonDesk, type DragonReceipt } from "./TodayDragonWork.ts";
-import { syncHeldBackQueues, writeTriage } from "./TodayTriageWrite.ts";
+import {
+  StaleTriageWriteError,
+  TriageAlreadyHandledError,
+  TriageWriteLimitError,
+  syncHeldBackQueues,
+  writeTriage,
+  writeTriageWithMeta,
+} from "./TodayTriageWrite.ts";
 import { readConnectTriage } from "./TodayConnect.ts";
+import { applyTriageEnrichment } from "./TodayTriageEnrich.ts";
+import { resolveStaleTriageConflict } from "./TodayTriageConflict.ts";
+import {
+  markTriageItemActed,
+  recordTriageVisit,
+  syncTriageSightings,
+} from "./TodayTriageSightings.ts";
+import { promoteDueWaitingLoops } from "./TodayWaitingReturn.ts";
 import { readReview } from "./TodayReview.ts";
 import { centralDay, execute, readT3, todayQuery } from "./TodayT3.ts";
 
 const MILLIE = "https://millies-macbook-pro.taila26515.ts.net";
 const MIN_SOURCE_REFRESH_AGE_MS = 15_000;
+const isStaleTriageWriteError = Schema.is(StaleTriageWriteError);
+const isTriageAlreadyHandledError = Schema.is(TriageAlreadyHandledError);
+const isTriageWriteLimitError = Schema.is(TriageWriteLimitError);
 
 function wallClockNow(): number {
   // oxlint-disable-next-line effecttsgo/global-date -- Plain async source completions record wall-clock freshness outside an Effect fiber.
@@ -429,6 +448,15 @@ function buildComposedSnapshot(
       }
     }
 
+    let triageSightings = store.snapshot?.triageSightings;
+    if (mac === "Mavis" && liveHome && store.sources.connect.value !== null) {
+      try {
+        triageSightings = await syncTriageSightings(config.stateDir, entries, now);
+      } catch {
+        // Keep last good sightings on transient filesystem error.
+      }
+    }
+
     const snapshot: TodaySnapshot = {
       entries:
         anyPendingEntrySource && store.snapshot !== null && entries.length === 0
@@ -440,6 +468,7 @@ function buildComposedSnapshot(
         : {}),
       clients: mergedClients,
       ...(triageAnswers ? { triageAnswers } : {}),
+      ...(triageSightings ? { triageSightings } : {}),
       ...(heldBack?.length ? { heldBack } : {}),
       ...(preferences ? { preferences } : {}),
       ...(collection ? { collection } : {}),
@@ -522,6 +551,27 @@ function launchSource<T>(
   return true;
 }
 
+async function readConnectWithWaitingReturn(onEnriched?: () => void) {
+  try {
+    const result = await promoteDueWaitingLoops();
+    if (result.skipped.length > 0) {
+      Effect.runSync(
+        Effect.logWarning(
+          `[Today] Waiting return skipped ${result.skipped.length} item(s): ${result.skipped.map((s) => `${s.id} (${s.reason})`).join(", ")}`,
+        ),
+      );
+    }
+  } catch (error) {
+    Effect.runSync(
+      Effect.logWarning("[Today] Waiting return check failed; continuing read", error),
+    );
+  }
+  return readConnectTriage(undefined, {
+    enableBackgroundHaiku: true,
+    ...(onEnriched ? { onCacheUpdated: onEnriched } : {}),
+  });
+}
+
 function triggerRefresh(
   store: TodayHomeStore,
   config: TodayConfig,
@@ -551,16 +601,20 @@ function triggerRefresh(
       launchSource(store, config, mac, "background", store.sources.background, now, force, () =>
         readBackground(),
       ) || startedAny;
+    const onEnriched = () => {
+      const current = store.sources.connect.value;
+      if (!current) return;
+      const refreshed = applyTriageEnrichment(current);
+      store.sources.connect.value = {
+        ...current,
+        entries: refreshed.entries,
+        triageAnswers: refreshed.triageAnswers,
+      };
+      scheduleCompose(store, config, mac);
+    };
     startedAny =
-      launchSource(
-        store,
-        config,
-        mac,
-        "connect",
-        store.sources.connect,
-        now,
-        force,
-        readConnectTriage,
+      launchSource(store, config, mac, "connect", store.sources.connect, now, force, () =>
+        readConnectWithWaitingReturn(onEnriched),
       ) || startedAny;
     startedAny =
       launchSource(store, config, mac, "review", store.sources.review, now, force, () =>
@@ -623,53 +677,181 @@ export const startTodayWarmup = Effect.fn("Today.startWarmup")(function* (config
   yield* Effect.forkScoped(warmOnce.pipe(Effect.repeat(EffectSchedule.spaced("45 seconds"))));
 });
 
+export function markTodayTriageSeen(
+  config: TodayConfig,
+  session: AuthenticatedSession,
+  itemIds: readonly string[],
+) {
+  return Effect.promise(async () => {
+    if (!todayUser(session) || todayMachine() !== "Mavis" || !isLiveHome(config)) return false;
+    if (!itemIds.length || itemIds.length > 500) return false;
+    try {
+      return await recordTriageVisit(config.stateDir, itemIds, wallClockNow());
+    } catch {
+      return false;
+    }
+  });
+}
+
 export function changeTodayTriage(
   config: TodayConfig,
   session: AuthenticatedSession,
   change: TriageChange,
 ) {
-  return Effect.promise(async () => {
+  return Effect.promise(async (): Promise<TriageChangeOutcome | null> => {
     if (!todayUser(session) || todayMachine() !== "Mavis" || !isLiveHome(config)) return null;
     const store = getStore(config.dbPath, wallClockNow());
     const slot = store.sources.connect;
-    if (change.action !== "undo") {
-      const answerOnly =
-        change.action === "answer" ||
-        change.action === "defer" ||
-        change.action === "ask" ||
-        change.action === "unsnooze";
-      const keyOf = (row: TodaySnapshot["entries"][number]) =>
-        answerOnly ? row.triage?.answerKey : row.triage?.actionKey;
-      const current = new Set(slot.value?.entries.map(keyOf));
-      if (
-        slot.failed ||
-        !slot.at ||
-        !change.keys.length ||
-        change.keys.length > 250 ||
-        change.keys.some((k) => !current.has(k))
-      )
-        return null;
-    }
-    try {
-      if (change.action !== "undo") {
-        // A reply can change outside the loop database without advancing updated_at.
-        // Re-read the visible decision and reply before the writer locks the loop version.
-        const answerOnly =
-          change.action === "answer" ||
-          change.action === "defer" ||
-          change.action === "ask" ||
-          change.action === "unsnooze";
-        const fresh = await readConnectTriage();
-        const allowed = new Set(
-          fresh.entries.map((entry) =>
-            answerOnly ? entry.triage?.answerKey : entry.triage?.actionKey,
-          ),
+    const answerOnly =
+      change.action === "answer" ||
+      change.action === "defer" ||
+      change.action === "ask" ||
+      change.action === "unsnooze";
+    const keyOf = (row: TodaySnapshot["entries"][number]) =>
+      answerOnly ? row.triage?.answerKey : row.triage?.actionKey;
+
+    if (change.action === "undo") {
+      try {
+        const token = await writeTriage(change);
+        return token
+          ? { status: "ok", token }
+          : {
+              status: "unavailable",
+              message: "That undo is no longer available. Your list has been refreshed.",
+            };
+      } catch {
+        return {
+          status: "unavailable",
+          message: "Couldn't undo that change. Your list has been refreshed.",
+        };
+      } finally {
+        slot.generation = (slot.generation ?? 0) + 1;
+        launchSource(
+          store,
+          config,
+          "Mavis",
+          "connect",
+          slot,
+          wallClockNow(),
+          true,
+          readConnectWithWaitingReturn,
         );
-        if (change.keys.some((key) => !allowed.has(key))) return null;
       }
-      return await writeTriage(change);
+    }
+
+    if (!change.keys.length || change.keys.length > 250) {
+      return {
+        status: "unavailable",
+        message: "Nothing selected to update. Your list has been refreshed.",
+      };
+    }
+
+    let activeKeys: readonly string[] = change.keys;
+    let activeRouteTo: string | undefined =
+      change.action === "answer" || change.action === "ask" || change.action === "nudge"
+        ? change.routeTo
+        : undefined;
+    const canAutoRetry = change.keys.length === 1 && Boolean(change.itemId);
+
+    try {
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const fresh = await readConnectTriage();
+        slot.value = fresh;
+        slot.failed = false;
+        slot.at = wallClockNow();
+        const allowed = new Set(fresh.entries.map(keyOf).filter(Boolean));
+        const keysStillCurrent = activeKeys.every((key) => allowed.has(key));
+
+        if (!keysStillCurrent) {
+          scheduleCompose(store, config, "Mavis");
+          if (!canAutoRetry) {
+            return {
+              status: "unavailable",
+              message:
+                "One or more items changed while you were looking. Your list has been refreshed.",
+            };
+          }
+          const freshEntry = fresh.entries.find((entry) => entry.id === change.itemId);
+          const conflict = resolveStaleTriageConflict({
+            action: change.action,
+            expectedQuestion: change.expectedQuestion,
+            expectedDue: change.expectedDue,
+            expectedOwner: change.expectedOwner,
+            freshEntry,
+          });
+          if (conflict.resolution === "question_changed") {
+            return {
+              status: "question_changed",
+              itemId: change.itemId!,
+              previousQuestion: conflict.previousQuestion,
+              currentQuestion: conflict.currentQuestion,
+              changedSummary: conflict.changedSummary,
+              freshKey: conflict.freshKey,
+            };
+          }
+          if (conflict.resolution === "already_handled") {
+            return { status: "already_handled", message: conflict.message };
+          }
+          if (conflict.resolution === "unavailable") {
+            return { status: "unavailable", message: conflict.message };
+          }
+          activeKeys = [conflict.freshKey];
+          if (conflict.freshOwner) {
+            activeRouteTo = conflict.freshOwner;
+          }
+        }
+
+        const attemptChange: Exclude<TriageChange, { action: "undo" }> =
+          change.action === "answer" || change.action === "ask" || change.action === "nudge"
+            ? {
+                ...change,
+                keys: activeKeys,
+                ...(activeRouteTo ? { routeTo: activeRouteTo } : {}),
+              }
+            : activeKeys === change.keys
+              ? change
+              : { ...change, keys: activeKeys };
+
+        try {
+          const written = await writeTriageWithMeta(attemptChange);
+          if (written) {
+            if (change.itemId) {
+              void markTriageItemActed(config.stateDir, change.itemId, wallClockNow()).catch(
+                () => {},
+              );
+            }
+            return {
+              status: "ok",
+              token: written.token,
+              ...(written.routedTo ? { routedTo: written.routedTo } : {}),
+            };
+          }
+        } catch (error) {
+          if (isTriageAlreadyHandledError(error)) {
+            return { status: "already_handled", message: error.message };
+          }
+          if (isTriageWriteLimitError(error)) {
+            return { status: "unavailable", message: error.message };
+          }
+          if (isStaleTriageWriteError(error) && canAutoRetry && attempt === 0) {
+            continue;
+          }
+          return {
+            status: "unavailable",
+            message: "Couldn't save that change yet. Your list has been refreshed. Try again here.",
+          };
+        }
+      }
+      return {
+        status: "unavailable",
+        message:
+          "This item changed while you were saving. Your list has been refreshed. Try again here.",
+      };
     } catch {
-      return null;
+      return {
+        status: "unavailable",
+        message: "Couldn't save that change yet. Your list has been refreshed. Try again here.",
+      };
     } finally {
       // Invalidate an older projection even if the edit arrived during its read.
       slot.generation = (slot.generation ?? 0) + 1;
@@ -681,7 +863,7 @@ export function changeTodayTriage(
         slot,
         wallClockNow(),
         true,
-        readConnectTriage,
+        readConnectWithWaitingReturn,
       );
     }
   });

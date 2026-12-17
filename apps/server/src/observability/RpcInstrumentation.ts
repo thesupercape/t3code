@@ -299,6 +299,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.subscribeDeviceState]: "device",
   [WS_METHODS.todayOpenReview]: "server",
   [WS_METHODS.todayChangeTriage]: "server",
+  [WS_METHODS.todayMarkTriageSeen]: "server",
   [WS_METHODS.todaySetPreferences]: "server",
   [WS_METHODS.todayClientDirectory]: "server",
   [WS_METHODS.todayView]: "server",

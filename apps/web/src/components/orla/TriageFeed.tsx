@@ -4,7 +4,7 @@ import {
   DEFAULT_SERVER_SETTINGS,
   ORLA_THREAD_ID,
 } from "@t3tools/contracts";
-import { useNavigate } from "@tanstack/react-router";
+import { useNavigate, useRouter } from "@tanstack/react-router";
 import { useEnvironments, usePrimaryEnvironmentId } from "../../state/environments";
 import { useEnvironmentsWithScope } from "../../state/session";
 import { threadEnvironment } from "../../state/threads";
@@ -16,6 +16,7 @@ import { Button } from "../ui/button";
 import { OrlaToggle } from "./OrlaDockControls";
 import { OrlaTriageCard } from "./OrlaTriageCard";
 import { liveTriageBoard, type Section } from "./liveTriage";
+import { setTriageRouterValue } from "./triageView";
 
 export function TriageFeed({
   feed,
@@ -73,7 +74,7 @@ export function TriageFeed({
       )}
       {stale && (
         <p role="status" className="mb-2 text-xs text-warning-foreground">
-          Some review items could not be refreshed. Check Connect before acting.
+          Some items could not be refreshed yet. We will retry automatically.
         </p>
       )}
       {!(empty && (stale || feed.loading)) && (
@@ -90,6 +91,7 @@ export function TriageFeed({
             project,
             visits,
             answers: primary ? progress?.triageAnswers : undefined,
+            triageSightings: primary ? progress?.triageSightings : undefined,
             heldBack: primary ? progress?.heldBack : undefined,
             threads,
             writable,
@@ -99,6 +101,7 @@ export function TriageFeed({
             settings: environment?.serverConfig?.settings ?? DEFAULT_SERVER_SETTINGS,
             openReview: feed.openReview,
             changeTriage: feed.changeTriage,
+            markTriageSeen: feed.markTriageSeen,
           }}
         />
       )}
@@ -108,12 +111,19 @@ export function TriageFeed({
 
 export function SectionTriageRail({ section, name }: { section: Section; name: string }) {
   const navigate = useNavigate();
+  const router = useRouter();
   const feed = useTodayFeed();
   return (
     <section aria-label={"Section triage · " + name} className="min-w-0 text-foreground">
       <div className="sticky top-0 z-10 grid gap-1 border-b bg-background px-2 py-2">
         <div className="flex flex-wrap items-center justify-between gap-1">
-          <Button size="sm" onClick={() => void navigate({ to: "/" })}>
+          <Button
+            size="sm"
+            onClick={() => {
+              setTriageRouterValue(router, "today:show", false);
+              void navigate({ to: "/" });
+            }}
+          >
             ← Back to Triage
           </Button>
           <OrlaToggle />
@@ -130,10 +140,17 @@ export function SectionTriageRail({ section, name }: { section: Section; name: s
 export function OrlaTriageRail() {
   const feed = useTodayFeed();
   const navigate = useNavigate();
+  const router = useRouter();
   return (
     <div className="max-h-[45%] min-h-24 shrink-0 overflow-y-auto border-b px-2 pb-2">
       <div className="sticky top-0 z-10 grid bg-background py-2">
-        <Button size="sm" onClick={() => void navigate({ to: "/" })}>
+        <Button
+          size="sm"
+          onClick={() => {
+            setTriageRouterValue(router, "today:show", false);
+            void navigate({ to: "/" });
+          }}
+        >
           Open Full Triage
         </Button>
       </div>

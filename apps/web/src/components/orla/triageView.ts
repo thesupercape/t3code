@@ -8,6 +8,12 @@ const anchors = new WeakMap<object, Map<string, { id: string; offset: number }>>
 const positions = new WeakMap<object, Map<string, number>>();
 const values = new WeakMap<object, Map<string, unknown>>();
 
+export function setTriageRouterValue<T>(router: object, key: string, value: T) {
+  const map = values.get(router) ?? new Map();
+  values.set(router, map);
+  map.set(key, value);
+}
+
 export function useTriageValue<T>(key: string, initial: T) {
   const router = useRouter();
   const read = () => (values.get(router)?.get(key) as T | undefined) ?? initial;
