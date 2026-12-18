@@ -11,6 +11,7 @@ import {
   NodeId,
   ORCHESTRATOR_MCP_RUNNING_TASK_NEXT,
   type OrchestratorMcpCapabilitiesResult,
+  type OrchestratorMcpThreadListResult,
   type Project,
   OrchestratorMcpTarget,
   type OrchestrationV2ThreadShell,
@@ -2446,9 +2447,9 @@ describe("OrchestratorMcpService provider resolution", () => {
 
   // docs/user/multi-repo-projects.md: each repository starts from the thread's base branch
   // where it has one, so the child's launch has to carry the parent's branch, not only its commit.
-  it.live(
-    "names the parent's branch as a worktree child's base so other repositories can match it",
-    () =>
+  it.live.each([false, true])(
+    "names the parent's branch and passes nested repositories for a worktree child (nested %s)",
+    (hasNested) =>
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         const git = yield* GitVcsDriver.GitVcsDriver;
@@ -2465,6 +2466,10 @@ describe("OrchestratorMcpService provider resolution", () => {
         ]) {
           yield* git.execute({ operation: "delegate-base-test", cwd: workspaceRoot, args });
         }
+        const repositories = Array.from({ length: 9 }, (_, i) => ({
+          path: `${workspaceRoot}/nested${i + 1}`,
+        }));
+        const nested = Effect.succeed(hasNested ? repositories : undefined);
         const commands: Array<unknown> = [];
         const task = {
           id: taskId,
@@ -2518,6 +2523,7 @@ describe("OrchestratorMcpService provider resolution", () => {
           Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
           Layer.mock(ThreadLaunchService.ThreadLaunchService)({
             isNonGitProject: () => Effect.succeed(false),
+            childWorktreeRepositories: () => nested,
           }),
           Layer.succeed(GitVcsDriver.GitVcsDriver, git),
         );
@@ -2531,6 +2537,9 @@ describe("OrchestratorMcpService provider resolution", () => {
           });
           const workspaceStrategy = (commands[0] as { workspaceStrategy?: unknown })
             .workspaceStrategy;
+          if (hasNested) {
+            assert.deepInclude(workspaceStrategy, { repositories, discoveredOptional: true });
+          }
           assert.include(
             JSON.stringify(workspaceStrategy),
             "release",
@@ -4766,6 +4775,87 @@ describe("OrchestratorMcpService thread list", () => {
       assert.deepStrictEqual(shellRequests, [[ThreadId.make("thread:a-snoozed")]]);
     }).pipe(Effect.provide(service)),
   );
+
+  it.effect("keeps a page within the result budget and resumes at the thread left out", () => {
+    // One page by `limit`, so only the size cap can split it.
+    const threads = Array.from({ length: 100 }, (_, index) =>
+      shell(`thread:paged-${index}`, "project:paged", false),
+    );
+    // The first thread has no shell, so the cursor runs one ahead of the rows listed.
+    const withShells = threads.slice(1);
+    const paged = layerOrchestratorService.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          NodeServices.layer,
+          NodeCrypto.layer,
+          Layer.mock(ThreadManagementService.ThreadManagementService)({
+            listProjectThreads: (input) =>
+              Effect.succeed(
+                threads.filter(
+                  (thread) =>
+                    (input.projectId === undefined || thread.projectId === input.projectId) &&
+                    (!input.liveCandidatesOnly || isLiveSubagentShell(thread)),
+                ),
+              ),
+            getShellSnapshot: (options) => {
+              const threadIds = options?.threadIds ?? threads.map((thread) => thread.id);
+              shellRequests.push(threadIds);
+              return Effect.succeed({
+                threads: withShells.filter((thread) => threadIds.includes(thread.id)),
+              } as never);
+            },
+          }),
+          ServerSettings.layerTest(),
+          Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
+          Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({
+            list: () => Effect.succeed([]),
+          }),
+          Layer.mock(ProjectService.ProjectService)({
+            getById: (id) =>
+              threads.some((thread) => thread.projectId === id)
+                ? Effect.succeedSome({
+                    id,
+                    title: id,
+                    workspaceRoot: `/projects/${id}`,
+                    defaultModelSelection: null,
+                    scripts: [],
+                    createdAt: "2026-10-18T00:00:00.000Z",
+                    updatedAt: "2026-10-18T00:00:00.000Z",
+                    deletedAt: null,
+                  })
+                : Effect.succeedNone,
+          }),
+          Layer.mock(SecretRequests.SecretRequests)({}),
+          Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+          Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+        ),
+      ),
+    );
+
+    return Effect.gen(function* () {
+      const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
+      const listed: Array<ThreadId> = [];
+      let pages = 0;
+      let cursor: number | null = 0;
+      while (cursor !== null) {
+        const page: OrchestratorMcpThreadListResult = yield* mcp.listThreads(client, {
+          allProjects: true,
+          limit: 100,
+          cursor,
+        });
+        // Claude Code saves MCP results over ~25k tokens to a file instead of showing them.
+        assert.isAtMost(Buffer.byteLength(JSON.stringify(page), "utf8"), 30_000);
+        listed.push(...page.threads.map((thread) => thread.threadId));
+        pages += 1;
+        cursor = page.nextCursor;
+      }
+      assert.isAbove(pages, 1);
+      assert.deepStrictEqual(
+        listed,
+        withShells.map((thread) => thread.id),
+      );
+    }).pipe(Effect.provide(paged));
+  });
 });
 
 describe("OrchestratorMcpService thread stop", () => {

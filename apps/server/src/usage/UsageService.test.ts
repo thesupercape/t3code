@@ -19,6 +19,7 @@ import {
   UsageReport as UsageReportSchema,
   ProviderDriverKind,
   ProviderInstanceId,
+  type ProviderInstanceConfig,
   type UsageReportInput,
   type UsageSummary,
   type UsageSummaryInput,
@@ -32,6 +33,10 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Scheduler from "effect/Scheduler";
 import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
+import * as Statement from "effect/sql/Statement";
+import * as Sqlite from "../persistence/Sqlite.ts";
+import * as Tracer from "effect/Tracer";
 import * as TestClock from "effect/testing/TestClock";
 import { HttpClient, HttpClientResponse } from "effect/http";
 
@@ -102,6 +107,15 @@ function codexTranscript(sessionId: string, outputTokens: number, turnId?: strin
   ].join("\n");
 }
 
+const COPY_RATES = {
+  "claude-fable-5": {
+    input_cost_per_token: 1e-5,
+    output_cost_per_token: 5e-5,
+    cache_read_input_token_cost: 1e-6,
+    cache_creation_input_token_cost: 1.25e-5,
+  },
+};
+
 const WINDOW: UsageSummaryInput = {
   timeZone: "UTC",
   sinceDay: UsageDay.make("2026-07-31"),
@@ -145,6 +159,7 @@ const serviceLayers = (input: {
   readonly neverRates?: boolean;
   /** Defaults to an unavailable price document. */
   readonly ratesDocument?: unknown;
+  readonly ratesResponse?: () => Response;
 }) =>
   ServerConfig.layerTest(process.cwd(), input.configBaseDir ?? { prefix: input.prefix }).pipe(
     Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
@@ -178,7 +193,10 @@ const serviceLayers = (input: {
         HttpClient.make((request) =>
           Effect.sync(() => {
             input.onRatesFetch?.();
-            return HttpClientResponse.fromWeb(request, Response.json(input.ratesDocument ?? {}));
+            return HttpClientResponse.fromWeb(
+              request,
+              input.ratesResponse?.() ?? Response.json(input.ratesDocument ?? {}),
+            );
           }).pipe(
             Effect.filterOrElse(
               () => input.neverRates !== true,
@@ -196,6 +214,152 @@ const serviceLayers = (input: {
 function totalOutputTokens(summary: { buckets: readonly { totals: { outputTokens: number } }[] }) {
   return summary.buckets.reduce((sum, bucket) => sum + bucket.totals.outputTokens, 0);
 }
+
+const encodeUnknownJsonString = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
+const seedCodexHistory = (input: {
+  id: string;
+  sessionId?: string;
+  options?: readonly { id: string; value: string | boolean }[];
+}) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const { id } = input;
+    const selection = {
+      instanceId: "codex",
+      model: "gpt-6-astra",
+      options: input.options ?? [{ id: "serviceTier", value: "priority" }],
+    };
+    const run = {
+      id: `run-${id}`,
+      activeAttemptId: `attempt-${id}`,
+      status: "running",
+      modelSelection: selection,
+    };
+    yield* sql`INSERT INTO orchestration_v2_projection_run_attempts ${sql.insert({
+      attempt_id: run.activeAttemptId,
+      thread_id: `thread-${id}`,
+      run_id: run.id,
+      attempt_ordinal: 1,
+      root_node_id: `node-${id}`,
+      provider: "codex",
+      provider_thread_id: `provider-thread-${id}`,
+      provider_turn_id: `turn-${id}`,
+      status: "completed",
+      payload_json: encodeUnknownJsonString({ nativeThreadId: input.sessionId ?? "session" }),
+    })}`;
+    yield* sql`INSERT INTO orchestration_v2_projection_provider_turns ${sql.insert({
+      provider_turn_id: `turn-${id}`,
+      thread_id: `thread-${id}`,
+      provider_thread_id: `provider-thread-${id}`,
+      node_id: `node-${id}`,
+      run_attempt_id: run.activeAttemptId,
+      ordinal: 1,
+      status: "completed",
+      payload_json: encodeUnknownJsonString({
+        nativeTurnRef: { driver: "codex", nativeId: id, strength: "strong" },
+      }),
+    })}`;
+    const changedSelection = {
+      ...selection,
+      options: [{ id: "serviceTier", value: "ultrafast" }],
+    };
+    // These selections disagree so reading the current projection or the wrong event is visible.
+    yield* sql`INSERT INTO orchestration_v2_projection_runs ${sql.insert({
+      run_id: run.id,
+      thread_id: `thread-${id}`,
+      ordinal: 1,
+      provider: "codex",
+      provider_thread_id: `provider-thread-${id}`,
+      status: "completed",
+      requested_at: "2026-08-01T10:00:00Z",
+      payload_json: encodeUnknownJsonString({
+        ...run,
+        status: "completed",
+        modelSelection: { ...selection, options: [] },
+      }),
+    })}`;
+    for (const [index, payload] of [
+      { ...run, activeAttemptId: "earlier-attempt", modelSelection: changedSelection },
+      { ...run, status: "queued", modelSelection: changedSelection },
+      run,
+      { ...run, modelSelection: changedSelection },
+    ].entries()) {
+      yield* sql`INSERT INTO orchestration_events ${sql.insert({
+        event_id: `event-${id}-${index}`,
+        aggregate_kind: "thread",
+        stream_id: `thread-${id}`,
+        stream_version: index + 1,
+        event_type: "run.updated",
+        occurred_at: "2026-08-01T10:00:00Z",
+        actor_kind: "system",
+        metadata_json: "{}",
+        application_event_version: 2,
+        payload_json: encodeUnknownJsonString(payload),
+      })}`;
+    }
+  });
+
+describe("Codex usage history", () => {
+  const historyLayer = CodexUsageHistory.layer.pipe(Layer.provideMerge(Sqlite.layerMemory));
+  const request = (nativeTurnId: string) => ({
+    sessionId: "session",
+    nativeTurnId,
+    model: "gpt-6-astra",
+  });
+
+  it.effect("resolves a batch from each attempt's first running selection", () =>
+    Effect.gen(function* () {
+      yield* seedCodexHistory({ id: "fast" });
+      yield* seedCodexHistory({
+        id: "ultrafast",
+        options: [{ id: "serviceTier", value: "ultrafast" }],
+      });
+      yield* seedCodexHistory({ id: "legacy-option", options: [{ id: "fastMode", value: true }] });
+      yield* seedCodexHistory({ id: "standard", options: [] });
+      yield* seedCodexHistory({ id: "missing-first" });
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`
+        UPDATE orchestration_events
+        SET payload_json = json_remove(payload_json, '$.modelSelection')
+        WHERE event_id = 'event-missing-first-2'
+      `;
+      const requests = [
+        "fast",
+        "ultrafast",
+        "legacy-option",
+        "standard",
+        "fast",
+        "missing-first",
+      ].map(request);
+      const history = yield* CodexUsageHistory.CodexUsageHistory;
+      const statements: Array<readonly [string, ReadonlyArray<unknown>]> = [];
+      const resolved = yield* history.resolve(requests).pipe(
+        Effect.provideService(Statement.CurrentTransformer, (statement) => {
+          statements.push(statement.compile());
+          return Effect.succeed(statement);
+        }),
+      );
+      assert.strictEqual(resolved.size, requests.length - 1);
+      assert.deepStrictEqual(
+        requests.map((item) => resolved.get(item)),
+        ["fast", "ultrafast", "fast", "standard", "fast", undefined],
+      );
+      assert.strictEqual(statements.length, 1);
+      const [query, params] = statements[0]!;
+      const plan = (yield* sql.unsafe<{ readonly detail: string }>(
+        `EXPLAIN QUERY PLAN ${query}`,
+        params,
+      ))
+        .map((row) => row.detail)
+        .join("\n");
+      assert.notInclude(plan, "CORRELATED SCALAR SUBQUERY");
+      assert.match(
+        plan,
+        /SEARCH event USING INDEX orchestration_events_v2_run_updated_idx \(stream_id=\?\)/,
+      );
+    }).pipe(Effect.provide(historyLayer)),
+  );
+});
 
 describe("UsageService", () => {
   it.live.each([false, true])(
@@ -759,6 +923,240 @@ describe("UsageService", () => {
       );
       assert.match(first.pricing.revision ?? "", /^[a-f0-9]{64}$/);
     }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "asks without waiting on remote pricing when nothing is allowed, then prices once allowed",
+    () =>
+      Effect.gen(function* () {
+        const { transcript, home } = yield* setup;
+        yield* Effect.promise(() => NodeFSP.writeFile(transcript, claudeLine(1, 5)));
+        const claude = {
+          driver: ProviderDriverKind.make("claudeAgent"),
+          config: { homePath: NodePath.join(home, "claude") },
+          enabled: true,
+        };
+        const disabledAllowed = {
+          driver: ProviderDriverKind.make("codex"),
+          enabled: false,
+          usageAccess: "allowed" as const,
+        };
+        const provisional = { ...WINDOW, provisional: true };
+        const ratePayload = () =>
+          Response.json({
+            "claude-fable-5": { input_cost_per_token: 1e-5, output_cost_per_token: 5e-5 },
+          });
+
+        let coldFetches = 0;
+        yield* Effect.gen(function* () {
+          const settingsService = yield* ServerSettings.ServerSettingsService;
+          const setInstances = (providerInstances: Record<string, ProviderInstanceConfig>) =>
+            settingsService.updateSettings({ providerInstances });
+          yield* setInstances({
+            [ProviderInstanceId.make("claudeAgent")]: claude,
+            [ProviderInstanceId.make("codex")]: disabledAllowed,
+          });
+          const service = yield* UsageService.make;
+          const asked = yield* service.readSummary(provisional);
+          assert.deepStrictEqual(asked.buckets, []);
+          assert.strictEqual(asked.pricing.status, "unavailable");
+          assert.isTrue(
+            asked.accessRequests?.some((request) => request.instanceId === "claudeAgent"),
+          );
+          assert.strictEqual(coldFetches, 0);
+
+          yield* setInstances({
+            [ProviderInstanceId.make("claudeAgent")]: { ...claude, usageAccess: "allowed" },
+            [ProviderInstanceId.make("codex")]: disabledAllowed,
+          });
+          const priced = yield* service.readSummary(provisional);
+          assert.strictEqual(coldFetches, 1);
+          assert.strictEqual(priced.pricing.status, "fresh");
+          assert.closeTo(priced.buckets[0]?.costUsd ?? -1, 0.00035, 1e-12);
+          assert.deepStrictEqual(priced.buckets, (yield* service.readSummary(WINDOW)).buckets);
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(
+            serviceLayers({
+              prefix: "usage-service-ungranted-pricing",
+              home,
+              settings: { providerInstances: {} },
+              ratesResponse: () => {
+                coldFetches += 1;
+                return ratePayload();
+              },
+            }),
+          ),
+        );
+      }),
+  );
+  it.effect(
+    "parses each cold transcript once across overlapping windows and keeps the settled summary cached",
+    () =>
+      Effect.gen(function* () {
+        const { transcript, settings, home } = yield* setup;
+        const paths = Array.from({ length: 12 }, (_, i) =>
+          NodePath.join(NodePath.dirname(transcript), `session-${i}.jsonl`),
+        );
+        yield* Effect.forEach(paths, (file, i) =>
+          Effect.promise(() =>
+            NodeFSP.writeFile(file, claudeLine(i, i + 1, "claude-fable-5", `session-${i % 5}`)),
+          ),
+        );
+        const windows = ["2026-07-01", "2026-07-20", "2026-07-31"].map(
+          (sinceDay): UsageSummaryInput => ({ ...WINDOW, sinceDay: UsageDay.make(sinceDay) }),
+        );
+        const serviceLayer = (prefix: string) =>
+          serviceLayers({
+            prefix,
+            home,
+            settings: {
+              providerInstances: {
+                ...settings.providerInstances,
+                [ProviderInstanceId.make("codex")]: {
+                  ...settings.providerInstances.codex,
+                  config: { ...settings.providerInstances.codex.config, useDesktopAppDaemon: true },
+                },
+              },
+            },
+            ratesDocument: COPY_RATES,
+          });
+        const sequential = yield* Effect.gen(function* () {
+          const service = yield* UsageService.make;
+          yield* service.refreshRates;
+          return yield* Effect.forEach(windows, (input) => service.readSummary(input));
+        }).pipe(Effect.provide(serviceLayer("overlap-sequential")));
+
+        const parsedFiles: unknown[] = [];
+        let dirScans = 0;
+        const parseTracer = Tracer.make({
+          span(options) {
+            const span = new Tracer.NativeSpan(options);
+            const end = span.end.bind(span);
+            span.end = (endTime, exit) => {
+              end(endTime, exit);
+              if (options.name === "UsageService.readSummaryUnlocked") {
+                dirScans += 1;
+                const parsed = span.attributes.get("usage.files_parsed");
+                if (parsed !== undefined) parsedFiles.push(parsed);
+              }
+            };
+            return span;
+          },
+        });
+        const { overlapping, followUpDirScans } = yield* Effect.gen(function* () {
+          const service = yield* UsageService.make;
+          yield* service.refreshRates;
+          const overlapping = yield* Effect.forEach(
+            windows,
+            (input) => service.readSummary(input),
+            {
+              concurrency: "unbounded",
+            },
+          );
+          // Every overlapping window reused the settled cold cache entries, so a follow-up maxStaleMs read hits summaryCache.
+          const scansBefore = dirScans;
+          const cached = yield* Effect.forEach(windows, (input) =>
+            service.readSummary({ ...input, maxStaleMs: 60_000 }),
+          );
+          for (const [index, summary] of cached.entries()) {
+            assert.strictEqual(summary.revision, overlapping[index]!.revision);
+          }
+          return { overlapping, followUpDirScans: dirScans - scansBefore };
+        }).pipe(Effect.withTracer(parseTracer), Effect.provide(serviceLayer("overlap-concurrent")));
+
+        // Each window scans the same 12 cold transcripts; only one scan parses each.
+        assert.strictEqual(
+          parsedFiles.reduce((sum: number, count) => sum + Number(count), 0),
+          paths.length,
+        );
+        assert.strictEqual(followUpDirScans, 0);
+        for (const [index, summary] of overlapping.entries()) {
+          assert.strictEqual(totalOutputTokens(summary), 78);
+          assert.deepStrictEqual(summary.buckets, sequential[index]!.buckets);
+          assert.deepStrictEqual(summary.sources, sequential[index]!.sources);
+        }
+      }).pipe(Effect.scoped),
+  );
+  it.effect("keeps daily rollups when a rates refresh returns the same prices", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse("2026-08-02T00:00:00Z"));
+      const { transcript, settings, home } = yield* setup;
+      const prefix = "usage-service-identical-rates";
+      yield* Effect.promise(() =>
+        NodeFSP.writeFile(transcript, claudeLine(1, 5) + claudeLine(2, 7)),
+      );
+      const fable = { input_cost_per_token: 1e-5, output_cost_per_token: 5e-5 };
+      const other = { input_cost_per_token: 1e-6, output_cost_per_token: 2e-6 };
+      // Same prices in a different key order, then a real price change.
+      const documents = [
+        { "claude-fable-5": fable, "other-model": other },
+        { "other-model": other, "claude-fable-5": fable },
+        { "claude-fable-5": { ...fable, output_cost_per_token: 1e-4 }, "other-model": other },
+      ];
+      let fetchCount = 0;
+      const scans: Tracer.NativeSpan[] = [];
+      const tracer = Tracer.make({
+        span: (options) => {
+          const span = new Tracer.NativeSpan(options);
+          if (options.name === "UsageService.readSummaryUnlocked") scans.push(span);
+          return span;
+        },
+      });
+      const { service, stateDir } = yield* Effect.gen(function* () {
+        const config = yield* ServerConfig.ServerConfig;
+        const service = yield* UsageService.make;
+        return { service, stateDir: config.stateDir };
+      }).pipe(
+        Effect.provide(
+          serviceLayers({
+            prefix,
+            home,
+            settings,
+            ratesResponse: () => Response.json(documents[fetchCount++]),
+          }),
+        ),
+      );
+      const read = Effect.gen(function* () {
+        const summary = yield* service.readSummary(WINDOW).pipe(Effect.withTracer(tracer));
+        return { summary, rollupsBuilt: scans.at(-1)?.attributes.get("usage.rollups_built") };
+      });
+      const totalCost = (summary: UsageSummary) =>
+        summary.buckets.reduce((sum, bucket) => sum + bucket.costUsd, 0);
+      const refresh = Effect.gen(function* () {
+        yield* TestClock.adjust("61 seconds");
+        return yield* service.refreshRates;
+      });
+      const readSavedRates = Effect.promise(async () =>
+        JSON.parse(
+          await NodeFSP.readFile(NodePath.join(stateDir, "usage-model-rates.json"), "utf8"),
+        ),
+      );
+
+      yield* service.refreshRates;
+      assert.strictEqual((yield* read).rollupsBuilt, 1);
+      const { summary: warm, rollupsBuilt: warmBuilt } = yield* read;
+      assert.strictEqual(warmBuilt, 0);
+
+      const identicalPricing = yield* refresh;
+      assert.strictEqual(fetchCount, 2);
+      const { summary: identical, rollupsBuilt: identicalBuilt } = yield* read;
+      assert.strictEqual(identicalBuilt, 0);
+      assert.deepStrictEqual(identical.buckets, warm.buckets);
+      assert.strictEqual(identical.revision, warm.revision);
+      assert.deepStrictEqual(identical.pricing, identicalPricing);
+      assert.isAbove(Date.parse(identical.pricing.fetchedAt!), Date.parse(warm.pricing.fetchedAt!));
+      const savedIdentical = yield* readSavedRates;
+      assert.strictEqual(savedIdentical.fetchedAtMs, Date.parse(identicalPricing.fetchedAt!));
+      assert.deepStrictEqual(savedIdentical.document, documents[1]);
+
+      yield* refresh;
+      const { summary: changed, rollupsBuilt: changedBuilt } = yield* read;
+      assert.strictEqual(changedBuilt, 1);
+      assert.closeTo(totalCost(warm), 20 * 1e-5 + 12 * 5e-5, 1e-12);
+      assert.closeTo(totalCost(changed), 20 * 1e-5 + 12 * 1e-4, 1e-12);
+      assert.notStrictEqual(changed.revision, warm.revision);
+    }),
   );
 
   it.live("filters a runs report by exact provider-native session ID", () =>

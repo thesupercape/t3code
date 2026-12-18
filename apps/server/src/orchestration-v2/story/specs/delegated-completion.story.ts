@@ -5,6 +5,13 @@ import { Provider, Story, Thread } from "../Story.ts";
 describe("Spec: Delegated Completion Delivery", () => {
   const story = Story.make({ name: "delegated-completion" });
 
+  const referenceStory = Story.make({
+    name: "delegated-references",
+    providers: { codex: { prefersDelegatedTaskReferences: true } },
+  });
+
+  const taskReference = /^.*task_status .*"taskId":"node:delegated-task:[^"]+"}$/;
+
   it.effect("waits for an unread child steer before waking the parent", () => {
     const parent = Thread.ref("steer-parent");
     const child = Thread.ref("steer-child");
@@ -41,7 +48,7 @@ describe("Spec: Delegated Completion Delivery", () => {
     () => {
       const parent = Thread.ref("wake-parent");
       const child = Thread.ref("wake-child");
-      return story(
+      return referenceStory(
         Story.runningTurn(parent, "delegate a review"),
         Story.when(Thread.delegate(parent, "review diff", { as: child, completionWake: "always" })),
         Story.turnStarts(child, /review diff/),
@@ -53,7 +60,7 @@ describe("Spec: Delegated Completion Delivery", () => {
         Story.emit(Provider.assistantMessage(child, "FOUND_BUG_42")),
         Story.emit(Provider.turnCompleted(child)),
 
-        Story.turnStarts(parent, /FOUND_BUG_42/),
+        Story.turnStarts(parent, taskReference),
         Story.emit(Provider.turnCompleted(parent)),
 
         Story.runs(parent, ["completed", "completed"]),
@@ -61,6 +68,7 @@ describe("Spec: Delegated Completion Delivery", () => {
           const task = p.subagents[0];
           assert.isDefined(task);
           assert.equal(task.status, "completed");
+          assert.equal(task.result, "FOUND_BUG_42");
           assert.equal(task.completionDelivery?.state, "delivered");
         }),
       );
@@ -73,7 +81,7 @@ describe("Spec: Delegated Completion Delivery", () => {
       const parent = Thread.ref("batch-parent");
       const first = Thread.ref("batch-first");
       const second = Thread.ref("batch-second");
-      return story(
+      return referenceStory(
         Story.runningTurn(parent, "spawn two workers"),
         Story.when(Thread.delegate(parent, "worker one", { as: first, completionWake: "always" })),
         Story.turnStarts(first, /worker one/),
@@ -84,7 +92,7 @@ describe("Spec: Delegated Completion Delivery", () => {
         // First child finishes while parent is running; provider declines live steer -> queues wake.
         Story.emit(Provider.assistantMessage(first, "RESULT_ONE")),
         Story.emit(Provider.turnCompleted(first)),
-        Story.call(Provider.steerTurn, { threadId: parent }),
+        Story.call(Provider.steerTurn, { threadId: parent, text: taskReference }),
         Story.fail(Provider.steerTurn, Provider.steerDeclined()),
 
         // Second child finishes while wake is queued -> batched into the same queued wake.

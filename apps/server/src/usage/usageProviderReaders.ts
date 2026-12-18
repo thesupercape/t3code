@@ -245,7 +245,7 @@ export const makeProviderUsageReader = Effect.gen(function* () {
               const listing = exists
                 ? yield* Effect.promise(() =>
                     listTranscriptFiles(
-                      dir,
+                      [dir],
                       input.windowStartMs,
                       fileName === undefined ? undefined : { fileName },
                     ),

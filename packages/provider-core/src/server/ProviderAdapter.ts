@@ -968,6 +968,8 @@ export interface ProviderAdapterV2SessionRuntime {
   readonly discardPreparedCompaction?: (
     prepared: ProviderAdapterV2PreparedCompaction,
   ) => Effect.Effect<void>;
+  /** Use task_status for results when compaction retains user input verbatim. */
+  readonly prefersDelegatedTaskReferences?: boolean;
   /** Whether the running provider can confirm which restart prompt it recorded. */
   readonly supportsRestartSteerReceipts?: () => boolean;
   readonly steerTurn: (
@@ -1072,6 +1074,11 @@ export class ProviderAdapterV2 extends Context.Service<
      * disable, removal). Sessions it opened are dead from then on and must not be reused.
      */
     readonly retired?: Effect.Effect<void>;
+    /**
+     * Completes when a newer configuration of this instance takes new sessions. Sessions this
+     * adapter opened finish their running turn, then are released so the next turn uses the new one.
+     */
+    readonly superseded?: Effect.Effect<void>;
     /** The running process loads helpers from the installation that an update replaces. */
     readonly requiresInstallationWhileRunning?: boolean;
     /** Start importing code in the background without constructing a session or running the CLI. */

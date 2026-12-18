@@ -28,35 +28,41 @@ export const MessageCopyButton = memo(function MessageCopyButton({
 }) {
   const m = useMessages();
   const gt = useGT();
-  const label = labelProp ?? gt`Copy message`;
+  const idleLabel = labelProp ?? gt`Copy message`;
   const ref = useRef<HTMLButtonElement>(null);
   const { copyToClipboard, isCopied } = useCopyToClipboard<void>({
     onError: (error: Error) => showAnchoredCopyErrorToast(ref, error, m),
     timeout: ANCHORED_COPY_TOAST_TIMEOUT_MS,
     ...(extraFlavors ? { extraFlavors } : {}),
   });
+  const label = isCopied ? gt`Copied` : idleLabel;
 
   return (
-    <SharedTooltipTrigger
-      render={
-        <Button
-          aria-label={label}
-          disabled={isCopied}
-          onClick={() => copyToClipboard(text)}
-          ref={ref}
-          type="button"
-          size={size}
-          variant={variant === "ghost" ? "ghost-muted" : variant}
-          className={className}
-        />
-      }
-      label={
-        <>
-          <p>{label}</p>
-        </>
-      }
-    >
-      {isCopied ? <CheckIcon className="size-3 text-primary" /> : <Icon className="size-3" />}
-    </SharedTooltipTrigger>
+    <>
+      <SharedTooltipTrigger
+        render={
+          <Button
+            aria-label={label}
+            disabled={isCopied}
+            onClick={() => copyToClipboard(text)}
+            ref={ref}
+            type="button"
+            size={size}
+            variant={variant === "ghost" ? "ghost-muted" : variant}
+            className={className}
+          />
+        }
+        label={
+          <>
+            <p>{label}</p>
+          </>
+        }
+      >
+        {isCopied ? <CheckIcon className="size-3 text-primary" /> : <Icon className="size-3" />}
+      </SharedTooltipTrigger>
+      <span className="sr-only" aria-live="polite">
+        {isCopied ? label : null}
+      </span>
+    </>
   );
 });

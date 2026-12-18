@@ -140,6 +140,39 @@ describe("selectTranscriptFilesForScan", () => {
 });
 
 describe("incremental transcript reads", () => {
+  it("follows a moved project once, including on refresh, without looping or claiming another root", async () => {
+    const base = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-usage-links-"));
+    const root = NodePath.join(base, "sessions");
+    const archive = NodePath.join(base, "archive");
+    const moved = NodePath.join(base, "moved");
+    try {
+      for (const dir of [root, archive, moved]) await NodeFSP.mkdir(dir);
+      await NodeFSP.writeFile(NodePath.join(moved, "one.jsonl"), "{}\n");
+      await NodeFSP.writeFile(NodePath.join(archive, "other.jsonl"), "{}\n");
+      await NodeFSP.symlink(root, NodePath.join(moved, "loop"), "dir");
+      await NodeFSP.symlink(archive, NodePath.join(root, "archive"), "dir");
+      const list = () =>
+        listTranscriptFilesBounded(root, 0, "codex", 10_000, undefined, undefined, [root, archive]);
+      expect((await list()).files).toEqual([]);
+      for (const name of ["project", "alias"])
+        await NodeFSP.symlink(moved, NodePath.join(root, name), "dir");
+      await NodeFSP.utimes(root, 10, 10);
+      const linked = await list();
+      expect(linked.complete).toBe(true);
+      expect(linked.files.map((file) => NodePath.basename(file.path))).toEqual(["one.jsonl"]);
+      await NodeFSP.writeFile(NodePath.join(moved, "two.jsonl"), "{}\n");
+      await NodeFSP.utimes(moved, 11, 11);
+      expect((await list()).files.map((file) => NodePath.basename(file.path)).sort()).toEqual([
+        "one.jsonl",
+        "two.jsonl",
+      ]);
+      expect((await listTranscriptFiles(archive, 0, "codex")).map((file) => file.path)).toEqual([
+        NodePath.join(archive, "other.jsonl"),
+      ]);
+    } finally {
+      await NodeFSP.rm(base, { recursive: true, force: true });
+    }
+  });
   it("marks an inventory incomplete when its deadline has already elapsed", async () => {
     const directory = await NodeFSP.mkdtemp(
       NodePath.join(NodeOS.tmpdir(), "t3-usage-list-deadline-"),

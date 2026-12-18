@@ -90,7 +90,7 @@ const runtimePolicy = (
   ...overrides,
 });
 
-export const turnMessage = (
+const turnMessage = (
   text: string,
   overrides: Partial<ProviderAdapter.ProviderAdapterV2TurnMessage> = {},
 ): ProviderAdapter.ProviderAdapterV2TurnMessage => ({
@@ -108,7 +108,7 @@ export const turnMessage = (
     : { carriedSteerMessageIds: overrides.carriedSteerMessageIds }),
 });
 
-export const appThread = (input: {
+const appThread = (input: {
   readonly threadId: ThreadId;
   readonly modelSelection: ModelSelection;
   readonly now: DateTime.Utc;

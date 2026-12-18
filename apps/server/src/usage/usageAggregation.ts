@@ -82,7 +82,16 @@ export function makeDayFormatter(timeZone: string): (timestampMs: number) => str
       day: "2-digit",
     });
   }
-  return (timestampMs) => format.format(new Date(timestampMs));
+  if (timeZone !== "UTC") return (timestampMs) => format.format(new Date(timestampMs));
+  const days = new Map<number, string>();
+  return (timestampMs) => {
+    const slot = Math.floor(timestampMs / DAY_MS);
+    const cached = days.get(slot);
+    if (cached !== undefined) return cached;
+    const day = format.format(new Date(timestampMs));
+    days.set(slot, day);
+    return day;
+  };
 }
 
 const HOUR_MS = 60 * 60 * 1000;

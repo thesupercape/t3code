@@ -87,6 +87,7 @@ import {
 import { resolveListedAncestorThreadRef } from "@t3tools/client-runtime/state/threads";
 
 import {
+  ArrowUpLeftIcon,
   Clock3Icon,
   ChevronDownIcon,
   LocateFixedIcon,
@@ -301,6 +302,7 @@ import { Button } from "./ui/button";
 import { ComputerBadge } from "./ComputerBadge";
 import { blockConfirmationShortcut, isInsideKeybindingCapture } from "../shortcuts/dispatcher";
 import { SidebarContent, SidebarGroup, SidebarMenuButton, useSidebar } from "./ui/sidebar";
+import { textDirection } from "../textDirection";
 import {
   joinableGroups,
   openThreadGroupDialog,
@@ -1182,6 +1184,10 @@ function SidebarEnvironmentScopePicker(props: {
   );
 }
 
+const scrollRecentSearchIntoView = (node: HTMLElement | null) => {
+  node?.scrollIntoView({ block: "nearest" });
+};
+
 const threadSearchResultId = (index: number) => `sidebar-thread-search-result-${index}`;
 
 function scrollHighlightedSectionIntoView(element: HTMLButtonElement | null) {
@@ -1432,6 +1438,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     sectionId: string;
     name: string;
   } | null>(null);
+  const clearSearchHistoryRef = useRef<HTMLButtonElement>(null);
+  const [searchFocused, setSearchFocused] = useState(false);
+  const recentSearches = useSearchQueryHistoryStore((state) => state.queries);
   const [searchHighlightKey, setSearchHighlightKey] = useState<string | null>(null);
   const [scrollActiveSearchResult, setScrollActiveSearchResult] = useState(true);
   const [isKeyboardSearchHighlight, setIsKeyboardSearchHighlight] = useState(false);
@@ -1523,7 +1532,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     canClearMissingScope: allProjectSnapshotsReady && allProjectConfigsReady,
   });
   const isSearchingThreads = threadSearchQuery.trim().length > 0;
-  const recentViewRequested = recentOpen && !isSearchingThreads && !linkedSection;
+  const showRecentSearches =
+    searchFocused && !linkedSection && !isSearchingThreads && recentSearches.length > 0;
+  const showThreadList = !isSearchingThreads && !showRecentSearches;
+  const recentViewRequested = recentOpen && showThreadList && !linkedSection;
   const sectionShells = useSectionThreadShells();
   const visibleShells = useQuietThreadShells(isSearchingThreads || recentViewRequested);
   // Matches, not location: leaving Settings commits the location first, and the chat behind it
@@ -1667,7 +1679,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     reveal: routeReveal,
     routeKey: routeRevealKey,
     routeKeyInPlace,
-    isSearching: isSearchingThreads,
+    isSearching: !showThreadList,
     scopedProjectKeys: chosenScopeProjectKeys,
     delegatedUnderParent,
     // An unsent draft's key names no thread, so it never scans the list.
@@ -2243,24 +2255,24 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       return match ? [[key, match] as const] : [];
     }),
   );
+  const searchResultKeys = showRecentSearches
+    ? recentSearches
+    : sidebarSearchResults.map((result) => result.key);
+
   // The highlight follows its result, so rows that arrive late do not move
   // it under Enter; a new query starts at the top.
   const searchHighlightIndex =
-    searchHighlightKey === null
-      ? 0
-      : sidebarSearchResults.findIndex((result) => result.key === searchHighlightKey);
-  const activeSearchResultIndex = Math.max(0, searchHighlightIndex);
-  if (searchHighlightIndex < 0 && !scrollActiveSearchResult) setScrollActiveSearchResult(true);
-  const setActiveSearchResultIndex = (index: number | ((index: number) => number)) =>
-    setSearchHighlightKey(
-      sidebarSearchResults[typeof index === "function" ? index(activeSearchResultIndex) : index]
-        ?.key ?? null,
-    );
-  const moveSearchHighlight = (step: 1 | -1) => {
-    const count = sidebarSearchResults.length;
+    searchHighlightKey === null ? -1 : searchResultKeys.indexOf(searchHighlightKey);
+  const activeSearchResultIndex = showRecentSearches
+    ? searchHighlightIndex
+    : Math.max(0, searchHighlightIndex);
+  if (searchHighlightIndex < 0 && !scrollActiveSearchResult) {
     setScrollActiveSearchResult(true);
-    setIsKeyboardSearchHighlight(true);
-    setActiveSearchResultIndex((activeSearchResultIndex + step + count) % count);
+  }
+  const highlightSearchResult = (index: number, keyboard: boolean) => {
+    setScrollActiveSearchResult(keyboard);
+    setIsKeyboardSearchHighlight(keyboard);
+    setSearchHighlightKey(searchResultKeys[index] ?? null);
   };
 
   const orderedThreadKeysRef = useRef(orderedThreadKeys);
@@ -2277,7 +2289,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   );
   // Draft rows sit above the threads, so jumps and traversal reach them first.
   // Search hides them, so they drop out while it is open.
-  const listedDraftIds = isSearchingThreads ? EMPTY_DRAFT_IDS : draftIds;
+  const listedDraftIds = showThreadList ? draftIds : EMPTY_DRAFT_IDS;
   const draftIdByRowKey = new Map<string, DraftId>(listedDraftIds.map((id) => [`draft:${id}`, id]));
   const orderedRowKeys = [...draftIdByRowKey.keys(), ...orderedThreadKeys];
   const routeDraftRowKey = `draft:${routeDraftIdForRows}`;
@@ -2374,24 +2386,33 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   };
 
   const savedSearchScrollTopRef = useRef<number | null>(null);
-  const clearThreadSearch = () => {
-    useSearchQueryHistoryStore.getState().remember(threadSearchQuery);
-    setThreadSearchQuery("");
+  const rememberThreadListScroll = () => {
+    if (!showThreadList || savedSearchScrollTopRef.current !== null) return;
+    const viewport = sidebarContentRef.current?.closest<HTMLElement>(
+      "[data-slot='scroll-area-viewport']",
+    );
+    savedSearchScrollTopRef.current = viewport ? viewport.scrollTop : null;
+  };
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- restore sidebar scroll once history closes and the thread rows mount again
+  useLayoutEffect(() => {
+    if (!showThreadList || savedSearchScrollTopRef.current === null) return;
+    const viewport = sidebarContentRef.current?.closest<HTMLElement>(
+      "[data-slot='scroll-area-viewport']",
+    );
+    if (viewport) viewport.scrollTop = savedSearchScrollTopRef.current;
+    savedSearchScrollTopRef.current = null;
+  }, [showThreadList, savedSearchScrollTopRef]);
+  const changeThreadSearch = (query: string) => {
+    if (linkedSection) useSectionLinkStore.setState({ target: null, shouldScroll: false });
+    if (query.trim().length > 0) rememberThreadListScroll();
+    setThreadSearchQuery(query);
     setScrollActiveSearchResult(true);
     setIsKeyboardSearchHighlight(false);
     setSearchHighlightKey(null);
-    const restoreTop = savedSearchScrollTopRef.current;
-    savedSearchScrollTopRef.current = null;
-    if (restoreTop !== null) {
-      const viewport = sidebarContentRef.current?.closest<HTMLElement>(
-        "[data-slot='scroll-area-viewport']",
-      );
-      if (viewport) {
-        requestAnimationFrame(() => {
-          viewport.scrollTop = restoreTop;
-        });
-      }
-    }
+  };
+  const clearThreadSearch = () => {
+    useSearchQueryHistoryStore.getState().remember(threadSearchQuery);
+    changeThreadSearch("");
   };
   const selectThreadSearchResult = (thread: EnvironmentThreadShell) => {
     const ref = scopeThreadRef(thread.environmentId, thread.id);
@@ -2404,6 +2425,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     if (sectionLayoutEnabled) {
       // Going to the chat centers it, so the list does not return to where the search began.
       savedSearchScrollTopRef.current = null;
+      threadSearchInputRef.current?.blur();
       clearThreadSearch();
     } else useSearchQueryHistoryStore.getState().remember(threadSearchQuery);
     void navigateToThread(ref, undefined, "search");
@@ -2415,6 +2437,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   }: (typeof sectionSearchResults)[number]) => {
     trackLocalActivity({ ev: "search", queryLen: threadSearchQuery.length });
     savedSearchScrollTopRef.current = null;
+    threadSearchInputRef.current?.blur();
     clearThreadSearch();
     // The user asked for this section: open it and scroll to it once (its saved collapse is kept).
     // When the section opens its newest chat, going there centers that chat.
@@ -2434,27 +2457,32 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   };
   const handleThreadSearchKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
     if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-    if (event.key === "Enter" && sidebarSearchResults.length === 0)
-      useSearchQueryHistoryStore.getState().remember(threadSearchQuery);
-    if (event.key === "Escape" && isSearchingThreads) {
+    if (event.key === "Escape" && !showThreadList) {
       event.preventDefault();
       event.stopPropagation();
-      clearThreadSearch();
+      if (isSearchingThreads) clearThreadSearch();
+      else event.currentTarget.blur();
       return;
     }
-    if (sidebarSearchResults.length === 0) return;
-    if (event.key === "ArrowDown") {
-      event.preventDefault();
-      moveSearchHighlight(1);
+    const count = searchResultKeys.length;
+    if (count === 0) {
+      if (event.key === "Enter" && isSearchingThreads)
+        useSearchQueryHistoryStore.getState().remember(threadSearchQuery);
       return;
     }
-    if (event.key === "ArrowUp") {
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
-      moveSearchHighlight(-1);
+      const step = event.key === "ArrowDown" ? 1 : -1;
+      const from = activeSearchResultIndex < 0 && step < 0 ? 0 : activeSearchResultIndex;
+      highlightSearchResult((from + step + count) % count, true);
       return;
     }
-    if (event.key === "Enter") {
+    if (event.key === "Enter" && activeSearchResultIndex >= 0) {
       event.preventDefault();
+      if (showRecentSearches) {
+        changeThreadSearch(recentSearches[activeSearchResultIndex]!);
+        return;
+      }
       const result = sidebarSearchResults[activeSearchResultIndex];
       if (result?.kind === "section") void selectSectionSearchResult(result);
       else if (result) selectThreadSearchResult(result.thread);
@@ -3185,7 +3213,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const hasProjectFolders = projectFolders !== null && projectFolders.length > 0;
   // Subscribe to draft content only when an otherwise empty sidebar could toggle its empty state.
   const canShowEmptyState =
-    !isSearchingThreads &&
+    showThreadList &&
+    draftIds.length === 0 &&
     !hasProjectFolders &&
     pinnedThreads.length + activeThreads.length + workingThreads.length + snoozedThreads.length ===
       0 &&
@@ -4001,7 +4030,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       : null;
   const [offscreenThreadKey, setOffscreenThreadKey] = useState<string | null>(null);
   const canShowActiveInSidebar = Boolean(
-    routeRowThreadKey && activeRouteThread && !recentVisible && !isSearchingThreads,
+    routeRowThreadKey && activeRouteThread && !recentVisible && showThreadList,
   );
   const activeChatOffscreen = canShowActiveInSidebar && offscreenThreadKey === routeRowThreadKey;
 
@@ -4591,6 +4620,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             ),
             position,
             source,
+            { minWidth: 176 },
           ),
         );
         if (clicked._tag === "Failure" || clicked.value === null) return;
@@ -4969,9 +4999,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         searchMatchQuery={threadSearch.query}
         onHighlight={() => {
           if (activeSearchResultIndex === index) return;
-          setScrollActiveSearchResult(false);
-          setIsKeyboardSearchHighlight(false);
-          setActiveSearchResultIndex(index);
+          highlightSearchResult(index, false);
         }}
         onContextMenu={handleSearchResultContextMenu}
         onSelect={() => selectThreadSearchResult(thread)}
@@ -5077,34 +5105,24 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               }
               searchInputRef={threadSearchInputRef}
               searchQuery={threadSearchQuery}
-              onSearchQueryChange={(value) => {
-                if (linkedSection)
-                  useSectionLinkStore.setState({ target: null, shouldScroll: false });
-                if (threadSearchQuery.trim().length === 0 && value.trim().length > 0) {
-                  const viewport = sidebarContentRef.current?.closest<HTMLElement>(
-                    "[data-slot='scroll-area-viewport']",
-                  );
-                  savedSearchScrollTopRef.current = viewport ? viewport.scrollTop : null;
-                } else if (value.trim().length === 0 && savedSearchScrollTopRef.current !== null) {
-                  const restoreTop = savedSearchScrollTopRef.current;
-                  savedSearchScrollTopRef.current = null;
-                  const viewport = sidebarContentRef.current?.closest<HTMLElement>(
-                    "[data-slot='scroll-area-viewport']",
-                  );
-                  if (viewport) {
-                    requestAnimationFrame(() => {
-                      viewport.scrollTop = restoreTop;
-                    });
-                  }
-                }
-                setThreadSearchQuery(value);
-                setScrollActiveSearchResult(true);
-                setIsKeyboardSearchHighlight(false);
-                setSearchHighlightKey(null);
+              onSearchQueryChange={changeThreadSearch}
+              onSearchFocus={() => {
+                if (recentSearches.length && !linkedSection) rememberThreadListScroll();
+                setSearchFocused(true);
+              }}
+              onSearchBlur={(event) => {
+                const next = event.relatedTarget;
+                if (
+                  next &&
+                  (event.currentTarget.contains(next) || next === clearSearchHistoryRef.current)
+                )
+                  return;
+                setSearchFocused(false);
+                if (showRecentSearches) setSearchHighlightKey(null);
               }}
               onSearchKeyDown={handleThreadSearchKeyDown}
               isSearching={isSearchingThreads}
-              searchResultCount={sidebarSearchResults.length}
+              searchResultCount={searchResultKeys.length}
               searchSections={sectionLayoutEnabled}
               activeSearchResultIndex={activeSearchResultIndex}
               onClearSearch={clearThreadSearch}
@@ -5156,6 +5174,81 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               }}
             />
           ) : null}
+          {showRecentSearches ? (
+            <>
+              <ul
+                id="sidebar-thread-search-results"
+                role="listbox"
+                aria-label={gt`Recent searches`}
+                className="flex flex-col gap-px"
+              >
+                {recentSearches.map((query, index) => (
+                  <li
+                    key={query}
+                    role="presentation"
+                    className="group/recent-search"
+                    ref={index === 0 ? scrollRecentSearchIntoView : undefined}
+                  >
+                    <SidebarMenuButton
+                      type="button"
+                      role="option"
+                      tabIndex={-1}
+                      id={threadSearchResultId(index)}
+                      aria-selected={activeSearchResultIndex === index}
+                      isActive={activeSearchResultIndex === index}
+                      ref={
+                        activeSearchResultIndex === index && isKeyboardSearchHighlight
+                          ? scrollRecentSearchIntoView
+                          : undefined
+                      }
+                      onMouseMove={() => {
+                        if (activeSearchResultIndex !== index) highlightSearchResult(index, false);
+                      }}
+                      onPointerDown={(event) => event.preventDefault()}
+                      onClick={() => {
+                        changeThreadSearch(query);
+                        threadSearchInputRef.current?.focus();
+                      }}
+                    >
+                      <span
+                        className="min-w-0 flex-1 truncate"
+                        dir={textDirection(query) ?? "auto"}
+                      >
+                        {query}
+                      </span>
+                      <ArrowUpLeftIcon
+                        aria-hidden
+                        className={cn(
+                          "size-3.5 rtl:-scale-x-100",
+                          activeSearchResultIndex !== index &&
+                            "opacity-60 group-hover/recent-search:opacity-100",
+                        )}
+                      />
+                    </SidebarMenuButton>
+                  </li>
+                ))}
+              </ul>
+              <div className="mt-2 pl-0.5">
+                <Button
+                  ref={clearSearchHistoryRef}
+                  size="xs-multiline"
+                  variant="ghost-muted"
+                  onPointerDown={(event) => event.preventDefault()}
+                  onBlur={() => {
+                    setSearchFocused(false);
+                    setSearchHighlightKey(null);
+                  }}
+                  onClick={() => {
+                    changeThreadSearch("");
+                    useSearchQueryHistoryStore.getState().clear();
+                    threadSearchInputRef.current?.focus();
+                  }}
+                >
+                  <span className="text-xs font-normal opacity-75">{gt`Clear search history`}</span>
+                </Button>
+              </div>
+            </>
+          ) : null}
           {isSearchingThreads ? (
             sidebarSearchResults.length > 0 ? (
               <TooltipProvider
@@ -5202,9 +5295,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             aria-label={gt`Go to section ${{ section: result.section.name }} in ${{ project: result.project.title }}`}
                             onMouseMove={() => {
                               if (activeSearchResultIndex === index) return;
-                              setScrollActiveSearchResult(false);
-                              setIsKeyboardSearchHighlight(false);
-                              setActiveSearchResultIndex(index);
+                              highlightSearchResult(index, false);
                             }}
                             onClick={() => void selectSectionSearchResult(result)}
                             className={cn(
@@ -5286,7 +5377,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               )}
             </div>
           ) : null}
-          {!isSearchingThreads ? (
+          {showThreadList ? (
             <DndContext
               sensors={dndSensors}
               autoScroll={isContextDrag ? false : SIDEBAR_AUTO_SCROLL}

@@ -1,3 +1,4 @@
+import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -10,6 +11,7 @@ import {
   MessageId,
   NodeId,
   type OrchestrationV2Run,
+  type OrchestratorMcpThreadListResult,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -354,6 +356,39 @@ it.layer(Layer.provideMerge(layerTools, layerOrchestration))("work a link starts
       }
     }),
   );
+  it.effect("finds only the caller's accepted launch without starting or replaying work", () =>
+    Effect.gen(function* () {
+      const events = yield* EventSink.EventSinkV2;
+      const clientRequestId = "lost-reply";
+      const lookup = (scope: McpInvocationContext.McpInvocationScope) =>
+        call(scope, "t3_thread_list", { projectId, clientRequestId }).pipe(
+          Effect.map((result) => {
+            assert.isFalse(result.isError, JSON.stringify(result.content));
+            return (result.structuredContent as OrchestratorMcpThreadListResult).threads.map(
+              (thread) => thread.threadId,
+            );
+          }),
+        );
+      const before = yield* events.latestSequence();
+      assert.deepEqual(yield* lookup(laptop), []);
+      assert.equal(yield* events.latestSequence(), before);
+
+      const id = yield* launch(laptop, "Lost reply", { clientRequestId });
+      yield* launch(laptop, "Lost reply", { clientRequestId: "another" });
+      const accepted = yield* events.latestSequence();
+      assert.deepEqual(yield* lookup(desk), []);
+      assert.deepEqual(yield* lookup(laptop), [id]);
+      assert.equal(yield* events.latestSequence(), accepted);
+
+      yield* (yield* Orchestrator.OrchestratorV2).dispatch({
+        type: "thread.delete",
+        commandId: CommandId.make("delete:lost-reply"),
+        threadId: id,
+      });
+      assert.deepEqual(yield* lookup(laptop), []);
+    }),
+  );
+
   it.effect("is stamped, and so is the work it derives", () =>
     Effect.gen(function* () {
       const projections = yield* ProjectionStore.ProjectionStoreV2;

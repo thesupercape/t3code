@@ -33,9 +33,13 @@ export interface StoryProviderConfig {
   readonly scriptOpenSession?: boolean;
   readonly scriptResumeThread?: boolean;
   readonly supportsResumeTurn?: boolean;
+  readonly prefersDelegatedTaskReferences?: boolean;
+  readonly backgroundTasksEndWithProcess?: true;
   readonly continuationKey?: string;
   readonly planSelectionTransition?: ProviderAdapter.ProviderAdapterV2["Service"]["planSelectionTransition"];
   readonly needsOwnTurn?: ProviderAdapter.ProviderAdapterV2["Service"]["needsOwnTurn"];
+  /** Sessions offer background compaction; the stub never expects it to be called. */
+  readonly prepareCompaction?: true;
 }
 
 /** The latest turn a thread started; `Story.emit` sends provider events into its session. */
@@ -182,7 +186,14 @@ export const make = (input: {
           updatedAt: now,
           lastError: null,
         },
+        prefersDelegatedTaskReferences: input.config.prefersDelegatedTaskReferences === true,
         supportsRestartSteerReceipts: () => driver === "codex",
+        ...(input.config.backgroundTasksEndWithProcess === true
+          ? { backgroundTasksEndWithProcess: true as const }
+          : {}),
+        ...(input.config.prepareCompaction === true
+          ? { prepareCompaction: () => Effect.die("unexpected prepareCompaction") }
+          : {}),
         events: Stream.fromQueue(events),
         ensureThread: ({ threadId }) => Effect.succeed(newProviderThread(threadId, now, null)),
         resumeThread: Effect.fn("Story.StubAdapter.resumeThread")(function* ({ providerThread }) {

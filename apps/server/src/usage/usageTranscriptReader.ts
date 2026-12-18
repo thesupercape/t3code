@@ -50,6 +50,10 @@ export interface TranscriptFileListing {
 interface TranscriptInventoryWalk {
   running: boolean;
   readonly directories: string[];
+  readonly links: string[];
+  linkOffset: number;
+  readonly linkParents: Set<string>;
+  readonly realRoots: Set<string>;
   directoryOffset: number;
   readonly transcripts: string[];
   transcriptOffset: number;
@@ -68,6 +72,7 @@ const pendingTranscriptInventories = new Map<string, TranscriptInventoryWalk>();
 interface KnownTranscriptInventory {
   readonly files: Map<string, TranscriptFile>;
   readonly directoryMtimes: Map<string, number>;
+  readonly linkParents: ReadonlySet<string>;
   readonly sweptAtMs: number;
 }
 
@@ -97,7 +102,8 @@ async function refreshKnownInventory(
   isTranscript: (name: string) => boolean,
   expired: () => boolean,
   wallClock: () => number,
-): Promise<boolean> {
+  followLinks: boolean,
+): Promise<boolean | "rebuild"> {
   const changed: string[] = [];
   const directories = [...known.directoryMtimes.keys()];
   for (let offset = 0; offset < directories.length; offset += METADATA_BATCH) {
@@ -139,6 +145,13 @@ async function refreshKnownInventory(
     );
     for (const { directory, mtime, entries } of listings) {
       if (entries === null || mtime === null) continue;
+      // If an alias appeared, disappeared or changed, re-elect its path in traversal order.
+      if (
+        followLinks &&
+        (known.linkParents.has(directory) || entries.some((entry) => entry.isSymbolicLink()))
+      ) {
+        return "rebuild";
+      }
       known.directoryMtimes.set(directory, mtime);
       const present = new Set<string>();
       for (const entry of entries) {
@@ -168,6 +181,7 @@ async function refreshKnownInventory(
       batch.map(async (path) => {
         try {
           const stats = await NodeFSP.stat(path);
+          if (!stats.isFile()) return { path, size: -1, mtimeMs: -1 };
           return { path, size: stats.size, mtimeMs: stats.mtimeMs };
         } catch {
           return { path, size: -1, mtimeMs: -1 };
@@ -269,6 +283,7 @@ export async function listTranscriptFilesBounded(
   maxDurationMs: number,
   now: () => number = () => performance.now(),
   wallClock: () => number = () => Date.now(),
+  sourceRoots: readonly string[] = [root],
 ): Promise<TranscriptFileListing> {
   if (provider === "opencode") {
     return { files: await listOpenCodeDatabase(root, sinceMs), complete: true };
@@ -283,7 +298,8 @@ export async function listTranscriptFilesBounded(
           ? (name.startsWith("session-") && (name.endsWith(".json") || name.endsWith(".jsonl"))) ||
             name === "tokens_cache.json"
           : name.endsWith(".jsonl") || name.endsWith(".jsonl.zst");
-  const inventoryKey = `${provider}\u0000${root}`;
+  const followLinks = provider === "codex" || provider === "claude";
+  const inventoryKey = JSON.stringify([provider, root, sourceRoots]);
   const deadline = now() + maxDurationMs;
   const expired = () => now() >= deadline;
   const withinWindow = (files: Iterable<TranscriptFile>) =>
@@ -296,13 +312,25 @@ export async function listTranscriptFilesBounded(
     wallClock() - known.sweptAtMs < FULL_INVENTORY_SWEEP_MS
   ) {
     if (expired()) return { files: withinWindow(known.files.values()), complete: false };
-    const refreshed = await refreshKnownInventory(known, isTranscript, expired, wallClock);
-    return { files: withinWindow(known.files.values()), complete: refreshed };
+    const refreshed = await refreshKnownInventory(
+      known,
+      isTranscript,
+      expired,
+      wallClock,
+      followLinks,
+    );
+    if (refreshed !== "rebuild")
+      return { files: withinWindow(known.files.values()), complete: refreshed };
+    knownTranscriptInventories.delete(inventoryKey);
   }
 
   const inventory = pendingTranscriptInventories.get(inventoryKey) ?? {
     running: false,
     directories: [root],
+    links: [] as string[],
+    linkOffset: 0,
+    linkParents: new Set<string>(),
+    realRoots: new Set<string>(),
     directoryOffset: 0,
     transcripts: [],
     transcriptOffset: 0,
@@ -337,6 +365,7 @@ export async function listTranscriptFilesBounded(
           paths.map(async (child) => {
             try {
               const stats = await NodeFSP.stat(child);
+              if (!stats.isFile()) return null;
               return { path: child, size: stats.size, mtimeMs: stats.mtimeMs };
             } catch {
               return null;
@@ -372,9 +401,35 @@ export async function listTranscriptFilesBounded(
             const child = NodePath.join(dir, entry.name);
             if (entry.isDirectory()) inventory.directories.push(child);
             else if (isTranscript(entry.name)) inventory.transcripts.push(child);
+            else if (followLinks && entry.isSymbolicLink()) {
+              inventory.links.push(child);
+              inventory.linkParents.add(dir);
+            }
           }
         }
         if (expired()) return partial();
+        continue;
+      }
+      // Walk ordinary folders first, then links one by one so aliases have stable ownership.
+      if (inventory.linkOffset < inventory.links.length) {
+        if (inventory.realRoots.size === 0) {
+          for (const source of sourceRoots) {
+            inventory.realRoots.add(await NodeFSP.realpath(source).catch(() => source));
+          }
+        }
+        const link = inventory.links[inventory.linkOffset++]!;
+        const target = await NodeFSP.realpath(link).catch(() => null);
+        if (
+          target === null ||
+          [...inventory.realRoots].some(
+            (dir) => target === dir || isInside(dir, target) || isInside(target, dir),
+          )
+        )
+          continue;
+        if ((await NodeFSP.stat(target).catch(() => null))?.isDirectory()) {
+          inventory.realRoots.add(target);
+          inventory.directories.push(link);
+        }
         continue;
       }
       if (pendingTranscriptInventories.get(inventoryKey) === inventory) {
@@ -383,6 +438,7 @@ export async function listTranscriptFilesBounded(
       knownTranscriptInventories.set(inventoryKey, {
         files: new Map(inventory.files),
         directoryMtimes: new Map(inventory.directoryMtimes),
+        linkParents: inventory.linkParents,
         sweptAtMs: wallClock(),
       });
       return { files: withinWindow(inventory.files.values()), complete: true };

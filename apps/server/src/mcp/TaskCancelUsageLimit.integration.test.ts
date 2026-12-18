@@ -1,3 +1,4 @@
+import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
@@ -221,14 +222,23 @@ it.effect.each([
           Effect.suspend(() => sweeps.get("usage-limit-recovery")!),
           worker.drain(),
         );
+        const eventSink = yield* EventSink.EventSinkV2;
         const parentThreadId = ThreadId.make("thread:task-cancel-limit-parent");
         const watch = (predicate: (event: OrchestrationV2DomainEvent) => boolean) =>
-          orchestrator.streamDomainEvents.pipe(
-            Stream.filter(predicate),
-            Stream.take(1),
-            Stream.runDrain,
-            Effect.forkScoped,
-          );
+          eventSink
+            .latestSequence()
+            .pipe(
+              Effect.flatMap((afterSequence) =>
+                orchestrator
+                  .streamDomainEventsFrom(afterSequence)
+                  .pipe(
+                    Stream.filter(predicate),
+                    Stream.take(1),
+                    Stream.runDrain,
+                    Effect.forkScoped,
+                  ),
+              ),
+            );
         const turnRunning = () =>
           watch(
             (event) => event.type === "provider-turn.updated" && event.payload.status === "running",

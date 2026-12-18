@@ -1,6 +1,7 @@
-import { expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { describe, expect, it, vi } from "vite-plus/test";
+import { page, userEvent } from "vite-plus/test/browser";
 
+import "~/index.css";
 import { render } from "../../test/render";
 import { DiffFilePathCopyButton } from "./DiffFilePathCopyButton";
 import { AnchoredToastProvider } from "./ui/toast";
@@ -55,7 +56,7 @@ it("copies the exact path with a fake Electron bridge after a renderer focus rej
 it("copies a Windows workspace's file path with Windows separators", async () => {
   await using screen = await render(
     <AnchoredToastProvider timeout={0}>
-      <DiffFilePathCopyButton filePath="apps/web/src/index.ts" workspaceRoot="C:\repo" />
+      <DiffFilePathCopyButton filePath="apps/web/src/index.ts" workspaceRoot="C:\\repo" />
     </AnchoredToastProvider>,
   );
   using write = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
@@ -63,4 +64,19 @@ it("copies a Windows workspace's file path with Windows separators", async () =>
   await screen.getByRole("button", { name: "Copy file path" }).click();
 
   await vi.waitFor(() => expect(write).toHaveBeenCalledWith("apps\\web\\src\\index.ts"));
+});
+
+describe("DiffFilePathCopyButton", () => {
+  it("names the button Copied while the checkmark shows", async () => {
+    const writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+    await using screen = await render(
+      <DiffFilePathCopyButton filePath="src/index.ts" workspaceRoot={undefined} />,
+      { router: false },
+    );
+
+    await userEvent.click(screen.getByRole("button", { name: "Copy file path" }));
+    await expect.element(screen.getByRole("button", { name: "Copied" })).toBeInTheDocument();
+    expect(writeText).toHaveBeenCalledOnce();
+    writeText.mockRestore();
+  });
 });

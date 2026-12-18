@@ -1,7 +1,13 @@
 import { describe, expect, it } from "vite-plus/test";
 import type { UsageTokenTotals } from "@t3tools/contracts";
 
-import { cacheSavingsUsd, lookupRate, parseRateTable, priceUsage } from "./usagePricing.ts";
+import {
+  cacheSavingsUsd,
+  lookupRate,
+  parseRateTable,
+  priceUsage,
+  sameRateTable,
+} from "./usagePricing.ts";
 
 const tokens: UsageTokenTotals = {
   uncachedInputTokens: 100,
@@ -24,6 +30,76 @@ const rate = (input: number, cacheRead?: number) => ({
 });
 
 describe("usage pricing", () => {
+  it("treats tables as equal only when every key, alias, speed, cache rate and tier matches", () => {
+    const opus = {
+      ...rate(5e-6, 5e-7),
+      cache_creation_input_token_cost: 6.25e-6,
+      cache_creation_input_token_cost_above_1hr: 1e-5,
+      input_cost_per_token_priority: 1e-5,
+      output_cost_per_token_priority: 5e-5,
+      input_cost_per_token_above_200k_tokens: 1e-5,
+      output_cost_per_token_above_200k_tokens: 3.75e-5,
+      input_cost_per_token_above_200k_tokens_priority: 2e-5,
+      output_cost_per_token_above_200k_tokens_priority: 7.5e-5,
+    };
+    const shared = rate(2e-6, 2e-7);
+    const base = {
+      "anthropic/claude-opus-5-5": opus,
+      "vertex_ai/claude-opus-5-5": opus,
+      "vertex_ai/shared-model": shared,
+      "bedrock/shared-model": shared,
+      "gpt-6-sol": rate(2e-6),
+    };
+    const {
+      input_cost_per_token_above_200k_tokens: _input,
+      output_cost_per_token_above_200k_tokens: _output,
+      input_cost_per_token_above_200k_tokens_priority: _priorityInput,
+      output_cost_per_token_above_200k_tokens_priority: _priorityOutput,
+      ...untiered
+    } = opus;
+    const { "vertex_ai/claude-opus-5-5": _vertex, ...withoutVertex } = base;
+    const table = parseRateTable(base);
+
+    expect(
+      sameRateTable(table, parseRateTable(Object.fromEntries(Object.entries(base).toReversed()))),
+    ).toBe(true);
+    for (const changed of [
+      withoutVertex,
+      { ...base, "bedrock/shared-model": rate(2.5e-6, 2e-7) },
+      {
+        ...base,
+        "anthropic/claude-opus-5-5": { ...opus, cache_creation_input_token_cost_above_1hr: 1.2e-5 },
+      },
+      { ...base, "gpt-6-sol": { ...rate(2e-6), cache_read_input_token_cost: 2e-7 } },
+      { ...base, "anthropic/claude-opus-5-5": { ...opus, output_cost_per_token_priority: 6e-5 } },
+      {
+        ...base,
+        "anthropic/claude-opus-5-5": {
+          ...opus,
+          input_cost_per_token_ultrafast: 3e-5,
+          output_cost_per_token_ultrafast: 1.5e-4,
+        },
+      },
+      {
+        ...base,
+        "anthropic/claude-opus-5-5": {
+          ...opus,
+          output_cost_per_token_above_200k_tokens_priority: 8e-5,
+        },
+      },
+      {
+        ...base,
+        "anthropic/claude-opus-5-5": {
+          ...untiered,
+          input_cost_per_token_above_272k_tokens: 1e-5,
+          output_cost_per_token_above_272k_tokens: 3.75e-5,
+        },
+      },
+    ]) {
+      expect(sameRateTable(table, parseRateTable(changed))).toBe(false);
+    }
+  });
+
   it("uses stable-family rates for documented Gemini preview IDs", () => {
     const rate = {
       inputCostPerToken: 1.25e-6,

@@ -4,10 +4,14 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   CommandId,
   EnvironmentId,
+  MessageId,
+  EventId,
+  ProviderDriverKind,
   type OrchestrationV2ThreadProjection,
   type Project,
   ProjectId,
   ProviderInstanceId,
+  RunId,
   ThreadId,
   WorktreeMcpHandoffInput,
 } from "@t3tools/contracts";
@@ -24,6 +28,7 @@ import * as Schema from "effect/Schema";
 
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import {
+  OrchestratorV2,
   OrchestratorDispatchError,
   OrchestratorProjectionError,
 } from "../orchestration-v2/Orchestrator.ts";
@@ -35,6 +40,12 @@ import * as VcsStatusBroadcaster from "../vcs/VcsStatusBroadcaster.ts";
 import type * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as TaskFolders from "../workspace/TaskFolders.ts";
 import * as WorktreeMcpService from "./WorktreeMcpService.ts";
+
+import { ClaudeProviderCapabilitiesV2 } from "../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
+import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
+import * as ProviderReplayHarness from "../orchestration-v2/testkit/ProviderReplayHarness.ts";
+import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
 
 const environmentId = EnvironmentId.make("environment-worktree-test");
 const threadId = ThreadId.make("thread-worktree-test");
@@ -123,18 +134,19 @@ interface HarnessOptions {
 const makeHarness = (options: HarnessOptions = {}) => {
   const thread = options.thread === undefined ? {} : options.thread;
   const scope = makeScope(options.capabilities ?? new Set(["preview", "worktree"]));
-  const dispatch = vi.fn((_: unknown) =>
-    (options.dispatchGate ?? Effect.void).pipe(
-      Effect.andThen(
-        options.dispatchInterrupts
-          ? (Effect.failCause(Cause.interrupt()) as never)
-          : options.dispatchDies
-            ? Effect.die(new Error("dispatch defect"))
-            : options.dispatchFails
-              ? (Effect.fail("simulated dispatch failure") as never)
-              : Effect.succeed({ sequence: 1, storedEvents: [] }),
+  const dispatch = vi.fn<ThreadManagementService.ThreadManagementService["Service"]["dispatch"]>(
+    () =>
+      (options.dispatchGate ?? Effect.void).pipe(
+        Effect.andThen(
+          options.dispatchInterrupts
+            ? (Effect.failCause(Cause.interrupt()) as never)
+            : options.dispatchDies
+              ? Effect.die(new Error("dispatch defect"))
+              : options.dispatchFails
+                ? (Effect.fail("simulated dispatch failure") as never)
+                : Effect.succeed({ sequence: 1, storedEvents: [] }),
+        ),
       ),
-    ),
   );
   const listLocalBranchNames = vi.fn((_: string) =>
     Effect.succeed(
@@ -369,19 +381,110 @@ const expectTypedFailure = (exit: Exit.Exit<unknown, unknown>, expected: object)
 const runHandoff = (
   harness: ReturnType<typeof makeHarness>,
   input: Parameters<WorktreeMcpService.WorktreeMcpService["Service"]["handoff"]>[1],
+  activeRunId: RunId | null = null,
 ) =>
   Effect.gen(function* () {
     const service = yield* WorktreeMcpService.WorktreeMcpService;
-    return yield* service.handoff(harness.scope, input);
+    return yield* service.handoff(harness.scope, input, activeRunId);
   }).pipe(Effect.provide(harness.layer));
+
+const claudeInstanceId = ProviderInstanceId.make("claudeAgent");
+const layerDatabase = SqlitePersistence.layerMemory;
+const layerBinding = Layer.mergeAll(
+  ProjectStore.layer.pipe(Layer.provide(layerDatabase)),
+  ProviderReplayHarness.layerWithRegistry(
+    { name: "worktree-mcp-service" },
+    ProviderAdapterRegistry.layerFromAdapters([
+      {
+        instanceId: claudeInstanceId,
+        driver: ProviderDriverKind.make("claudeAgent"),
+        getCapabilities: () => Effect.succeed(ClaudeProviderCapabilitiesV2),
+        planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" as const }),
+        openSession: () => Effect.die("No provider process needed"),
+      },
+    ]),
+    { databaseLayer: layerDatabase, runEffectWorker: false },
+  ),
+);
+const bindingHarness = Effect.gen(function* () {
+  const projectStore = yield* ProjectStore.ProjectStoreV2;
+  yield* projectStore.apply({
+    sequence: 1,
+    eventId: EventId.make("seed:project:worktree"),
+    aggregateKind: "project",
+    aggregateId: projectId,
+    occurredAt: "2026-01-01T00:00:00.000Z",
+    commandId: null,
+    causationEventId: null,
+    correlationId: null,
+    metadata: {},
+    type: "project.created",
+    payload: {
+      projectId,
+      title: "Worktree test project",
+      workspaceRoot,
+      defaultModelSelection: null,
+      scripts: [],
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    },
+  });
+  const orchestrator = yield* OrchestratorV2;
+  yield* orchestrator.dispatch({
+    type: "thread.create",
+    commandId: CommandId.make("seed:thread:worktree"),
+    threadId,
+    projectId,
+    title: "Worktree test thread",
+    modelSelection: { instanceId: claudeInstanceId, model: "claude-test" },
+    runtimeMode: "full-access",
+    interactionMode: "default",
+    branch: null,
+    worktreePath: null,
+
+    createdBy: "user",
+    creationSource: "web",
+  });
+  yield* orchestrator.dispatch({
+    type: "message.dispatch",
+    commandId: CommandId.make("seed:run:worktree"),
+    threadId,
+    messageId: MessageId.make("seed:msg:worktree"),
+    text: "Move to a worktree.",
+    attachments: [],
+    dispatchMode: { type: "start_immediately" },
+    createdBy: "user",
+    creationSource: "web",
+  });
+
+  const harness = makeHarness();
+  harness.dispatch.mockImplementation((command) => orchestrator.dispatch(command));
+  return harness;
+});
 
 const decodeHandoffInput = Schema.decodeUnknownEffect(WorktreeMcpHandoffInput);
 
 describe("t3_worktree_handoff", () => {
+  it.effect("rolls back a late handoff when another run has taken over the thread", () => {
+    return Effect.gen(function* () {
+      const harness = yield* bindingHarness;
+      const exit = yield* Effect.exit(
+        runHandoff(harness, { branch: "feature/late" }, RunId.make("run:previous")),
+      );
+      expectTypedFailure(exit, { code: "operation_failed" });
+      expect(harness.removeWorktree).toHaveBeenCalledWith({
+        cwd: workspaceRoot,
+        path: "/worktrees/project/feature/late",
+        force: true,
+      });
+      expect(harness.runForThread).not.toHaveBeenCalled();
+    }).pipe(Effect.provide(layerBinding));
+  });
+
   // regression: #22971 a separate send let the detach settle the run before its follow-up existed
   it.effect("commits the continuation with the thread binding", () => {
-    const harness = makeHarness();
     return Effect.gen(function* () {
+      const harness = yield* bindingHarness;
       const result = yield* runHandoff(harness, {
         branch: "feature/continue",
         continuationPrompt: "Keep going.",
@@ -395,7 +498,7 @@ describe("t3_worktree_handoff", () => {
           continuation: expect.objectContaining({ text: "Keep going." }),
         }),
       );
-    });
+    }).pipe(Effect.provide(layerBinding));
   });
 
   it.effect("fails when the thread is already attached to a worktree", () => {
