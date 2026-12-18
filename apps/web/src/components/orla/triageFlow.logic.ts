@@ -1,3 +1,4 @@
+import { formatSnoozeReturnLabel, snoozeAt } from "./triageFormat";
 export type TriageShortcutAction =
   | "next"
   | "prev"
@@ -84,17 +85,6 @@ const shortWeekdayDateFmt = new Intl.DateTimeFormat("en-US", {
   day: "numeric",
 });
 
-const shortWeekdayFmt = new Intl.DateTimeFormat("en-US", {
-  timeZone: "America/Chicago",
-  weekday: "short",
-});
-
-const centralTimeFmt = new Intl.DateTimeFormat("en-US", {
-  timeZone: "America/Chicago",
-  hour: "numeric",
-  minute: "2-digit",
-});
-
 function formatUpcomingDay(iso: string): string {
   const day = iso.slice(0, 10);
   if (/^\d{4}-\d\d-\d\d$/.test(day)) {
@@ -106,18 +96,6 @@ function formatUpcomingDay(iso: string): string {
   const ms = Date.parse(iso);
   if (!Number.isFinite(ms)) return iso;
   return shortWeekdayDateFmt.format(ms).replace(",", "");
-}
-
-function formatSnoozeSlot(iso: string): string {
-  if (/^\d{4}-\d\d-\d\d$/.test(iso)) {
-    const noonUtc = Date.parse(iso + "T18:00:00Z");
-    if (Number.isFinite(noonUtc)) return shortWeekdayFmt.format(noonUtc) + " 8 AM";
-  }
-  const ms = Date.parse(iso);
-  if (!Number.isFinite(ms)) return "next morning 8 AM";
-  const wd = shortWeekdayFmt.format(ms);
-  const clock = centralTimeFmt.format(ms).replace(/:00\s*/, " ");
-  return `${wd} ${clock}`;
 }
 
 function conciseNextLabel(clientName: string, rawLabel: string): string {
@@ -154,11 +132,11 @@ export function formatCaughtUpSummary(
 
   const snoozed = items
     .filter((item) => item.kind === "snoozed" && item.snoozedUntil)
-    .sort((a, b) => Date.parse(a.snoozedUntil ?? "") - Date.parse(b.snoozedUntil ?? ""));
+    .sort((a, b) => snoozeAt(a.snoozedUntil) - snoozeAt(b.snoozedUntil));
 
   let snoozedLine = "";
   if (snoozed.length > 0) {
-    const slots = [...new Set(snoozed.map((item) => formatSnoozeSlot(item.snoozedUntil!)))];
+    const slots = [...new Set(snoozed.map((item) => formatSnoozeReturnLabel(item.snoozedUntil!)))];
     if (snoozed.length === 1) {
       snoozedLine = `1 snoozed item comes back ${slots[0]}.`;
     } else if (slots.length === 1) {

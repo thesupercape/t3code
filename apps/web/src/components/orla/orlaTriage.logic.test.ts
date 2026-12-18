@@ -2,10 +2,13 @@ import {
   displayTitle,
   systemNote,
   comparePriority,
+  partitionNeeds,
+  type RankedPoint,
   pointRevision,
   rankPoint,
   reviewBoundary,
 } from "./liveTriage";
+import { shapeDecisionPoint } from "./triageFormat";
 import type { Point } from "./orlaTriage.logic";
 import { describe, expect, it } from "vite-plus/test";
 import { clientMatcher } from "./clientMessages";
@@ -266,4 +269,105 @@ it("wakes a waiting item at Central midnight or on a new reply", () => {
   expect(
     rankPoint({ ...item, status: "Client replied" }, "blue", undefined, 0, start - 1).waiting,
   ).toBe(false);
+});
+
+it("ranks decisions globally within each tier and keeps question order on ties", () => {
+  const now = Date.parse("2026-12-16T18:00:00Z");
+  let questionOrder = 0;
+  const point = (id: string, fields: Partial<Point> = {}, bump = 0): RankedPoint => {
+    const source = {
+      id,
+      questionOrder: questionOrder++,
+      text: "Should we use blue?",
+      answerKey: id,
+      ...fields,
+    };
+    const rank = rankPoint(source, "red", undefined, bump, now);
+    return {
+      ...source,
+      rank,
+      shaped: shapeDecisionPoint(source, "Sample", rank.due, true, now, rank.followUp),
+      worked: 0,
+      search: "",
+      snoozed: false,
+      bucket: "Open",
+    };
+  };
+  const client = (id: string, open: RankedPoint[]) => ({
+    id,
+    open,
+    title: id,
+    badges: [],
+    points: open,
+    waiting: [],
+    settled: [],
+    snoozed: [],
+    tone: "red" as const,
+  });
+  const a = client("a", [
+    point("z"),
+    point("expired", {}, now - 86_400_001),
+    point("bump", {}, now - 1),
+    point("today", { priority: "today" }),
+    point("urgent", { priority: "urgent" }),
+    point("fast", { decisionClass: "fast_answer" }),
+    point("return", { waitingReturned: true }),
+    point("stale", { decisionClass: "draft_review", mayBeStale: true }),
+    point("reminder", { due: "2026-12-15", reminderOnly: true }),
+    point("security", { workKind: "access_alert" }),
+    point("within", { due: "2026-12-18T18:00:00Z" }),
+    point("outside", { due: "2026-12-18T18:00:01Z" }),
+    point("dueDraft", { due: "2026-12-18T18:00:00Z", decisionClass: "draft_review" }),
+    point("overdue", { due: "2026-12-10" }),
+  ]);
+  const b = client("b", [
+    point("draft", { decisionClass: "draft_review" }),
+    point("a", { due: "2026-12-18T18:00:00.500Z" }),
+  ]);
+  const order = () =>
+    partitionNeeds([a, b]).map((group) => group.clients.flatMap((c) => c.open.map((p) => p.id)));
+  const expected = [
+    ["urgent", "overdue", "dueDraft", "within", "security"],
+    ["bump"],
+    ["draft"],
+    ["fast"],
+    ["today", "return"],
+    ["a", "outside", "z", "expired", "stale", "reminder"],
+  ];
+  expect(order()).toEqual(expected);
+  a.open.reverse();
+  expect(order()).toEqual(expected);
+
+  const canonical = (id: string, minutes: number, bump = 0) =>
+    point(id, { priorityTier: "protected", sortKey: [0, 1, "9999", 1, minutes, 2, id] }, bump);
+  const ranked = partitionNeeds([
+    client("a", [
+      canonical("a", 10, now),
+      canonical("z", 2),
+      point("routine", { priorityTier: "ordinary" }, now),
+    ]),
+    client("b", [canonical("b", 1)]),
+  ]);
+  expect(ranked.map((g) => [g.label, g.clients.flatMap((c) => c.open.map((p) => p.id))])).toEqual([
+    ["Do first", ["b", "z", "a"]],
+    ["Other decisions", ["routine"]],
+  ]);
+
+  const deadline = (id: string, day: number) =>
+    point(id, { priorityTier: "protected", sortKey: [0, 1, "2026-12-" + day, 1, 5, 2, "loop"] });
+  const first = deadline("z-first", 14);
+  const second = deadline("a-second", 14);
+  const boxes = [
+    client("a", [deadline("12", 12), second, first]),
+    client("b", [deadline("13", 13)]),
+  ];
+  expect(partitionNeeds(boxes)[0]?.clients.map((c) => c.open.map((p) => p.id))).toEqual([
+    ["12"],
+    ["13"],
+    ["z-first", "a-second"],
+  ]);
+  expect(partitionNeeds(boxes, 2)[0]).toMatchObject({
+    count: 4,
+    clients: [{ open: [{ id: "12" }] }, { open: [{ id: "13" }] }],
+  });
 });

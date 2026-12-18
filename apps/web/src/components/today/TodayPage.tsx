@@ -1,6 +1,7 @@
 /* oxlint-disable shadcn/no-unknown-classes, t3code/no-untranslated-copy -- Private Today UI in English with styles in today.css. */
 import { OrlaToggle } from "../orla/OrlaDockControls";
 import { useTriageScroll, useTriageValue } from "../orla/triageView";
+import { countActiveTriageNeeds } from "../orla/triageNotifications.logic";
 import { TriageFeed } from "../orla/TriageFeed";
 import { Button } from "../ui/button";
 import { Link } from "@tanstack/react-router";
@@ -364,14 +365,7 @@ export function TodayPage(props: TodayPageProps) {
     watchDay === day ? watchedRuns : new Set<string>(),
   );
   const [reward, setReward] = useState<ReturnType<typeof advanceTodayRewards>["reward"]>(null);
-  const triageNeedsCount = (props.progress?.entries ?? []).filter(
-    (entry) =>
-      Boolean(entry.triage) &&
-      entry.area === "needs" &&
-      !entry.triage?.outcome &&
-      !entry.triage?.assignedElsewhere &&
-      !entry.triage?.blockedBy,
-  ).length;
+  const triageNeedsCount = countActiveTriageNeeds(props.progress?.entries ?? [], props.now);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Observe live snapshots and show newly confirmed completions.
   useEffect(() => {
     if (props.loading || props.liveReady === false) return;

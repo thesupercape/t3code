@@ -155,7 +155,9 @@ export function evaluateWaitingReturn(
   if (loop.owner !== "Client contact") return noReturn;
   if (loop.status !== "watching") return noReturn;
   if (loop.decision === "not_needed" || loop.decision === "dismissed") return noReturn;
-  if (loop.snoozeUntil && nowMs !== undefined) {
+  if (loop.snoozeUntil && /^\d{4}-\d\d-\d\d$/.test(loop.snoozeUntil)) {
+    if (loop.snoozeUntil > todayCentral) return noReturn;
+  } else if (loop.snoozeUntil && nowMs !== undefined) {
     const snoozeMs = Date.parse(loop.snoozeUntil);
     if (Number.isFinite(snoozeMs) && snoozeMs > nowMs) return noReturn;
   }
@@ -311,7 +313,9 @@ with db:
         row = dict(raw)
         if row.get('snooze_until'):
             try:
-                if loops.instant(row['snooze_until']) > now_utc:
+                snooze = row['snooze_until']
+                if (snooze > today_iso if re.fullmatch(r'\d{4}-\d\d-\d\d', snooze)
+                        else loops.instant(snooze) > now_utc):
                     continue
             except Exception:
                 pass

@@ -2,6 +2,7 @@ import { expect, it } from "@effect/vitest";
 import {
   normalizeQuestionForConflict,
   resolveStaleTriageConflict,
+  triageChangeKey,
   type StaleTriageEntrySnapshot,
 } from "./TodayTriageConflict.ts";
 
@@ -104,4 +105,16 @@ it("never tells Christine to check Connect when an item is already handled or go
     }),
   });
   expect(nudgedRes.resolution).toBe("already_handled");
+});
+
+it("does not turn a snooze or a read-only review into answer authority on retry", () => {
+  const held = entry({
+    triage: { ...entry().triage, eligible: false, snoozedUntil: "2027-03-15" },
+  });
+  expect(triageChangeKey("unsnooze", held)).toBe(held.triage?.actionKey);
+  for (const freshEntry of [held, entry({ triage: { ...entry().triage, readOnly: true } })]) {
+    for (const action of ["answer", "ask", "defer"]) {
+      expect(resolveStaleTriageConflict({ action, freshEntry }).resolution).toBe("unavailable");
+    }
+  }
 });

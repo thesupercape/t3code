@@ -1,6 +1,11 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Hash local identifiers before returning Today snapshots.
 import * as NodeCrypto from "node:crypto";
-import { TriageAnswer, type TodayEntry, type TriageHeldBack } from "@t3tools/contracts";
+import {
+  TriageAnswer,
+  TriagePriorityFields,
+  type TodayEntry,
+  type TriageHeldBack,
+} from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { centralDay, emptyEntry, execute } from "./TodayT3.ts";
 import { evaluateWaitingReturn } from "./TodayWaitingReturn.ts";
@@ -16,7 +21,25 @@ from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 sys.path.insert(0, str(Path.home()/'Codex_Workroom/Automation_Harnesses/fix_review'))
-import live_review as review
+try:
+    import live_review as review
+    import triage_priority
+except ModuleNotFoundError as exc:
+    if exc.name != 'triage_priority':
+        raise
+    # Newer orla_records imports the helper during live_review startup. Let it
+    # add no ranking fields so the same legacy eligibility checks still run.
+    if 'live_review' not in sys.modules:
+        from types import ModuleType
+        legacy = ModuleType('triage_priority')
+        legacy.decision_priority = lambda *args, **kwargs: {}
+        legacy.classify_decision = lambda *args, **kwargs: None
+        legacy.deadline = lambda row: row.get('due_at')
+        sys.modules['triage_priority'] = legacy
+        import live_review as review
+    triage_priority = None
+decision_priority = getattr(triage_priority, 'decision_priority', None)
+deadline = getattr(triage_priority, 'deadline', None)
 
 now = datetime.now(timezone.utc)
 now_year = now.astimezone(review.loops.CENTRAL).year
@@ -131,6 +154,61 @@ try:
     stale = stale_ids(rows)
 except Exception:
     stale = set()
+def still_snoozed(value):
+    if re.fullmatch(r'\\d{4}-\\d\\d-\\d\\d', value):
+        return value > today
+    return review.loops.instant(value) > now
+
+def priority_fields(row, question=None):
+    rec = row['record']
+    # A sibling may narrow the ask, but must retain the original prompt,
+    # evidence and pre-redaction vetoes on the verified record.
+    if question == (row.get('done_looks_like') or '') + ' Does that cover it?':
+        question = ''
+    if decision_priority and (question is not None or 'eligible' not in rec):
+        rank = decision_priority(row, now, question=question)
+    else:
+        rank = rec
+    eligible = (row['owner'] == 'Christine' and row['status'] in ('watching','ready_for_signoff')
+                and not rec['answered'] and row['decision'] not in ('not_needed','dismissed')
+                and rec.get('eligible', True) and rank.get('eligible', rec['needs_me']))
+    if eligible and 'eligible' not in rank:
+        if row['snooze_until'] and still_snoozed(row['snooze_until']):
+            eligible = False
+        for day in re.findall(r'^Triage: (?:Waiting on (?:Client|Vendor)|On hold \\(Not now\\)) until (\\d{4}-\\d\\d-\\d\\d)\\b', row['summary'], re.M):
+            try:
+                if still_snoozed(day):
+                    eligible = False
+            except ValueError:
+                eligible = False
+    if not eligible:
+        return dict(eligible=False)
+    fields = dict(eligible=True, priorityKind=rank.get('priority_kind'),
+                  checkRequired=bool(rank.get('check_required')))
+    if rank.get('priority_tier'):
+        fields['priorityTier'] = rank['priority_tier']
+    if rank.get('sort_key'):
+        fields['sortKey'] = rank['sort_key']
+    return fields
+
+def sibling_priority(row, card):
+    action = card['action']
+    rec = row['record']
+    shown = review.masked(action)
+    default = shown if shown.endswith('?') else 'How should we handle this? ' + shown
+    question = action if card['question'] == default else card['question']
+    if rec.get('verified_draft'):
+        # Only a displayed handoff from the verified wording may borrow the hidden review request.
+        handoff = question.strip().rstrip('.!?')
+        if re.fullmatch(r'(?:please )?(?:open in outlook|(?:open|review) (?:the )?draft(?: in outlook)?)', handoff, re.I):
+            parts = re.split(r'(?<=[.!?])\\s+|\\n+', rec['left'].strip())
+            if any(part.rstrip('.!?') == handoff for part in parts):
+                return priority_fields(row)
+        # The classifier also inherits the request when the question equals the entire record text.
+        row = dict(row, record=dict(rec, draft_review_requested=False))
+    return priority_fields(row, question)
+
+source_rows = {r['id']: r for r in rows}
 decisions = []
 loops = {}
 for r in rows:
@@ -138,7 +216,7 @@ for r in rows:
     if r['status'] == 'parked' and not dismissed:
         continue
     snoozed_until = ''
-    if r['snooze_until'] and review.loops.instant(r['snooze_until']) > now:
+    if r['snooze_until'] and still_snoozed(r['snooze_until']):
         snoozed_until = r['snooze_until']
     rec = r['record']
     outcome = ('proved_done' if r['status']=='proved_done' else
@@ -188,7 +266,9 @@ for r in rows:
     source_at = newest_src.get('at', '') if newest_src else ''
     source_excerpts = [s.get('excerpt', '') for s in srcs if s.get('excerpt')] + mail_subjects.get(r['id'], [])
     checked = re.search(r'^Checked against records: ([0-9T:+.-]+)$', summary_text, re.M)
-    row = dict(mayBeStale=r['id'] in stale, checkedAt=checked[1] if checked else '',
+    row = dict(**priority_fields(r),
+        reminderOnly=bool(deadline and r.get('due_at') and not deadline(r)),
+        mayBeStale=r['id'] in stale, checkedAt=checked[1] if checked else '',
         readOnly=bool(rec.get('read_only')),owner=r['owner'], actingOwner=acting_owner,
         yesEffect=review.masked(yes_effect) if yes_effect else '',
         noEffect=review.masked(no_effect) if no_effect else '',
@@ -213,9 +293,7 @@ for r in rows:
         priority=r['priority'], at=r['updated_at'], due=r['due_at'], threadId=r['owner_thread_id'],
         cadence=cadences.get(r['client_id'], ''),
         detail=review.masked(rec['changed']), unchecked=review.masked(rec['left']),
-        needs=rec['needs_me'] or r['status']=='ready_for_signoff',
-        assignedElsewhere=(r['status']=='watching' and r.get('owner') in review.loops.OWNERS
-                           and r['owner']!='Christine'),
+        needs=rec['needs_me'], assignedElsewhere=r['owner']!='Christine',
         outcome=outcome, private=is_private(r) or is_private(rec),
         replyAt=max((s['at'] for s in srcs if s['label']=='Latest reply'), default=''))
     loops[r['id']] = row
@@ -226,7 +304,7 @@ for c in cards:
         if base:
             resolved_keys.add(c['key'])
         continue
-    if base and (base['outcome'] or base.get('snoozedUntil')):
+    if c['kind']=='loop' and (not base or not base['eligible'] or base['outcome'] or base.get('snoozedUntil')):
         continue
     review.present(c, wording)
     raw_rev = str(c.get('revision') or '').strip()
@@ -241,6 +319,10 @@ for c in cards:
     facts = c['facts'] + [' · '.join(line) for line in display.get('lines', [])]
     cq = card_questions.get((c['id'], c['version'])) if (not base and c['kind']=='chat') else None
     item = dict(base or {})
+    if base:
+        for field in ('priorityTier','sortKey'):
+            item.pop(field, None)
+        item.update(sibling_priority(source_rows[c['key']], c))
     item.update(id=base['id'] if base and not c['index'] else 'decision:'+c['id'],
         cardId=c['id'] if (not base and c['kind']=='chat') else '',
         cardVersion=c['version'] if (not base and c['kind']=='chat') else '',
@@ -393,11 +475,15 @@ const rowSchema = Schema.Struct({
   sourceLabel: optionalText,
   sourceAt: optionalText,
   workKind: optionalText,
+  decisionClass: Schema.optionalKey(
+    Schema.Literals(["", "draft_review", "fast_answer", "check_draft"]),
+  ),
+  reminderOnly: Schema.optionalKey(Schema.Boolean),
   choices: Schema.optionalKey(Schema.Array(Schema.String)),
   status: Schema.String,
   detail: Schema.String,
   needs: Schema.Boolean,
-  readOnly: Schema.optionalKey(Schema.Boolean),
+  ...TriagePriorityFields,
   owner: optionalText,
   actingOwner: optionalText,
   yesEffect: optionalText,
@@ -720,6 +806,12 @@ function connectEntries(output: string) {
   const entries: TodayEntry[] = [];
   const heldBack: TriageHeldBack[] = [];
   const itemBoundEligible = new Set<string>();
+  // Connect's final tie-breaker is a private loop ID. Preserve its lexical
+  // order on the wire without disclosing identifiers to remote clients.
+  const ids = [
+    ...new Set([...decisions, ...loops].flatMap((row) => (row.sortKey ? [row.sortKey[6]] : []))),
+  ].sort();
+  const tieBreakers = new Map(ids.map((id, index) => [id, String(index).padStart(10, "0")]));
   const prompts = new Set(decisions);
   for (const row of [...decisions, ...loops.filter((loop) => !covered.has(loop.id))]) {
     if (
@@ -783,10 +875,11 @@ function connectEntries(output: string) {
       /^\d{4}-\d\d-\d\d$/.test(row.remind) &&
       row.remind > todayCentral,
     );
+    const agentOwned = row.owner && row.owner !== "Christine" && row.owner !== "Client contact";
+    const excluded =
+      row.eligible === false || agentOwned || Boolean(row.snoozedUntil) || hasFutureWaitingReminder;
     const waitingReturned = Boolean(
-      !row.outcome &&
-      !hasFutureWaitingReminder &&
-      (waitingEval?.shouldReturn || plain(row.followUpDueLabel)),
+      !excluded && !row.outcome && (waitingEval?.shouldReturn || plain(row.followUpDueLabel)),
     );
     const waitingReturnReason = waitingEval?.shouldReturn
       ? waitingEval.label
@@ -794,6 +887,7 @@ function connectEntries(output: string) {
         ? `Follow-up due (${plain(row.followUpDueLabel)})`
         : "";
     const blockedBy =
+      !excluded &&
       !row.outcome &&
       !waitingReturned &&
       !row.manualReturn &&
@@ -806,7 +900,9 @@ function connectEntries(output: string) {
     // A new reply or overdue waiting item returns to Christine's Needs-you lane.
     // Items blocked on someone else belong in Waiting, labeled with who.
     const assignedElsewhere =
-      row.assignedElsewhere && !isPrompt && !row.outcome && !waitingReturned;
+      (agentOwned || row.owner === "Client contact" || (row.assignedElsewhere && !isPrompt)) &&
+      !row.outcome &&
+      !waitingReturned;
     const effectiveOwner = blockedBy ? "Client contact" : plain(row.owner);
     const effectiveWaitingOn = blockedBy || plain(row.waitingOn);
     const loop = row.loopId || row.id;
@@ -817,22 +913,45 @@ function connectEntries(output: string) {
       at && loop.startsWith("loop:")
         ? opaque(loop + "@" + at) + "." + opaque(row.revision ?? "") + "." + opaque(reply ?? "")
         : "";
+    const active = !excluded && !row.outcome && !assignedElsewhere && !blockedBy;
     const answerKey =
       actionable &&
-      !assignedElsewhere &&
-      !blockedBy &&
-      (isPrompt ||
-        row.needs ||
-        waitingReturned ||
-        row.owner === "Christine" ||
-        Boolean(row.snoozedUntil))
+      active &&
+      (isPrompt || row.needs || waitingReturned || row.owner === "Christine")
         ? loopVersionKey
-        : !row.outcome && !row.readOnly && row.cardId && row.cardVersion
+        : active && !row.readOnly && row.cardId && row.cardVersion
           ? "card:" + opaque(row.cardId) + "." + opaque(row.cardVersion)
           : "";
     const entryId = "connect:" + opaque(row.id);
     const itemBoundAllowed = allowsItemBound(row);
     if (itemBoundAllowed) itemBoundEligible.add(entryId);
+    const kind = row.priorityKind === undefined ? row.decisionClass : row.priorityKind;
+    const checkDraft = Boolean(
+      row.checkRequired ||
+      kind === "check_draft" ||
+      (kind === "draft_review" && (row.mayBeStale || reply || row.answeredText)),
+    );
+    const priorityKind = active && !checkDraft && !row.mayBeStale ? row.priorityKind : null;
+    const decisionClass = !active
+      ? undefined
+      : checkDraft
+        ? "check_draft"
+        : row.mayBeStale || (kind === "fast_answer" && !answerKey)
+          ? undefined
+          : kind;
+    const keepRank =
+      active &&
+      ((row.priorityTier !== "draft_review" && row.priorityTier !== "fast_answer") ||
+        row.priorityTier === priorityKind);
+    const key = keepRank && row.sortKey;
+    // These fixed work kinds contain underscores, which the free-text
+    // sanitizer otherwise treats as opaque identifiers.
+    const workKind =
+      row.workKind === "access_alert" ||
+      row.workKind === "monthly_reconciliation" ||
+      row.workKind === "chat_work"
+        ? row.workKind
+        : plain(row.workKind);
     const safeChoices = row.choices?.map(plain).filter(Boolean) ?? [];
     entries.push({
       ...emptyEntry,
@@ -854,7 +973,7 @@ function connectEntries(output: string) {
         ? "done"
         : blockedBy
           ? "working"
-          : !assignedElsewhere && (row.needs || waitingReturned || reply)
+          : active && (row.needs || waitingReturned || reply)
             ? "needs"
             : "working",
       nextAction: unchecked,
@@ -863,14 +982,36 @@ function connectEntries(output: string) {
       machine: "Mavis",
       destination: "Connect",
       triage: {
-        ...(loop.startsWith("loop:") ? { refreshKey: "connect:" + opaque(loop) } : {}),
-        ...(row.mayBeStale ? { mayBeStale: true } : {}),
+        ...(!row.readOnly && loop.startsWith("loop:")
+          ? { refreshKey: "connect:" + opaque(loop) }
+          : {}),
+        ...(row.mayBeStale || checkDraft ? { mayBeStale: true } : {}),
+        ...(decisionClass ? { decisionClass } : {}),
+        ...(row.eligible !== undefined ? { eligible: row.eligible } : {}),
+        ...(row.readOnly !== undefined ? { readOnly: row.readOnly } : {}),
+        ...(row.checkRequired !== undefined || checkDraft ? { checkRequired: checkDraft } : {}),
+        ...(row.priorityKind !== undefined ? { priorityKind } : {}),
+        ...(keepRank && row.priorityTier ? { priorityTier: row.priorityTier } : {}),
+        ...(key
+          ? {
+              sortKey: [
+                key[0],
+                key[1],
+                key[2],
+                key[3],
+                key[4],
+                key[5],
+                tieBreakers.get(key[6])!,
+              ] as const,
+            }
+          : {}),
+        ...(row.reminderOnly ? { reminderOnly: true } : {}),
         ...(stamp(row.checkedAt) ? { checkedAt: stamp(row.checkedAt)! } : {}),
         ...(actionable ? { actionKey: loopVersionKey } : {}),
         ...(answerKey ? { answerKey } : {}),
         ...(plain(row.actionTitle) ? { actionTitle: plain(row.actionTitle) } : {}),
         ...(plain(row.question) ? { question: plain(row.question) } : {}),
-        ...(plain(row.workKind) ? { workKind: plain(row.workKind) } : {}),
+        ...(workKind ? { workKind } : {}),
         ...(safeChoices.length ? { choices: safeChoices } : {}),
         ...(plain(row.sourceLabel) ? { sourceLabel: plain(row.sourceLabel) } : {}),
         ...(stamp(row.sourceAt) ? { sourceAt: stamp(row.sourceAt)! } : {}),

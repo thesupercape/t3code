@@ -52,6 +52,15 @@ export interface Point extends Target {
   actionTitle?: string | undefined;
   question?: string | undefined;
   workKind?: string | undefined;
+  reminderOnly?: boolean | undefined;
+  eligible?: boolean | undefined;
+  readOnly?: boolean | undefined;
+  checkRequired?: boolean | undefined;
+  priorityKind?: NonNullable<TodayEntry["triage"]>["priorityKind"];
+  priorityTier?: NonNullable<TodayEntry["triage"]>["priorityTier"];
+  questionOrder?: number;
+  sortKey?: NonNullable<TodayEntry["triage"]>["sortKey"];
+  decisionClass?: NonNullable<TodayEntry["triage"]>["decisionClass"];
   choices?: readonly string[] | undefined;
   sourceLabel?: string | undefined;
   sourceAt?: string | undefined;
