@@ -269,7 +269,7 @@ describe("CodexAdapterV2 runtime policy", () => {
           skill_approval: false,
         },
       });
-      assert.equal(fullAccess.approvalsReviewer, "user");
+      assert.equal(fullAccess.approvalsReviewer, "auto_review");
       assert.equal(fullAccess.sandboxPolicy?.type, "dangerFullAccess");
     }),
   );
@@ -849,7 +849,7 @@ function codexReplayPreamble(input: {
           cwd: "/workspace",
           model: "gpt-5.4",
           approvalPolicy: "never",
-          approvalsReviewer: "user",
+          approvalsReviewer: input.turnPolicy === undefined ? "auto_review" : "user",
           sandboxPolicy: { type: "dangerFullAccess" },
           ...input.turnPolicy,
           summary: "auto",
@@ -3907,7 +3907,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         },
         "full-access": {
           approvalPolicy: "never",
-          approvalsReviewer: "user",
+          approvalsReviewer: "auto_review",
           sandboxPolicy: { type: "dangerFullAccess" },
         },
       } as const;
@@ -5562,7 +5562,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
                   cwd: "/workspace",
                   model: "gpt-5.4",
                   approvalPolicy: "never",
-                  approvalsReviewer: "user",
+                  approvalsReviewer: "auto_review",
                   sandboxPolicy: { type: "dangerFullAccess" },
                   summary: "auto",
                   collaborationMode: { mode: "default", settings: { model: "gpt-5.4" } },
@@ -10655,7 +10655,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
                 cwd: "/workspace",
                 model: "gpt-5.4",
                 approvalPolicy: "never",
-                approvalsReviewer: "user",
+                approvalsReviewer: "auto_review",
                 sandboxPolicy: { type: "dangerFullAccess" },
                 summary: "auto",
                 collaborationMode: { mode: "default", settings: { model: "gpt-5.4" } },
@@ -11949,6 +11949,46 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       nativeTurnId: "unused",
       prompt: "unused",
     }).slice(0, 5);
+    it.effect("routes full-access restart command checks to Codex on load", () =>
+      Effect.gen(function* () {
+        const harness = yield* makeCodexReplayHarness(
+          makeCodexReplayTranscript({
+            scenario: "full-access-restart",
+            entries: [
+              ...sessionStart,
+              ...request(
+                3,
+                "thread/resume",
+                {
+                  threadId: nativeThreadId,
+                  excludeTurns: true,
+                  config: CodexAdapterV2.CODEX_THREAD_CONFIG,
+                  approvalPolicy: {
+                    granular: {
+                      mcp_elicitations: true,
+                      request_permissions: false,
+                      rules: false,
+                      sandbox_approval: false,
+                      skill_approval: false,
+                    },
+                  },
+                  approvalsReviewer: "auto_review",
+                  sandbox: "danger-full-access",
+                },
+                { thread: { id: nativeThreadId, updatedAt: 1782622450 } },
+              ),
+            ],
+          }),
+          () => Effect.void,
+        );
+        yield* harness.runtime.resumeThread({
+          providerThread: harness.providerThread,
+          modelSelection: CODEX_TEST_MODEL_SELECTION,
+          runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
+          restartContinuationRunId: RunId.make("restart-full-access"),
+        });
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+    );
     const goalTurnInput = (
       harness: {
         readonly threadId: ThreadId;
