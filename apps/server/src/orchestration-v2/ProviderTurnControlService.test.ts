@@ -132,6 +132,8 @@ function layerProjectionStore(
   return Layer.succeed(
     ProjectionStore.ProjectionStoreV2,
     ProjectionStore.ProjectionStoreV2.of({
+      getHandoffItems: () => Effect.die("unused getHandoffItems"),
+      sumTurnStartHistory: () => Effect.die("unused sumTurnStartHistory"),
       applyStoredEvents: () => Effect.die("unused applyStoredEvents"),
       getPendingHandoffSnapshot: () => Effect.die("unused getPendingHandoffSnapshot"),
       findWelcomeThreadId: () => Effect.die("unused findWelcomeThreadId"),

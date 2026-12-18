@@ -113,6 +113,8 @@ import type * as ProviderContinuationRequests from "@t3tools/provider-core/serve
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import * as ClaudeAdapterV2 from "./ClaudeAdapterV2.ts";
 import {
+  CLAUDE_COMPACTION_TITLE,
+  isUnusedClaudeCompaction,
   claudeCompactionCutPoint,
   claudePreparedCompactionTail,
 } from "./claudePreparedCompaction.ts";
@@ -2903,7 +2905,67 @@ describe("ClaudeAdapterV2 native fork", () => {
 });
 
 describe("ClaudeAdapterV2 background compaction", () => {
-  it("cuts only where every tool call has its result, and copies only a tail that answers its own calls", () => {
+  it("only accepts enqueues accounted for by the copy's own /compact or task notification", () => {
+    const notification =
+      "<task-notification>\n<task-id>bg</task-id>\n<status>stopped</status>\n</task-notification>";
+    const enqueue = (content: string) => ({
+      type: "queue-operation",
+      operation: "enqueue",
+      content,
+    });
+    const system = {
+      type: "user",
+      uuid: "n1",
+      parentUuid: "c1",
+      isSidechain: false,
+      origin: { kind: "task-notification" },
+      promptSource: "system",
+      queueTranscriptOnly: true,
+      message: { role: "user", content: notification },
+    };
+    const copy = (...rows: ReadonlyArray<object>) =>
+      [
+        { type: "custom-title", customTitle: CLAUDE_COMPACTION_TITLE, sessionId: "copy" },
+        { type: "user", uuid: "c1", parentUuid: null, forkedFrom: { messageUuid: "s1" } },
+        ...rows,
+      ]
+        .map((row) => encodeJsonString(row))
+        .join("\n");
+    const unlabelled = { type: "queue-operation", operation: "enqueue", sessionId: "copy" };
+    const command = {
+      type: "user",
+      sessionId: "copy",
+      rowSource: "local",
+      message: { role: "user", content: "<command-name>/compact</command-name>\n" },
+    };
+    assert.isTrue(isUnusedClaudeCompaction(copy(unlabelled, command)));
+    assert.isTrue(isUnusedClaudeCompaction(copy(unlabelled, command), "s1"));
+    assert.isFalse(isUnusedClaudeCompaction(copy(unlabelled), "s1"));
+    assert.isFalse(isUnusedClaudeCompaction(copy(unlabelled, { ...command, forkedFrom: {} })));
+    assert.isFalse(isUnusedClaudeCompaction(copy(unlabelled, { ...command, sessionId: "other" })));
+    assert.isFalse(isUnusedClaudeCompaction(copy(unlabelled, command, unlabelled), "s1"));
+    assert.isFalse(isUnusedClaudeCompaction(copy(enqueue("/compact"), command, unlabelled)));
+
+    const notified = copy(enqueue(notification), enqueue("/compact"), system);
+    assert.isTrue(isUnusedClaudeCompaction(notified, "s1"));
+    // Applying the copy still refuses it; only cleanup accepts the notification.
+    assert.isFalse(isUnusedClaudeCompaction(notified));
+    const prompt = `${notification}\nWhat causes this message?`;
+    assert.isFalse(isUnusedClaudeCompaction(copy(enqueue(prompt), enqueue("/compact")), "s1"));
+    assert.isFalse(
+      isUnusedClaudeCompaction(
+        copy(enqueue(notification), enqueue("/compact"), system, enqueue(notification)),
+        "s1",
+      ),
+    );
+    // A notification copied from the source does not account for a new enqueue in the copy.
+    const inherited = { ...system, uuid: "n0", forkedFrom: { messageUuid: "s0" } };
+    assert.isFalse(
+      isUnusedClaudeCompaction(copy(inherited, enqueue(notification), enqueue("/compact")), "s1"),
+    );
+  });
+
+  it("cuts compaction only where every tool call has its result and copies a self-contained tail", () => {
     const sessionId = "44444444-4444-4444-8444-444444444444";
     const copySessionId = "55555555-5555-4555-8555-555555555555";
     const line = (
@@ -2942,33 +3004,30 @@ describe("ClaudeAdapterV2 background compaction", () => {
     assert.equal(claudeCompactionCutPoint(parallel.join("\n")), "a0");
     assert.equal(claudeCompactionCutPoint(finished.join("\n")), "a2");
 
-    const copyAt = (cutPoint: string) =>
-      [
-        { type: "user", uuid: "c0", parentUuid: null, sessionId: copySessionId },
-        {
-          type: "assistant",
-          uuid: "c1",
-          parentUuid: "c0",
-          sessionId: copySessionId,
-          forkedFrom: { sessionId, messageUuid: cutPoint },
-        },
-        {
-          type: "system",
-          subtype: "compact_boundary",
-          uuid: "c2",
-          parentUuid: null,
-          sessionId: copySessionId,
-        },
-        {
-          type: "user",
-          uuid: "c3",
-          parentUuid: "c2",
-          isCompactSummary: true,
-          sessionId: copySessionId,
-        },
-      ]
-        .map((entry) => JSON.stringify(entry))
-        .join("\n");
+    const copyAt = (cutPoint: string) => [
+      { type: "user", uuid: "c0", parentUuid: null, sessionId: copySessionId },
+      {
+        type: "assistant",
+        uuid: "c1",
+        parentUuid: "c0",
+        sessionId: copySessionId,
+        forkedFrom: { sessionId, messageUuid: cutPoint },
+      },
+      {
+        type: "system",
+        subtype: "compact_boundary",
+        uuid: "c2",
+        parentUuid: null,
+        sessionId: copySessionId,
+      },
+      {
+        type: "user",
+        uuid: "c3",
+        parentUuid: "c2",
+        isCompactSummary: true,
+        sessionId: copySessionId,
+      },
+    ];
     let next = 0;
     const tail = (source: ReadonlyArray<string>, cutPoint: string, settledCursor?: string) =>
       claudePreparedCompactionTail({
@@ -2978,8 +3037,7 @@ describe("ClaudeAdapterV2 background compaction", () => {
         sourceSessionId: sessionId,
         copySessionId,
         cutPoint,
-        newUuid: () => `n${next++}`,
-      })?.lines;
+      })?.lines(() => `n${next++}`);
     assert.lengthOf(tail(finished, "a0") ?? [], 5);
     assert.isUndefined(tail(finished.slice(0, 2), "a0", "a2"));
     const steers = ["first", "second"].map((prompt) =>

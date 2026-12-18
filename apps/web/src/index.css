@@ -2,6 +2,8 @@
 @layer theme, base, clerk, components, utilities;
 @import "tailwindcss";
 @import "./components/birthday.css";
+/* The terminal surface builds its DOM with utility classes from the shared package. */
+@source "../../../packages/terminal-ghostty/src";
 
 /* Resizing changes this value every frame. Only width consumers opt into inheriting it. */
 @property --resizable-width {
@@ -2024,6 +2026,12 @@ code {
 }
 
 .drag-region [data-drag-region-clipped-no-drag] * {
+  -webkit-app-region: initial;
+}
+
+/* A fullscreen window cannot move, and drag regions there trigger stray pointermove
+   events on no-drag controls (electron/electron#55100). */
+[data-window-fullscreen] .drag-region {
   -webkit-app-region: initial;
 }
 

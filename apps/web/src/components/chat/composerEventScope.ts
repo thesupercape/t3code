@@ -1,6 +1,6 @@
 import { useComposerHandleContext } from "../../composerHandleContext";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
-import { useOwnerWindow } from "../../lib/ownerWindow";
+import { isElementOfAnyWindow, useOwnerWindow } from "../../lib/ownerWindow";
 
 const COMPOSER_FLOATING_LAYER_SELECTOR = [
   '[data-composer-drawer-layer="true"]',
@@ -11,7 +11,7 @@ export const composerFloatingLayerProps = {
   "data-chat-composer-floating-layer": "true",
 } as const;
 
-export function useComposerMenuProps() {
+export function useComposerMenuProps(triggerRef?: React.RefObject<HTMLElement | null>) {
   const composerRef = useComposerHandleContext();
   const isCoarsePointer = useMediaQuery({ pointer: "coarse" });
   const ownerDocument = useOwnerWindow().document;
@@ -25,6 +25,7 @@ export function useComposerMenuProps() {
             const activeElement = ownerDocument.activeElement;
             if (
               activeElement !== ownerDocument.body &&
+              activeElement !== triggerRef?.current &&
               !isInsideComposerFloatingLayer(activeElement)
             ) {
               return false;
@@ -37,19 +38,19 @@ export function useComposerMenuProps() {
 }
 
 export function isInsideComposerFloatingLayer(target: EventTarget | null): boolean {
-  return target instanceof Element && target.closest(COMPOSER_FLOATING_LAYER_SELECTOR) !== null;
+  return isElementOfAnyWindow(target) && target.closest(COMPOSER_FLOATING_LAYER_SELECTOR) !== null;
 }
 
 export function isInsideCollapsedComposerControls(target: EventTarget | null): boolean {
   return (
-    target instanceof Element &&
+    isElementOfAnyWindow(target) &&
     target.closest('[data-chat-composer-collapsed-controls="true"]') !== null
   );
 }
 
 export function isInsideRestingComposerControlScope(target: EventTarget | null): boolean {
   return (
-    target instanceof Element &&
+    isElementOfAnyWindow(target) &&
     (target.closest('[data-chat-composer-resting-controls="true"]') !== null ||
       target.closest('[data-chat-composer-resting-images="true"]') !== null ||
       target.closest("[data-composer-context-control]") !== null ||

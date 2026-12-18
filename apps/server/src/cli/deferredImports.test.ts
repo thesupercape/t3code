@@ -16,6 +16,10 @@ const hooks = vi.hoisted(() => ({
   runClaudeHistoryWorker: vi.fn(async () => {}),
 }));
 
+vi.mock("../persistence/DatabaseMaintenance.ts", () => {
+  hooks.importsAttempted.push("DatabaseMaintenance");
+  throw new Error("maintenance import failed");
+});
 vi.mock("../server.ts", () => {
   hooks.importsAttempted.push("server");
   throw new Error("server import failed");
@@ -44,7 +48,13 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("CLI deferred imp
   it.effect("runs commands that do not need them without loading them", () =>
     Effect.gen(function* () {
       hooks.importsAttempted.length = 0;
-      for (const args of [["--version"], ["--help"], ["project", "--help"], ["thread", "--help"]]) {
+      for (const args of [
+        ["--version"],
+        ["--help"],
+        ["project", "--help"],
+        ["thread", "--help"],
+        ["thread", "start", "--help"],
+      ]) {
         yield* runCli(args);
       }
       assert.deepEqual(hooks.importsAttempted, []);

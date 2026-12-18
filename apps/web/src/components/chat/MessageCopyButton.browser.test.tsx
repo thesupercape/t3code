@@ -27,7 +27,7 @@ it("explains a denied clipboard write and lets the same message be copied again"
   await copy.click();
 
   await expect.element(page.getByText("Copied!", { exact: true })).not.toBeInTheDocument();
-  await expect.element(copy).toBeDisabled();
+  await expect.element(screen.getByRole("button", { name: "Copied" })).toBeDisabled();
 });
 
 it("copies the message with a fake Electron bridge when renderer permission is denied", async () => {

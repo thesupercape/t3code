@@ -137,6 +137,16 @@ describe("V2 preview upgrade", () => {
         [155, "HomeWidgetInlineWorkOutput"],
         [156, "ActiveThreadGroupIndex"],
         [157, "WebhookTaskDueIndex"],
+        [158, "GuestShareLookupIndex"],
+        [159, "RunUpdatedEventIndex"],
+        [160, "WorkflowRunsByWorkflowIndex"],
+        [161, "WorkflowExpiryIndexes"],
+        [162, "WorkflowRunningStepIndex"],
+        [163, "FreshContextRunIndex"],
+        [164, "WorkflowRunsParentWaitIndex"],
+        [165, "LiveRunForkIndex"],
+        [166, "ProjectSettledThreadsIndex"],
+        [167, "TimelineHistoryReadIndexes"],
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
       assert.deepStrictEqual(yield* sql`SELECT * FROM orchestration_v2_legacy_imports`, imports);
@@ -317,6 +327,16 @@ describe("V2 preview upgrade", () => {
         [155, "HomeWidgetInlineWorkOutput"],
         [156, "ActiveThreadGroupIndex"],
         [157, "WebhookTaskDueIndex"],
+        [158, "GuestShareLookupIndex"],
+        [159, "RunUpdatedEventIndex"],
+        [160, "WorkflowRunsByWorkflowIndex"],
+        [161, "WorkflowExpiryIndexes"],
+        [162, "WorkflowRunningStepIndex"],
+        [163, "FreshContextRunIndex"],
+        [164, "WorkflowRunsParentWaitIndex"],
+        [165, "LiveRunForkIndex"],
+        [166, "ProjectSettledThreadsIndex"],
+        [167, "TimelineHistoryReadIndexes"],
       ]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );

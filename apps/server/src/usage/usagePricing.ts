@@ -28,6 +28,34 @@ export interface ModelRate {
 
 export type RateTable = ReadonlyMap<string, ModelRate>;
 
+function sameModelRate(a: ModelRate | undefined, b: ModelRate | undefined): boolean {
+  return (
+    a === b ||
+    (a !== undefined &&
+      b !== undefined &&
+      a.inputCostPerToken === b.inputCostPerToken &&
+      a.outputCostPerToken === b.outputCostPerToken &&
+      a.cacheReadCostPerToken === b.cacheReadCostPerToken &&
+      a.cacheCreationCostPerToken === b.cacheCreationCostPerToken &&
+      a.cacheCreation1hCostPerToken === b.cacheCreation1hCostPerToken &&
+      sameModelRate(a.above200kTokens, b.above200kTokens) &&
+      sameModelRate(a.above272kTokens, b.above272kTokens) &&
+      sameModelRate(a.priority, b.priority) &&
+      sameModelRate(a.fast, b.fast) &&
+      sameModelRate(a.ultrafast, b.ultrafast) &&
+      sameModelRate(a.flex, b.flex))
+  );
+}
+
+export function sameRateTable(a: RateTable, b: RateTable): boolean {
+  if (a === b) return true;
+  if (a.size !== b.size) return false;
+  for (const [key, rate] of a) {
+    if (!sameModelRate(rate, b.get(key))) return false;
+  }
+  return true;
+}
+
 /** Custom prices use the exact model key supplied by the user. */
 export function createOverrideRateTable(
   overrides: Readonly<Record<string, UsageModelPriceOverride>>,

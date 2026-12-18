@@ -29,6 +29,7 @@ import {
   CheckpointId,
   EnvironmentId,
   MessageId,
+  McpServerName,
   type ModelSelection,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -42,6 +43,7 @@ import {
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveSelfInvocation } from "@t3tools/shared/nodeRuntime";
+import { SpawnExecutableResolution } from "@t3tools/shared/shell";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -229,6 +231,14 @@ describe("acpPerTurnPromptUsage", () => {
 
 describe("acpToolCallDiffPatch", () => {
   it("builds per-file patches from ACP hunks and recorded old/new text", () => {
+    assert.equal(
+      acpToolCallDiffPatch([
+        { type: "diff", path: "/repo/a.ts", oldText: "a\nb\nc\n", newText: "a\nB\nc\n" },
+      ]),
+      ["--- /repo/a.ts", "+++ /repo/a.ts", "@@ -1,3 +1,3 @@", " a", "-b", "+B", " c", ""].join(
+        "\n",
+      ),
+    );
     for (const operation of ["add", "delete"]) {
       const text = operation === "add" ? "@@ -0,0 +1 @@\n+content\n" : "@@ -1 +0,0 @@\n-content\n";
       assert.equal(
@@ -254,11 +264,14 @@ describe("acpToolCallDiffPatch", () => {
         { type: "diff", path: "/repo/same.ts", oldText: "x\n", newText: "x\n" },
       ]),
       [
+        'diff --git "a//repo/new.txt" "b//repo/new.txt"',
+        "new file mode 100644",
         "--- /dev/null",
         "+++ /repo/new.txt",
         "@@ -0,0 +1,1 @@",
         "+hello",
         "",
+        'diff --git "a//repo/a.ts" "b//repo/a.ts"',
         "--- /repo/a.ts",
         "+++ /repo/a.ts",
         "@@ -1,3 +1,3 @@",
@@ -320,6 +333,7 @@ describe("acpToolCallDiffPatch", () => {
       ]),
       [
         'diff --git "a//repo/new.txt" "b//repo/new.txt"',
+        "new file mode 100644",
         "--- /dev/null",
         "+++ /repo/new.txt",
         "@@ -0,0 +1,1 @@",
@@ -11036,5 +11050,141 @@ describe("AcpAdapterV2", () => {
         );
         assert.notInclude(prompts.at(-1) ?? "", "external_mcp_app_item-1");
       }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("looks up each stdio MCP command once per session open, not for terminal env", () =>
+    Effect.gen(function* () {
+      const instanceId = ProviderInstanceId.make("acp-mcp-paths");
+      const threadId = ThreadId.make("thread-acp-mcp-paths");
+      const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+      yield* mcpSessions.set({
+        environmentId: EnvironmentId.make("env-acp-mcp-paths"),
+        threadId,
+        providerSessionId: "mcp-session-acp-mcp-paths",
+        providerInstanceId: instanceId,
+        endpoint: "http://127.0.0.1:43123/mcp",
+        authorizationHeader: "Bearer paths-token",
+        browserToolsAvailable: true,
+        tools: {
+          servers: [
+            {
+              name: McpServerName.make("srv-1"),
+              transport: { type: "stdio", command: "srv1-bin", args: [], env: [] },
+            },
+            {
+              name: McpServerName.make("srv-missing"),
+              transport: { type: "stdio", command: "missing-bin", args: [], env: [] },
+            },
+          ],
+          disabledSkills: [],
+          fingerprint: "two-stdio-servers",
+        },
+      });
+      let lookups = 0;
+      const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const selfInvocation = yield* resolveSelfInvocation();
+      const mockAgentPath = yield* bundledMockAgentPath;
+      const protocolEvents = yield* Queue.bounded<EffectAcpProtocol.AcpProtocolLogEvent>(256);
+      type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
+      let createTerminal: Parameters<RuntimeService["handleCreateTerminal"]>[0] | undefined;
+      let readTerminalOutput: Parameters<RuntimeService["handleTerminalOutput"]>[0] | undefined;
+      let waitForTerminalExit:
+        | Parameters<RuntimeService["handleTerminalWaitForExit"]>[0]
+        | undefined;
+      const makeRuntime = makeMockRuntime({
+        childProcessSpawner,
+        mockAgentPath,
+        protocolEvents,
+        wrapRuntime: (runtime) => ({
+          ...runtime,
+          handleCreateTerminal: (handler) =>
+            Effect.sync(() => {
+              createTerminal = handler;
+            }).pipe(Effect.andThen(runtime.handleCreateTerminal(handler))),
+          handleTerminalOutput: (handler) =>
+            Effect.sync(() => {
+              readTerminalOutput = handler;
+            }).pipe(Effect.andThen(runtime.handleTerminalOutput(handler))),
+          handleTerminalWaitForExit: (handler) =>
+            Effect.sync(() => {
+              waitForTerminalExit = handler;
+            }).pipe(Effect.andThen(runtime.handleTerminalWaitForExit(handler))),
+        }),
+      });
+
+      const runtimeInputs: AcpAdapterV2RuntimeInput[] = [];
+      const adapter = yield* makeAcpAdapterV2({
+        instanceId,
+        flavor: {
+          driver: ACP_TEST_DRIVER,
+          capabilities: AcpProviderCapabilitiesV2,
+          makeRuntime: (input) => {
+            runtimeInputs.push(input);
+            return makeRuntime(input);
+          },
+        },
+        selfInvocation,
+        clientTerminals: {},
+      }).pipe(
+        Effect.provideService(SpawnExecutableResolution, (command) => {
+          lookups += 1;
+          return command === "missing-bin" ? undefined : `/resolved/${command}`;
+        }),
+      );
+      const modelSelection = { instanceId, model: "default" } as const;
+      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        cwd: process.cwd(),
+      });
+      const runtime = yield* adapter.openSession({
+        threadId,
+        providerSessionId: ProviderSessionId.make("mcp-session-acp-mcp-paths"),
+        modelSelection,
+        runtimePolicy,
+      });
+
+      assert.equal(lookups, 2);
+      assert.deepEqual(
+        runtimeInputs[0]?.mcpServers?.flatMap((server) =>
+          "command" in server && server.name !== "t3-code" ? [server.command] : [],
+        ),
+        ["/resolved/srv1-bin", "missing-bin"],
+      );
+      yield* runtime.ensureThread({ threadId, modelSelection, runtimePolicy });
+      if (
+        createTerminal === undefined ||
+        readTerminalOutput === undefined ||
+        waitForTerminalExit === undefined
+      ) {
+        return yield* Effect.die("ACP runtime must register terminal handlers");
+      }
+      const terminal = yield* createTerminal(
+        {
+          sessionId: "mock-session-1",
+          command: process.execPath,
+          args: [
+            "-e",
+            "process.stdout.write(`${process.env.T3CODE_THREAD_ID ?? ''}\n${process.env.T3_ACP_MCP_AUTHORIZATION ?? ''}`)",
+          ],
+        },
+        { requestId: "test-terminal-create", method: "terminal/create" },
+      );
+      yield* waitForTerminalExit(
+        {
+          sessionId: "mock-session-1",
+          terminalId: terminal.terminalId,
+        },
+        { requestId: "test-terminal-wait", method: "terminal/wait_for_exit" },
+      );
+      const terminalOutput = yield* readTerminalOutput(
+        {
+          sessionId: "mock-session-1",
+          terminalId: terminal.terminalId,
+        },
+        { requestId: "test-terminal-output", method: "terminal/output" },
+      );
+      assert.equal(terminalOutput.output, "thread-acp-mcp-paths\nBearer paths-token");
+    }).pipe(Effect.provide(layerTest)),
   );
 });

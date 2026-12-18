@@ -74,7 +74,12 @@ import {
   resolveModelAliases,
   UsageAggregator,
 } from "./usageAggregation.ts";
-import { createOverrideRateTable, parseRateTable, type RateTable } from "./usagePricing.ts";
+import {
+  createOverrideRateTable,
+  parseRateTable,
+  sameRateTable,
+  type RateTable,
+} from "./usagePricing.ts";
 import { mergeUsageReads, projectUsageRead, usageReadBatchKey } from "./usageReadBatch.ts";
 import { UsageSummaryCache, usageSummaryCacheKey } from "./usageSummaryCache.ts";
 import { makeUsageReportCalculation, projectUsageReport } from "./usageReport.ts";
@@ -771,12 +776,16 @@ export const make = Effect.gen(function* () {
               return;
             }
 
-            rates = fetched.parsed;
+            if (!sameRateTable(rates, fetched.parsed)) {
+              const revisionDocument = encodeRateDocument(fetched.document);
+              ratesRevision = Buffer.from(
+                yield* crypto
+                  .digest(Digest.sha256, Buffer.from(revisionDocument))
+                  .pipe(Effect.orDie),
+              ).toString("hex");
+              rates = fetched.parsed;
+            }
             ratesLastFailedAtMs = null;
-            const revisionDocument = encodeRateDocument(fetched.document);
-            ratesRevision = Buffer.from(
-              yield* crypto.digest(Digest.sha256, Buffer.from(revisionDocument)).pipe(Effect.orDie),
-            ).toString("hex");
             ratesFetchedAtMs = now;
             ratesStatus = "fresh";
 
@@ -1260,7 +1269,11 @@ export const make = Effect.gen(function* () {
     mtimeMs: number,
     provider: UsageProviderKind,
     requestedStartByte: number,
-  ): Effect.fn.Return<{ readonly records: readonly UsageRecord[]; readonly complete: boolean }> {
+  ): Effect.fn.Return<{
+    readonly records: readonly UsageRecord[];
+    readonly complete: boolean;
+    readonly parsed?: boolean;
+  }> {
     const meta = scanStore.meta(filePath);
     // Provider is part of the identity: if both providers were ever pointed
     // at one directory, a hit parsed by the other parser must not be reused.
@@ -1338,7 +1351,7 @@ export const make = Effect.gen(function* () {
       },
       { replaceRecords: records !== parsedRecords },
     );
-    return { records, complete };
+    return { records, complete, parsed: true };
   });
 
   const readSummaryUnlocked = Effect.fn("UsageService.readSummaryUnlocked")(function* (
@@ -1474,9 +1487,20 @@ export const make = Effect.gen(function* () {
     // at its start and let the regular refresh populate the next read; never let
     // the pricing endpoint consume this scan's budget or change its prices
     // partway through aggregation.
+    if (context === undefined) {
+      return yield* Effect.die("A transcript usage read requires its resolved source context.");
+    }
+    const { settings } = context;
+    const permitted =
+      context.dirs.length > 0 || Object.values(settings.providerInstances).some(hasUsageAccess);
+    if (input.provisional && permitted && rates.size === 0) {
+      yield* ensureRates().pipe(Effect.timeoutOption("1 second"));
+    }
     const scanRates = new Map(rates);
     const scanPricing = pricing();
-    yield* Effect.forkDetach(ensureRates().pipe(Effect.withSpan("UsageService.ensureRates")));
+    if (permitted || rates.size > 0 || !input.provisional) {
+      yield* Effect.forkDetach(ensureRates().pipe(Effect.withSpan("UsageService.ensureRates")));
+    }
     yield* ensureLegacyScanCacheImported;
     const tierJournal = yield* fileSystem
       .readFileString(path.join(config.stateDir, CODEX_TIER_JOURNAL))
@@ -1496,10 +1520,6 @@ export const make = Effect.gen(function* () {
 
     // The home resolvers ask for `Path` themselves; satisfy them from the
     // instance we already hold so `readSummary` stays context-free.
-    if (context === undefined) {
-      return yield* Effect.die("A transcript usage read requires its resolved source context.");
-    }
-    const { settings } = context;
     let dirs = context.dirs;
     const claudeDir = dirs.find((source) => source.provider === "claude")?.dir;
     if (claudeDir !== undefined) {
@@ -1580,7 +1600,7 @@ export const make = Effect.gen(function* () {
     // Prices are fixed for the length of a read. An index priced under other
     // rates, overrides, tier corrections or Fast windows is rebuilt.
     const indexRevision = transcriptIndexRevisionOf(
-      ratesRevision,
+      scanPricing.revision ?? null,
       scanRates.size,
       [settings.usagePriceOverrides, settings.usageModelAliases, input.modelFilter],
       tierJournal,
@@ -1593,6 +1613,8 @@ export const make = Effect.gen(function* () {
       transcriptIndexRevision = indexRevision;
     }
     const summedThisRead = new Set<string>();
+    let rollupsBuilt = 0;
+    let filesParsed = 0;
     const indexRecords = (
       filePath: string,
       size: number,
@@ -1608,6 +1630,7 @@ export const make = Effect.gen(function* () {
             (filePath.startsWith(source.dir + path.sep) || filePath === source.dir),
         )
         .sort((a, b) => b.dir.length - a.dir.length)[0]?.dir;
+      rollupsBuilt += 1;
       const index = buildTranscriptUsageIndex(
         input.modelFilter === undefined
           ? records
@@ -1671,6 +1694,11 @@ export const make = Effect.gen(function* () {
                 plan.scanStartMs,
                 provider,
                 MAX_TRANSCRIPT_INVENTORY_DURATION_MS,
+                undefined,
+                undefined,
+                activeDirs
+                  .filter((source) => source.provider === provider)
+                  .map((source) => source.dir),
               ),
             );
         return {
@@ -2024,6 +2052,7 @@ export const make = Effect.gen(function* () {
             provider,
             file.startByte,
           );
+          if (fileRead.parsed) filesParsed += 1;
           if (!fileRead.complete) incompleteFiles += 1;
           readRecords.set(file.path, fileRead);
           indexed.push({
@@ -2049,6 +2078,7 @@ export const make = Effect.gen(function* () {
           provider,
           file.startByte,
         );
+        if (fileRead.parsed) filesParsed += 1;
         const { records } = fileRead;
         if (!fileRead.complete) incompleteFiles += 1;
         if (repeatedInputEnabled && provider === "codex") {
@@ -2344,6 +2374,10 @@ export const make = Effect.gen(function* () {
         ...(scan.refreshing === undefined ? {} : { refreshing: scan.refreshing }),
       });
     }
+    yield* Effect.annotateCurrentSpan({
+      "usage.files_parsed": filesParsed,
+      "usage.rollups_built": rollupsBuilt,
+    });
     const aggregated = aggregator.finish();
     const readAt = yield* DateTime.now;
     const finishedAtMs = yield* Clock.currentTimeMillis;
@@ -2764,7 +2798,13 @@ export const make = Effect.gen(function* () {
           );
           if (!input.refresh) {
             const cached = summaryCache.get(key, yield* Clock.currentTimeMillis);
-            if (cached !== undefined) return cached;
+            if (
+              cached !== undefined &&
+              (cached.sources.every((source) => source.status === "missing") ||
+                (input.maxStaleMs !== undefined &&
+                  startedAtMs - Date.parse(cached.readAt) < input.maxStaleMs))
+            )
+              return cached;
           }
           const scanInput =
             intervals.length === 0
@@ -2876,7 +2916,10 @@ export const make = Effect.gen(function* () {
           const summary = withSavedCosts(projectUsageRead(exit.value, input));
           if (
             summary.sources.length > 0 &&
-            summary.sources.every((source) => source.status === "missing")
+            summary.sources.every(
+              (source) => source.status === "missing" || source.status === "ok",
+            ) &&
+            summary.pricing.revision === ratesRevision
           ) {
             summaryCache.set(key, yield* Clock.currentTimeMillis, summary);
           }

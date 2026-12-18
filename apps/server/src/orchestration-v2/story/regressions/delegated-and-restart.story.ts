@@ -44,6 +44,51 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
     },
   );
 
+  it.effect(
+    "stopping a usage-limited delegated child with a queued agent follow-up settles the parent task",
+    () => {
+      const parent = Thread.ref("stop-limit-agent-parent");
+      const child = Thread.ref("stop-limit-agent-child");
+      return noContinueStory(
+        Story.runningTurn(parent, "Delegate the work"),
+        Story.when(Thread.delegate(parent, "Do the work", { as: child, completionWake: "always" })),
+        Story.turnStarts(child),
+        Story.emit(Provider.turnCompleted(parent)),
+
+        // An agent follow-up (no delegatedTaskId) is queued while the child hits its usage limit.
+        Story.when(
+          Thread.queue(child, "Check one more case", {
+            createdBy: "agent",
+            creationSource: "mcp",
+          }),
+        ),
+        Story.emit(
+          Provider.turnFailed(child, {
+            message: "Usage limit reached",
+            class: "usage_limit",
+            code: "usage_limit",
+            resetInMs: 60 * 60_000,
+          }),
+        ),
+        Story.runs(child, ["failed", "queued"]),
+
+        // Stopping the child holds the queued agent run, so the parent must receive the failure.
+        Story.when(Thread.stop(child)),
+        Story.runs(child, ["failed", "queued:held"]),
+        Story.turnStarts(parent),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.projection(parent, (p) => {
+          const task = p.subagents[0];
+          assert.isDefined(task);
+          assert.equal(task.status, "failed");
+          assert.isTrue(
+            p.messages.some((message) => message.delegatedCompletion?.taskIds.includes(task.id)),
+          );
+        }),
+      );
+    },
+  );
+
   it.effect("[PR #15323] settles a restart-cancelled child when continuation is disabled", () => {
     const parent = Thread.ref("no-cont-child-parent");
     const child = Thread.ref("no-cont-child-worker");

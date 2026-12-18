@@ -4874,6 +4874,76 @@ describe("AntigravityAdapterV2 runtime restart", () => {
   );
 });
 
+// regression: #58400 agy ignores the cwd sent with session/resume
+describe("AntigravityAdapter workspace change", () => {
+  const NATIVE_SESSION_ID = "047c62f6-607b-44db-bfbe-f83b67e9e8b1";
+  const openAfterMove = Effect.fn("openAfterMove")(function* (recordedCwd: "old" | "new") {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const profile = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-agy-move-" });
+    yield* fileSystem.makeDirectory(path.join(profile, "antigravity-acp", "conversations"), {
+      recursive: true,
+    });
+    const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+    const crypto = yield* SecureRandom.SecureRandom;
+    const mockAgentPath = yield* path.fromFileUrl(
+      new URL("../../../scripts/acp-mock-agent.ts", import.meta.url),
+    );
+    const checkout = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-agy-checkout-" });
+    const worktree = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-agy-worktree-" });
+    yield* fileSystem.writeFileString(
+      path.join(profile, "antigravity-acp", "conversations", `${NATIVE_SESSION_ID}.meta`),
+      JSON.stringify({ cwd: recordedCwd === "old" ? checkout : worktree }),
+    );
+    const resumeSessionIds: Array<string | undefined> = [];
+    const instanceId = ProviderInstanceId.make("antigravity-move");
+    const adapter = yield* makeAntigravityAdapterV2({
+      instanceId,
+      selfInvocation: yield* resolveSelfInvocation(),
+      profileDirectory: profile,
+      withProcess: (_stop, task) => task,
+      defaultModel: Effect.undefined,
+      makeRuntime: (input) => {
+        resumeSessionIds.push(input.resumeSessionId);
+        return makeAntigravityAcpRuntime({
+          ...input,
+          childProcessSpawner,
+          spawn: {
+            command: process.execPath,
+            args: [mockAgentPath],
+            cwd: input.cwd,
+            env: { T3_ACP_ANTIGRAVITY: "1" },
+          },
+        }).pipe(Effect.provideService(SecureRandom.SecureRandom, crypto));
+      },
+    });
+    yield* adapter.openSession({
+      threadId: ThreadId.make("thread-agy-move"),
+      providerSessionId: ProviderSessionId.make("provider-agy-move"),
+      initialNativeThreadId: NATIVE_SESSION_ID,
+      modelSelection: { instanceId, model: "gemini-test-low" },
+      runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        cwd: worktree,
+      }),
+    });
+    return resumeSessionIds;
+  });
+
+  it.effect("starts a fresh session when the native session belongs to another checkout", () =>
+    Effect.gen(function* () {
+      assert.deepEqual(yield* openAfterMove("old"), [NATIVE_SESSION_ID, undefined]);
+    }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect("resumes the native session recorded for the same checkout", () =>
+    Effect.gen(function* () {
+      assert.deepEqual(yield* openAfterMove("new"), [NATIVE_SESSION_ID]);
+    }).pipe(Effect.provide(layerSession)),
+  );
+});
+
 describe("AntigravityAdapterV2 session system prompt", () => {
   it.effect.each(["1.5.1"])(
     "carries PR linking once per turn on %s, which does not advertise a system prompt append",

@@ -4,6 +4,7 @@ import {
   OrchestratorMcpEnvironmentTarget,
   OrchestratorMcpFailure,
   type ProviderInteractionMode,
+  type RunId,
   type RuntimeMode,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -190,12 +191,16 @@ const withCallerScope = <A, E, R>(caller: Caller, effect: Effect.Effect<A, E, R>
       )
     : effect;
 
-export const actsAsCaller = <P, A, E, R>(handle: (params: P) => Effect.Effect<A, E, R>) =>
+export const actsAsCaller = <P, A, E, R>(
+  handle: (params: P, activeRunId: RunId | null) => Effect.Effect<A, E, R>,
+) =>
   declare(
     (params: P) =>
       requireThreadCaller.pipe(
         Effect.andThen(writingCaller),
-        Effect.flatMap((caller) => withCallerScope(caller, handle(params))),
+        Effect.flatMap((caller) =>
+          withCallerScope(caller, handle(params, caller.caller?.activeRunId ?? null)),
+        ),
       ),
     undefined,
   );
