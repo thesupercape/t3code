@@ -48,6 +48,8 @@ import { useTimelineRewind } from "./chat/useTimelineRewind";
 import { useThreadLifecycle } from "./chat/useThreadLifecycle";
 import { useRightPanelActions } from "./chat/useRightPanelActions";
 import { type TerminalLaunchContext, useChatTerminalActions } from "./chat/useChatTerminalActions";
+import { TriageBackground } from "./orla/TriageBackground";
+import { triageContext, useTriageBrief } from "./orla/triageChat";
 import { useComposerSend } from "./chat/useComposerSend";
 import { useComposerResume } from "./chat/useComposerResume";
 import { ThreadFind, ThreadFindCanvas } from "./chat/ThreadFindProvider";
@@ -814,6 +816,7 @@ export default function ChatView(props: ChatViewProps) {
   const clientSettingsHydrated = useClientSettingsHydrated();
   const timestampFormat = settings.timestampFormat;
   const navigate = useNavigate();
+  const triageBrief = useTriageBrief(embedded || poppedOut ? null : routeThreadKey);
   // Selects a quote link's location only: any other navigation would render the outgoing
   // thread once more before the route's params change.
   const routeCitationHref = useLocation({ select: selectAssistantCitationHref });
@@ -2712,9 +2715,14 @@ export default function ChatView(props: ChatViewProps) {
     workspaceLayoutElement,
     foregroundChat,
     terminalUiState.terminalOpen,
-    isCoarsePointer ? ignoreComposerFocus : focusComposerStable,
+    isCoarsePointer && !triageBrief ? ignoreComposerFocus : focusComposerStable,
     splitPane,
   );
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Background explicitly requests the composer even if the last focus in this chat was a terminal.
+  useEffect(() => {
+    if (triageBrief && composerMounted && activeThreadId === threadId) focusComposerStable();
+  }, [triageBrief, composerMounted, activeThreadId, threadId, focusComposerStable]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- window focus listener that refocuses the composer after the window regains focus on a fine pointer
   useEffect(() => {
@@ -3674,7 +3682,16 @@ export default function ChatView(props: ChatViewProps) {
     scrollToEnd,
     setThreadError,
   });
+  const insertTriageReply = useStableCallback((text: string) => {
+    if (composerRef.current?.insertTextAtEnd(text, { ensureLeadingBoundary: true })) {
+      focusComposerStable();
+    }
+  });
   const { onSend, captureDetachedSend } = useComposerSend({
+    triageContext:
+      triageBrief && activeMessageCount === 0 && !activeThread?.latestUserMessageAt
+        ? triageContext(triageBrief)
+        : undefined,
     environmentId,
     inactivePane,
     workspaceMissing: missingWorkspace !== null,
@@ -4238,6 +4255,7 @@ export default function ChatView(props: ChatViewProps) {
             {inlineRightPanelOwnsTitleBar ? threadPanelHeaderControl : null}
             {!rightPanelMaximized ? paneGrip : null}
             <ChatHeader
+              fromTriage={!!triageBrief}
               activeThreadEnvironmentId={activeThread.environmentId}
               activeThreadId={activeThread.id}
               isServerThread={isServerThread}
@@ -4447,7 +4465,7 @@ export default function ChatView(props: ChatViewProps) {
                   onIsAtEndChange={onIsAtEndChangeStable}
                   onViewportAttach={attachTimelineViewport}
                   onFooterGrow={onTimelineFooterGrowStable}
-                  hideEmptyPlaceholder={isDraftHeroState || threadDetailLoading}
+                  hideEmptyPlaceholder={!!triageBrief || isDraftHeroState || threadDetailLoading}
                   emptyPlaceholderInset={composerReservedHeight}
                   topFadeEnabled={!hasTimelineTopBanner}
                   {...(threadHistoryControls === undefined
@@ -4516,6 +4534,20 @@ export default function ChatView(props: ChatViewProps) {
                         : undefined
                     }
                   >
+                    {triageBrief && (
+                      <TriageBackground
+                        key={routeThreadKey}
+                        brief={triageBrief}
+                        canInsert={
+                          canOperateThread &&
+                          composerMounted &&
+                          activePendingApproval === null &&
+                          pendingUserInputs.length === 0 &&
+                          !queuedRunEdit.isEditing
+                        }
+                        onInsert={insertTriageReply}
+                      />
+                    )}
                     <ChildThreadApprovals threadRef={activeThreadRef} />
                     <div className="relative">
                       <ComposerSurface.Shell contextRow={showComposerContextStrip}>
@@ -4574,7 +4606,7 @@ export default function ChatView(props: ChatViewProps) {
                                 activeThreadRuns={serverProjection?.runs ?? EMPTY_RUNS}
                                 readPromptHistory={readPromptHistoryStable}
                                 forceExpandedOnMobile={
-                                  forceExpandedMobileComposer && isDraftHeroState
+                                  !!triageBrief || (forceExpandedMobileComposer && isDraftHeroState)
                                 }
                                 projectSelectionRequired={
                                   isLocalDraftThread && activeProject === null

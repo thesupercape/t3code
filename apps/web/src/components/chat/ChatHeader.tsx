@@ -12,7 +12,7 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { ArchiveIcon, ArrowLeftIcon, ChevronDownIcon } from "lucide-react";
+import { ArchiveIcon, ArrowLeftIcon, ChevronDownIcon, PauseIcon, PlayIcon } from "lucide-react";
 import { useLocation, useRouter } from "@tanstack/react-router";
 import {
   matchActiveGoToReturn,
@@ -80,6 +80,7 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 const ORLA_FULL_NAME = "Operational Rhythm and Life Anchor";
 
 interface ChatHeaderProps {
+  fromTriage?: boolean;
   activeThreadEnvironmentId: EnvironmentId;
   activeThreadId: ThreadId;
   activeThreadTitle: string;
@@ -155,6 +156,7 @@ function OrlaTagline() {
 }
 
 export const ChatHeader = memo(function ChatHeader({
+  fromTriage = false,
   activeThreadEnvironmentId,
   activeThreadId,
   activeThreadTitle,
@@ -390,7 +392,7 @@ export const ChatHeader = memo(function ChatHeader({
       )}
       onContextMenu={handleHeaderContextMenu}
     >
-      {activeGoToReturn ? (
+      {activeGoToReturn && !fromTriage ? (
         <SharedTooltipTrigger
           render={
             <Button
@@ -426,7 +428,10 @@ export const ChatHeader = memo(function ChatHeader({
       <AgentBrowserBadge threadRef={activeThreadRef} />
       <WorkspaceBreadcrumb
         ariaLabel={gt`Thread breadcrumb`}
-        className="flex-1 overflow-clip [overflow-clip-margin:2px]"
+        className={cn(
+          "flex-1 overflow-clip [overflow-clip-margin:2px]",
+          fromTriage && "max-sm:invisible",
+        )}
       >
         {activeProject ? (
           <>
@@ -583,7 +588,9 @@ export const ChatHeader = memo(function ChatHeader({
         </WorkspaceBreadcrumbItem>
       </WorkspaceBreadcrumb>
       {activeProject && activeSection ? (
-        <div className="w-24 min-w-0 shrink sm:w-auto sm:max-w-48">
+        <div
+          className={cn("w-24 min-w-0 shrink sm:w-auto sm:max-w-48", fromTriage && "max-sm:hidden")}
+        >
           <Button
             variant="outline"
             size="xs"
@@ -607,7 +614,7 @@ export const ChatHeader = memo(function ChatHeader({
           </Button>
         </div>
       ) : null}
-      {isServerThread && !isOrlaThread ? (
+      {isServerThread && !isOrlaThread && !fromTriage ? (
         <TriageChatChip environmentId={activeThreadEnvironmentId} threadId={activeThreadId} />
       ) : null}
       {isOrlaThread ? (
@@ -645,7 +652,15 @@ export const ChatHeader = memo(function ChatHeader({
             })
           }
         >
-          {activeThreadPaused ? gt`Resume` : gt`Pause`}
+          {fromTriage &&
+            (activeThreadPaused ? (
+              <PlayIcon className="sm:hidden" aria-hidden />
+            ) : (
+              <PauseIcon className="sm:hidden" aria-hidden />
+            ))}
+          <span className={fromTriage ? "max-sm:hidden" : undefined}>
+            {activeThreadPaused ? gt`Resume` : gt`Pause`}
+          </span>
         </Button>
       ) : null}
       {activeThread && canOperateThread ? (

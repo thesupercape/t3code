@@ -1,7 +1,7 @@
 /* oxlint-disable t3code/no-untranslated-copy -- Orla's internal English triage board for Christine */
 import { effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
 import { isOtisWorkThread, isSectionHelperThread } from "../sidebar/projectSections.logic";
-import type { StartThreadTurnInput } from "@t3tools/client-runtime/operations";
+import type { CreateThreadInput, StartThreadTurnInput } from "@t3tools/client-runtime/operations";
 import type {
   EnvironmentProject,
   EnvironmentThreadShell,
@@ -13,6 +13,8 @@ import {
   scopedThreadKey,
 } from "@t3tools/client-runtime/environment";
 import {
+  CommandId,
+  ProviderInstanceId,
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
   type TriageChange,
@@ -29,7 +31,7 @@ import {
 } from "@t3tools/contracts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
-import { useNavigate } from "@tanstack/react-router";
+import { useNavigate, useRouter } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
 import {
   ChevronRightIcon,
@@ -79,6 +81,7 @@ import {
   parseOrlaTriageBoard,
   triagePrompt,
   triageTarget,
+  triageThreadId,
   type Point,
   type Tone,
   type TriageBox,
@@ -111,6 +114,7 @@ import {
 } from "./triageFormat";
 import { classifyOrlaRailThread } from "./orlaClientRail.logic";
 import { TriageCheck, TriageCheckResults } from "./TriageCheck";
+import { prepareTriageVisit, type TriageBrief } from "./triageChat";
 import { TriageMoreMenu } from "./TriageMoreMenu";
 import { TriagePhoneDeck } from "./TriagePhoneDeck";
 import { TriageTopicHeader } from "./TriageTopicHeader";
@@ -209,6 +213,10 @@ interface Host {
   threads?: readonly EnvironmentThreadShell[];
   writable?: ReadonlySet<EnvironmentId>;
   openReview?: (() => Promise<boolean>) | undefined;
+  createThread?: (command: {
+    environmentId: EnvironmentId;
+    input: CreateThreadInput;
+  }) => Promise<AtomCommandResult<unknown, unknown>>;
   startTurn: (command: {
     environmentId: EnvironmentId;
     input: StartThreadTurnInput;
@@ -521,7 +529,13 @@ function prepareBoard(board: Board, host: Host, state: typeof State.Type, now: n
           )
             answer = match;
         }
-        if (!answer && !point.chatOnly && !thread && !ref && !point.threadId && itemAnswers.size) {
+        if (
+          !answer &&
+          !point.chatOnly &&
+          !point.threadId &&
+          itemAnswers.size &&
+          (!ref || (ref.threadId === triageThreadId(point.id) && !thread?.latestUserMessageAt))
+        ) {
           const match = itemAnswers.get(point.id);
           if (
             match &&
@@ -742,16 +756,84 @@ function connectUrlForPoint(point: RankedPoint, box?: RankedBox): string {
   return CONNECT_REVIEW_OPEN_ITEMS_URL;
 }
 
-function fallbackStartChatPrompts(point?: RankedPoint): readonly string[] {
-  if (point?.suggestedPrompts && point.suggestedPrompts.length > 0) {
-    return point.suggestedPrompts.slice(0, 3);
+function chatBrief(point: RankedPoint, title: string): TriageBrief {
+  const normalize = (text: string) => text.toLowerCase().replace(/[.!?…\s]+$/, "");
+  const seen = new Set([normalize(title), normalize(point.text)]);
+  const visible = (text: string) =>
+    !systemNote(text) &&
+    !/\b(?:subagent|tool call|thread[_ ]id|command[_ ]id|t3-safe-restart|build (?:failed|succeeded)|install(?:ation)? (?:pending|complete)|git (?:commit|push)|provider instance)\b/i.test(
+      text,
+    );
+  function take(...values: (string | undefined)[]) {
+    for (const value of values) {
+      const clean = answerText(value);
+      if (!clean || !visible(clean) || seen.has(normalize(clean))) continue;
+      seen.add(normalize(clean));
+      return compactSnippet(clean, 180)!;
+    }
+    return undefined;
   }
-  const owner = point?.shaped.routeTo ?? "the team";
-  return [
-    `Walk me through what we know so far and what you recommend.`,
-    `Draft the next step for my approval, and do not send anything to the client yet.`,
-    `Check if anything else is missing before I hand this to ${owner}.`,
+  const happened = take(
+    point.answer?.changed,
+    point.whatHappened,
+    point.changes,
+    point.detail,
+    point.replyText,
+    point.status,
+  );
+  const think = take(
+    point.answer?.think,
+    point.whatWeThink,
+    point.answer?.fix,
+    point.recommendedAction,
+    point.fix,
+  );
+  const next = take(
+    point.answer?.unchecked,
+    point.whatsNext,
+    point.expectedNextSteps,
+    point.answer?.fix,
+    point.recommendedAction,
+    point.unchecked,
+    point.fix,
+    point.question,
+  );
+  const answers = [...(point.suggestedAnswers ?? []), ...(point.choices ?? [])];
+  const suggestions = [
+    ...new Set(
+      [...answers, ...(point.suggestedPrompts ?? [])]
+        .map((text) => text.trim())
+        .filter((text) => text && visible(text)),
+    ),
   ];
+  return {
+    itemId: point.id,
+    title: visible(title) ? title : "Review the follow-up",
+    clientName: point.shaped.clientName,
+    facts: [
+      { label: "What happened", text: happened ?? "No update yet." },
+      { label: "What we think", text: think ?? "No recommendation yet." },
+      { label: "What’s next", text: next ?? "Review this with " + point.shaped.routeTo + "." },
+    ],
+    suggestions: suggestions.length
+      ? suggestions
+      : [
+          "What do you recommend and why?",
+          "Draft the next step for my review. Don’t send anything yet.",
+          "What still needs to be checked?",
+        ],
+  };
+}
+
+function chatSection(project: EnvironmentProject, box: RankedBox, point?: RankedPoint) {
+  const sections = project.sections ?? [];
+  const remaining = box.open.length ? box.open : box.waiting;
+  const target = point ?? (remaining.length === 1 ? remaining[0] : undefined);
+  return (
+    sections.find((s) => s.id === box.sectionId) ??
+    matchTriageSection(sections, triageTarget(box, target)) ??
+    matchTriageSection(sections, { title: target?.clientName ?? box.title })
+  );
 }
 
 type CardChange = Exclude<TriageChange, { action: "reload" | "refresh" }>;
@@ -1024,6 +1106,8 @@ export function OrlaTriageCard({
   searchBar,
 }: BoardProps) {
   const navigate = useNavigate();
+  const router = useRouter();
+  const opening = useRef(false);
   const now = Date.parse(useNowMinute() + ":00Z");
   const storageKey =
     "t3code:orla-triage:v2:" +
@@ -1061,18 +1145,24 @@ export function OrlaTriageCard({
     >
   >({});
   const [nudgedLog, setNudgedLog] = useState<Record<string, { owner: string; at: number }>>({});
+  const viewKey = JSON.stringify([storageKey, viewId, compact, limit]);
   const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
-  const [expandedTopics, setExpandedTopics] = useState<Record<string, boolean>>({});
+  const [expandedTopics, setExpandedTopics] = useTriageValue<Record<string, boolean>>(
+    viewKey + ":topics",
+    {},
+  );
   const [isPhoneViewport, setIsPhoneViewport] = useState<boolean>(() =>
     typeof window !== "undefined" && typeof window.matchMedia === "function"
       ? window.matchMedia("(max-width: 639px)").matches
       : false,
   );
-  const [phoneDeckMode, setPhoneDeckMode] = useState<"auto" | "deck" | "list">("auto");
-  const [deckItemId, setDeckItemId] = useState<string | null>(null);
+  const [phoneDeckMode, setPhoneDeckMode] = useTriageValue<"auto" | "deck" | "list">(
+    viewKey + ":mode",
+    "auto",
+  );
+  const [deckItemId, setDeckItemId] = useTriageValue<string | null>(viewKey + ":deck", null);
   const reportedSeenIdsRef = useRef<Set<string>>(new Set());
   const rootSectionRef = useRef<HTMLElement | null>(null);
-  const viewKey = JSON.stringify([storageKey, viewId, compact, limit]);
   const scroll = useTriageScroll(live ? viewKey : undefined);
   const [details, setDetails] = useTriageValue<string | null>(viewKey + ":details", null);
   const [cards, setCards] = useTriageValue<Record<string, boolean>>(viewKey + ":cards", {});
@@ -1612,13 +1702,108 @@ export function OrlaTriageCard({
         : [...prev.expanded, id],
     }));
   }
-  function begin(box: RankedBox, point?: Point, reply: ScopedThreadRef | null = null) {
+  async function background(box: RankedBox, point: RankedPoint) {
+    if (opening.current || busy) return;
+    const project = box.project ?? host.project;
+    const origin = router.state.location;
+    const title = conflictByItem[point.id]?.currentQuestion ?? point.text;
+    const brief = chatBrief(point, title);
+    let link = point.link;
+    if (!link && (!project || !host.createThread || !canWrite(host, project.environmentId))) {
+      togglePoint(point, now);
+      return;
+    }
+    opening.current = true;
+    async function openChat() {
+      if (!link && project && host.createThread) {
+        const { environmentId } = project;
+        const threadId = triageThreadId(point.id);
+        if (
+          host.threads?.some(
+            (thread) => thread.environmentId === environmentId && thread.id === threadId,
+          )
+        ) {
+          toastManager.add({ type: "error", title: "This chat isn’t available from triage." });
+          return;
+        }
+        const section = chatSection(project, box, point);
+        const settings =
+          environmentId === host.environmentId
+            ? host.settings
+            : readEnvironment(environmentId)?.serverConfig?.settings;
+        const instanceId = ProviderInstanceId.make("antigravity");
+        if (!settings || settings.providerInstances[instanceId]?.enabled === false) {
+          toastManager.add({
+            type: "error",
+            title: "Your usual chat is unavailable. Please try again shortly.",
+          });
+          return;
+        }
+        setBusy(true);
+        const result = await host.createThread({
+          environmentId,
+          input: {
+            commandId: CommandId.make("create-" + threadId),
+            threadId,
+            projectId: project.id,
+            sectionId: section?.id ?? null,
+            title: brief.title.slice(0, 120),
+            modelSelection: {
+              instanceId,
+              model: "gemini-4-neon",
+              options: [{ id: "thought_level", value: "high" }],
+            },
+            runtimeMode: resolveProjectSettings(settings, project.id, project).settings
+              .defaultRuntimeMode,
+            interactionMode: DEFAULT_INTERACTION_MODE,
+            branch: null,
+            worktreePath: null,
+          },
+        });
+        if (result._tag !== "Success") {
+          toastManager.add({ type: "error", title: "Couldn’t open the chat. Please try again." });
+          return;
+        }
+        link = scopeThreadRef(environmentId, threadId);
+        save((previous) => ({
+          ...previous,
+          chats: {
+            ...previous.chats,
+            [point.id]: {
+              environmentId,
+              threadId,
+              projectId: project.id,
+              sectionId: section?.id ?? "",
+              sectionName: section?.name ?? "",
+              started: Date.now(),
+            },
+          },
+        }));
+      }
+      if (!link || router.state.location !== origin || !rootSectionRef.current) return;
+      await navigate({
+        to: "/$environmentId/$threadId",
+        params: buildThreadRouteParams(link),
+        state: prepareTriageVisit(router, link, brief),
+      });
+    }
+    await openChat().catch(() => {
+      toastManager.add({ type: "error", title: "Couldn’t open the chat. Please try again." });
+    });
+    opening.current = false;
+    setBusy(false);
+  }
+  function begin(box: RankedBox, point?: RankedPoint, reply: ScopedThreadRef | null = null) {
+    if (live && point && !reply) {
+      void background(box, point);
+      return;
+    }
     const project = box.project ?? host.project;
     const key = point?.id ?? box.id;
-    const match = matchTriageSection(project?.sections ?? [], triageTarget(box, point));
+    const match = project && chatSection(project, box, point);
     setDraft({
       key,
-      sectionId: box.sectionId ?? match?.id ?? "",
+      sectionId: match?.id ?? "",
       reply,
       note: draft?.key === key ? draft.note : "",
       threadId: newThreadId(),
@@ -1705,7 +1890,7 @@ export function OrlaTriageCard({
             size="xs-pill"
             variant="secondary"
             title={thread?.title ?? name}
-            onClick={() => open(ref, point)}
+            onClick={() => (live && point ? void background(box, point) : open(ref, point))}
           >
             {status && status + " · "}Open in chat ↗
           </Button>
@@ -1811,16 +1996,10 @@ export function OrlaTriageCard({
       (reply
         ? changed || !current.note.trim() || !canWrite(host, reply.environmentId)
         : !project || !canWrite(host, project.environmentId) || (!!current.sectionId && !selected));
-    const promptChips = live && !reply ? fallbackStartChatPrompts(point) : [];
     async function submit() {
       if (disabled || !current) return;
       setBusy(true);
-      if (live && !reply && point) {
-        setPendingByItem((prev) => ({
-          ...prev,
-          [point.id]: { label: "Starting chat…" },
-        }));
-      }
+
       const sentAt = Date.now();
       let ok = false;
       try {
@@ -1853,14 +2032,7 @@ export function OrlaTriageCard({
       } catch {
         ok = false;
       }
-      if (live && !reply && point) {
-        setPendingByItem((prev) => {
-          if (!(point.id in prev)) return prev;
-          const next = { ...prev };
-          delete next[point.id];
-          return next;
-        });
-      }
+
       setBusy(false);
       if (!ok) {
         toastManager.add({
@@ -1917,7 +2089,11 @@ export function OrlaTriageCard({
       >
         {question && reply ? (
           <div className="flex min-w-0 flex-wrap items-center gap-2">
-            <Button size="sm" variant="outline" onClick={() => open(question, point)}>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => (live && point ? void background(box, point) : open(question, point))}
+            >
               Open chat <ArrowUpRightIcon aria-hidden />
             </Button>
             <span className="text-xs text-muted-foreground">{existing?.title}</span>
@@ -1932,9 +2108,11 @@ export function OrlaTriageCard({
             <div className="max-h-36 overflow-auto text-sm">
               {context.map((item) => (
                 <div key={item.id}>
-                  {item.label && <strong>{item.label} · </strong>}
-                  {item.text}
-                  {item.prompt && (
+                  {item.label && item.label !== box.title && item.label !== item.text && (
+                    <strong>{item.label} · </strong>
+                  )}
+                  {item.text !== box.title && item.text}
+                  {item.prompt && item.prompt !== item.text && item.prompt !== box.title && (
                     <div className="whitespace-pre-wrap text-muted-foreground">{item.prompt}</div>
                   )}
                 </div>
@@ -1951,49 +2129,6 @@ export function OrlaTriageCard({
                 >
                   Message existing chat
                 </Button>
-              </div>
-            )}
-            <label className="grid gap-1 text-xs font-medium">
-              Client section
-              <select
-                className="min-w-0 rounded-md border border-input bg-card p-2 text-sm"
-                value={current.sectionId}
-                disabled={busy}
-                onChange={(e) => setDraft({ ...current, sectionId: e.target.value })}
-              >
-                {current.sectionId && !selected && (
-                  <option disabled value={current.sectionId}>
-                    Choose another section
-                  </option>
-                )}
-                <option value="">Unsorted</option>
-                {sections.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-            {promptChips.length > 0 && (
-              <div data-triage-suggested-prompts="" className="grid gap-1.5">
-                <span className="text-xs font-medium text-muted-foreground">
-                  Suggested prompts (click one or type your own)
-                </span>
-                <div className="flex flex-wrap gap-1.5">
-                  {promptChips.map((promptText) => (
-                    <Button
-                      key={promptText}
-                      type="button"
-                      size="xs-multiline"
-                      variant={current.note === promptText ? "default" : "outline"}
-                      className="text-left"
-                      disabled={busy}
-                      onClick={() => setDraft({ ...current, note: promptText })}
-                    >
-                      {promptText}
-                    </Button>
-                  ))}
-                </div>
               </div>
             )}
           </>
@@ -2705,14 +2840,11 @@ export function OrlaTriageCard({
               size="xs"
               variant="ghost-muted"
               className="ml-auto"
-              aria-expanded={expanded}
-              onClick={() => togglePoint(point, Date.now())}
+              disabled={busy}
+              onClick={() => void background(box, point)}
             >
               Background
-              <ChevronRightIcon
-                className={cn("size-3.5 text-muted-foreground", expanded && "rotate-90")}
-                aria-hidden
-              />
+              <ArrowUpRightIcon aria-hidden />
             </Button>
             <TriageMoreMenu
               itemName={name}
@@ -2730,10 +2862,7 @@ export function OrlaTriageCard({
                   });
                 }
               }}
-              onOpenChat={() => {
-                if (point.link) open(point.link, point);
-                else begin(box, point);
-              }}
+              onOpenChat={() => void background(box, point)}
             />
           </div>
           {live && point.actionKey && hold?.key === point.actionKey && (
@@ -3729,7 +3858,7 @@ export function OrlaTriageCard({
     if (action === "background") {
       event.preventDefault();
       event.stopPropagation();
-      togglePoint(point, now);
+      void background(box, point);
       return;
     }
 
@@ -4199,14 +4328,11 @@ export function OrlaTriageCard({
           size="xs"
           variant="ghost-muted"
           className="ml-auto"
-          aria-expanded={expanded}
-          onClick={() => togglePoint(point, Date.now())}
+          disabled={busy}
+          onClick={() => void background(box, point)}
         >
           Background
-          <ChevronRightIcon
-            className={cn("size-3.5 text-muted-foreground", expanded && "rotate-90")}
-            aria-hidden
-          />
+          <ArrowUpRightIcon aria-hidden />
         </Button>
         <TriageMoreMenu
           itemName={name}
@@ -4224,10 +4350,7 @@ export function OrlaTriageCard({
               });
             }
           }}
-          onOpenChat={() => {
-            if (point.link) open(point.link, point);
-            else begin(box, point);
-          }}
+          onOpenChat={() => void background(box, point)}
         />
       </>
     );

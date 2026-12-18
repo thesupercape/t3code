@@ -5,6 +5,7 @@ import { usePrimaryEnvironmentId } from "../../state/environments";
 import { useEnvironmentQuery } from "../../state/query";
 import { todayViewAtomFamily } from "../today/todayViewAtom";
 import { Button } from "../ui/button";
+import { triageThreadId } from "./orlaTriage.logic";
 import { setTriageRouterValue } from "./triageView";
 
 /** Jumps from a chat to the open triage item that points at it, under its client. */
@@ -24,7 +25,11 @@ export function TriageChatChip({
   const router = useRouter();
   const navigate = useNavigate();
   const items = (query.data?.entries ?? []).filter(
-    (row) => row.triage?.threadId === threadId && !row.triage.outcome,
+    (row) =>
+      row.triage &&
+      !row.triage.outcome &&
+      (row.triage.threadId === threadId ||
+        (threadId.startsWith("triage-") && triageThreadId(row.id) === threadId)),
   );
   const item = items.find((row) => row.triage?.workKind !== "chat_work") ?? items[0];
   if (!item) return null;

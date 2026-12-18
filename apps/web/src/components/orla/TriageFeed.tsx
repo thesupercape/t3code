@@ -16,6 +16,7 @@ import { Button } from "../ui/button";
 import { OrlaToggle } from "./OrlaDockControls";
 import { OrlaTriageCard } from "./OrlaTriageCard";
 import { liveTriageBoard, type Section } from "./liveTriage";
+import { useTriageVisit } from "./triageChat";
 import { setTriageRouterValue } from "./triageView";
 
 export function TriageFeed({
@@ -31,11 +32,13 @@ export function TriageFeed({
 }) {
   const { projects, threads, progress, now } = feed;
   const primary = usePrimaryEnvironmentId();
+  const visit = useTriageVisit();
   const { environments } = useEnvironments();
   const writable = useEnvironmentsWithScope(
     environments.filter((e) => e.connection.phase === "connected"),
     AuthOrchestrationOperateScope,
   );
+  const createThread = useOrchestrationCommand(threadEnvironment.create, { reportFailure: false });
   const startTurn = useOrchestrationCommand(threadEnvironment.startTurn, { reportFailure: false });
   const visits = useUiStateStore((state) => state.threadLastVisitedAtById);
   const environmentId = primary ?? section?.environmentId ?? projects[0]?.environmentId;
@@ -61,10 +64,22 @@ export function TriageFeed({
     section,
   });
   const compact = !!section || top;
+  // The open card's choices fill the composer. Don't offer the same choices as instant answers beside it.
+  if (compact && visit) {
+    for (const tier of board.tiers) {
+      for (const box of tier.boxes) {
+        box.points = box.points.filter(
+          (point) => point.id !== visit.brief.itemId && point.id !== "thread:" + visit.threadKey,
+        );
+      }
+    }
+  }
   const stale =
     feed.unavailable.some((name) => name === "Connect" || name === "Dragon Review") ||
     (!!primary && !feed.connected.has(primary) && !feed.loading);
-  const empty = board.tiers.every((t) => !t.boxes.length);
+  const empty = board.tiers.every((t) => t.boxes.every((box) => !box.points.length));
+  if (compact && visit && empty && !stale && !feed.loading)
+    return <p className="text-sm text-muted-foreground">No other items here.</p>;
   return (
     <>
       {feed.loading && (
@@ -96,6 +111,7 @@ export function TriageFeed({
             threads,
             writable,
             available: writable.has(environmentId),
+            createThread,
             startTurn,
             activeModel: orla?.modelSelection ?? null,
             settings: environment?.serverConfig?.settings ?? DEFAULT_SERVER_SETTINGS,
@@ -112,20 +128,23 @@ export function TriageFeed({
 export function SectionTriageRail({ section, name }: { section: Section; name: string }) {
   const navigate = useNavigate();
   const router = useRouter();
+  const visit = useTriageVisit();
   const feed = useTodayFeed();
   return (
     <section aria-label={"Section triage · " + name} className="min-w-0 text-foreground">
       <div className="sticky top-0 z-10 grid gap-1 border-b bg-background px-2 py-2">
         <div className="flex flex-wrap items-center justify-between gap-1">
-          <Button
-            size="sm"
-            onClick={() => {
-              setTriageRouterValue(router, "today:show", false);
-              void navigate({ to: "/" });
-            }}
-          >
-            ← Back to Triage
-          </Button>
+          {!visit && (
+            <Button
+              size="sm"
+              onClick={() => {
+                setTriageRouterValue(router, "today:show", false);
+                void navigate({ to: "/" });
+              }}
+            >
+              ← Back to Triage
+            </Button>
+          )}
           <OrlaToggle />
         </div>
         <h2 className="px-1 text-sm font-semibold [overflow-wrap:anywhere]">{name}</h2>
