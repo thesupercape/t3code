@@ -903,7 +903,8 @@ function codexRuntimeModeTurnDefaults(runtimeMode: RuntimeMode): {
             skill_approval: false,
           },
         },
-        approvalsReviewer: "user",
+        // Codex can still flag a command in full access, including when a goal resumes on load.
+        approvalsReviewer: "auto_review",
         sandboxPolicy: {
           type: "dangerFullAccess",
         },
