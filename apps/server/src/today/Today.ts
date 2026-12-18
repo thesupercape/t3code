@@ -47,7 +47,7 @@ import {
 } from "./TodayTriageWrite.ts";
 import { readConnectTriage } from "./TodayConnect.ts";
 import { defaultFrontdeskDb, linkChatsToTriage } from "./TodayChatLinks.ts";
-import { resolveStaleTriageConflict } from "./TodayTriageConflict.ts";
+import { resolveStaleTriageConflict, triageChangeKey } from "./TodayTriageConflict.ts";
 import {
   markTriageItemActed,
   recordTriageVisit,
@@ -739,6 +739,27 @@ export function checkOneItem(
   return task;
 }
 
+// A refresh can persist changes. A cached loop key is not proof that it is still writable.
+export async function checkConnectItem(
+  itemId: string,
+  read = readConnectTriage,
+  run = execute,
+): Promise<TriageChangeOutcome> {
+  const row = (await read()).entries.find((entry) => entry.id === itemId);
+  if (!row || row.triage?.readOnly) {
+    return {
+      status: "unavailable",
+      message: row ? "This item is read-only." : "This card has changed. Check the refreshed list.",
+    };
+  }
+  if (row.triage?.refreshKey) return checkOneItem(row.triage.refreshKey, run);
+  if (row.triage?.threadId) return checkOneItem("thread:" + row.triage.threadId, run);
+  return checkOneItem(itemId, run, {
+    title: row.title,
+    summary: [row.status, row.detail, row.nextAction].join(" "),
+  });
+}
+
 export function changeTodayTriage(
   config: TodayConfig,
   session: AuthenticatedSession,
@@ -753,16 +774,11 @@ export function changeTodayTriage(
       try {
         if (change.action === "refresh") {
           const id = change.itemId;
-          let row = slot.value?.entries.find((entry) => entry.id === id);
-          if (id.startsWith("connect:") && !row?.triage?.refreshKey) {
-            row = (await readConnectTriage()).entries.find((entry) => entry.id === id);
-          }
-          if (row?.triage?.refreshKey) {
-            outcome = await checkOneItem(row.triage.refreshKey);
-          } else if (row?.triage?.threadId || /^thread:[\w:-]{1,160}$/.test(id)) {
-            outcome = await checkOneItem(
-              row?.triage?.threadId ? "thread:" + row.triage.threadId : id,
-            );
+          if (id.startsWith("connect:")) {
+            outcome = await checkConnectItem(id);
+            if (outcome.status === "unavailable") return outcome;
+          } else if (/^thread:[\w:-]{1,160}$/.test(id)) {
+            outcome = await checkOneItem(id);
           } else {
             // These cards have no writable Connect loop. Use only the host's fresh
             // source, never text supplied by the browser or an old local snapshot.
@@ -788,16 +804,16 @@ export function changeTodayTriage(
               store.sources.review.failed = false;
             } else if (id.startsWith("remote-waiting:")) {
               const fresh = await readMillieT3(wallClockNow());
-              row = fresh.entries.find((entry) => entry.id === id);
+              const row = fresh.entries.find((entry) => entry.id === id);
               store.sources.millie.value = fresh;
               store.sources.millie.at = wallClockNow();
               store.sources.millie.failed = false;
+              if (row)
+                outcome = await checkOneItem(id, execute, {
+                  title: row.title,
+                  summary: [row.status, row.detail, row.nextAction].join(" "),
+                });
             }
-            if (row && !outcome)
-              outcome = await checkOneItem(id, execute, {
-                title: row.title,
-                summary: [row.status, row.detail, row.nextAction].join(" "),
-              });
             outcome ??= {
               status: "unavailable",
               message: "This card has changed. Check the refreshed list.",
@@ -826,14 +842,6 @@ export function changeTodayTriage(
         );
       }
     }
-    const answerOnly =
-      change.action === "answer" ||
-      change.action === "defer" ||
-      change.action === "ask" ||
-      change.action === "unsnooze";
-    const keyOf = (row: TodaySnapshot["entries"][number]) =>
-      answerOnly ? row.triage?.answerKey : row.triage?.actionKey;
-
     if (change.action === "undo") {
       try {
         const token = await writeTriage(change);
@@ -883,7 +891,9 @@ export function changeTodayTriage(
         slot.value = fresh;
         slot.failed = false;
         slot.at = wallClockNow();
-        const allowed = new Set(fresh.entries.map(keyOf).filter(Boolean));
+        const allowed = new Set(
+          fresh.entries.map((row) => triageChangeKey(change.action, row)).filter(Boolean),
+        );
         const keysStillCurrent = activeKeys.every((key) => allowed.has(key));
 
         if (!keysStillCurrent) {

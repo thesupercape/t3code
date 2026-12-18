@@ -83,7 +83,6 @@ import {
   triageTarget,
   triageThreadId,
   type Point,
-  type Tone,
   type TriageBox,
 } from "./orlaTriage.logic";
 
@@ -91,6 +90,10 @@ import {
   displayTitle,
   systemNote,
   comparePriority,
+  partitionNeeds,
+  needsOwnerDecision,
+  type RankedBox,
+  type RankedPoint,
   exactMatch,
   pointRevision,
   privateTriageChat,
@@ -107,10 +110,9 @@ import {
   formatShortClockCentral,
   formatSnoozeReturnLabel,
   formatSourceTimestamp,
-  kindOrder,
   shapeDecisionPoint,
+  snoozeAt,
   type DecisionKind,
-  type ShapedDecision,
 } from "./triageFormat";
 import { classifyOrlaRailThread } from "./orlaClientRail.logic";
 import { TriageCheck, TriageCheckResults } from "./TriageCheck";
@@ -257,21 +259,6 @@ type Draft = {
   note: string;
   threadId: ThreadId;
   messageId: MessageId;
-};
-type RankedPoint = Point & {
-  rank: ReturnType<typeof rankPoint>;
-  shaped: ShapedDecision;
-  worked: number;
-  search: string;
-  snoozed: boolean;
-  bucket: "Done" | "Waiting" | "Open";
-};
-type RankedBox = TriageBox & {
-  open: RankedPoint[];
-  waiting: RankedPoint[];
-  snoozed: RankedPoint[];
-  settled: RankedPoint[];
-  tone: Tone;
 };
 type ReplyBox = {
   id: string;
@@ -506,9 +493,7 @@ function prepareBoard(board: Board, host: Host, state: typeof State.Type, now: n
           state.bumps[point.id] ?? 0,
           now,
         );
-        const isSnoozed = Boolean(
-          !rank.settled && point.snoozedUntil && Date.parse(point.snoozedUntil) > now,
-        );
+        const isSnoozed = Boolean(!rank.settled && snoozeAt(point.snoozedUntil) > now);
         const bucket = rank.settled ? settled : isSnoozed ? snoozed : rank.waiting ? waiting : open;
         const thread = point.thread;
         const ref = point.link;
@@ -561,10 +546,7 @@ function prepareBoard(board: Board, host: Host, state: typeof State.Type, now: n
           !rank.waiting &&
           !isSnoozed &&
           !point.id.startsWith("dragon:") &&
-          (rank.followUp ||
-            (point.owner === "Christine" && !point.assignedElsewhere) ||
-            (!point.assignedElsewhere &&
-              (point.needs || triageProgress(point).includes("Ready for your check"))));
+          needsOwnerDecision(point, rank.followUp);
         const shaped = shapeDecisionPoint(
           { ...point, answer },
           box.clientLabel ?? box.title,
@@ -1709,7 +1691,10 @@ export function OrlaTriageCard({
     const title = conflictByItem[point.id]?.currentQuestion ?? point.text;
     const brief = chatBrief(point, title);
     let link = point.link;
-    if (!link && (!project || !host.createThread || !canWrite(host, project.environmentId))) {
+    if (
+      !link &&
+      (point.readOnly || !project || !host.createThread || !canWrite(host, project.environmentId))
+    ) {
       togglePoint(point, now);
       return;
     }
@@ -1794,6 +1779,7 @@ export function OrlaTriageCard({
     setBusy(false);
   }
   function begin(box: RankedBox, point?: RankedPoint, reply: ScopedThreadRef | null = null) {
+    if (point?.readOnly) return;
     if (live && point && !reply) {
       void background(box, point);
       return;
@@ -1907,7 +1893,7 @@ export function OrlaTriageCard({
             size="xs"
             variant="ghost"
             aria-label={"Message agent about " + name}
-            disabled={busy || !canWrite(host, ref.environmentId)}
+            disabled={point?.readOnly || busy || !canWrite(host, ref.environmentId)}
             onClick={() => begin(box, point, ref)}
           >
             <SendIcon aria-hidden /> Message <span className="hidden @sm/triage:inline">agent</span>
@@ -1961,7 +1947,7 @@ export function OrlaTriageCard({
           variant="ghost-muted"
           aria-label={"Start chat for " + name}
           title="Start chat"
-          disabled={busy || !project || !canWrite(host, project.environmentId)}
+          disabled={point?.readOnly || busy || !project || !canWrite(host, project.environmentId)}
           onClick={() => begin(box, point)}
         >
           <MessageSquarePlusIcon aria-hidden />
@@ -1978,7 +1964,7 @@ export function OrlaTriageCard({
   function editor(box: RankedBox, point?: RankedPoint, question?: ScopedThreadRef) {
     const key = point?.id ?? box.id;
     const current = draft?.key === key && (!question || draft.reply) ? draft : undefined;
-    if (!current && !question) return null;
+    if (point?.readOnly || (!current && !question)) return null;
     const project = box.project ?? host.project;
     const sections = project?.sections ?? [];
     const selected = sections.find((s) => s.id === current?.sectionId);
@@ -2313,7 +2299,7 @@ export function OrlaTriageCard({
         point={point}
         change={host.changeTriage}
         now={now}
-        disabled={Boolean(pendingByItem[point.id])}
+        disabled={Boolean(point.readOnly || pendingByItem[point.id])}
       />
     );
   }
@@ -2326,20 +2312,20 @@ export function OrlaTriageCard({
     const name = [point.label, point.text].filter(Boolean).join(" · ");
     const decisionCard =
       live &&
-      (lane === "Needs you" || lane === "Do first") &&
+      lane === "Needs you" &&
       !finished &&
       !point.rank.settled &&
       !point.snoozed &&
       !point.id.startsWith("dragon:");
     const { shaped } = point;
     const itemSighting = host.triageSightings?.items[point.id];
-    const conflict = conflictByItem[point.id];
+    const conflict = point.readOnly ? undefined : conflictByItem[point.id];
     const displayTitleText = conflict?.currentQuestion ?? point.text;
     const writeKey = conflict?.freshKey || point.answerKey || point.actionKey;
     const deferKey = conflict?.freshKey || point.actionKey;
     const canAnswer = Boolean(writeKey && host.changeTriage);
     const canDefer = Boolean(deferKey && host.changeTriage && shaped.canSnooze);
-    const activeReply = replyBox?.id === point.id ? replyBox : null;
+    const activeReply = !point.readOnly && replyBox?.id === point.id ? replyBox : null;
     const localAction = sentLog[point.id];
     const localNudge = nudgedLog[point.id];
     const nudgedOwner = point.nudgedOwner || localNudge?.owner || "";
@@ -2388,7 +2374,9 @@ export function OrlaTriageCard({
             ? Boolean(activeReply.date || activeReply.note.trim())
             : Boolean(activeReply.note.trim()));
       const project = box.project ?? host.project;
-      const canOpenChat = Boolean(point.link || (project && canWrite(host, project.environmentId)));
+      const canOpenChat = Boolean(
+        point.link || (!point.readOnly && project && canWrite(host, project.environmentId)),
+      );
       return (
         <div
           key={point.id}
@@ -2794,7 +2782,7 @@ export function OrlaTriageCard({
             <Button
               size="xs"
               variant="ghost"
-              disabled={changing || (!canAnswer && !point.link && !box.project)}
+              disabled={point.readOnly || changing || (!canAnswer && !point.link && !box.project)}
               onClick={() => {
                 if (writeKey && host.changeTriage) {
                   setReplyBox({
@@ -3097,7 +3085,9 @@ export function OrlaTriageCard({
         {expanded && !finished && !point.link && !point.id.startsWith("dragon:") && (
           <Button
             size="sm"
-            disabled={busy || !box.project || !canWrite(host, box.project.environmentId)}
+            disabled={
+              point.readOnly || busy || !box.project || !canWrite(host, box.project.environmentId)
+            }
             onClick={() => begin(box, point)}
           >
             Start chat
@@ -3137,10 +3127,7 @@ export function OrlaTriageCard({
           ? "snoozed"
           : p.rank.waiting
             ? "waiting"
-            : p.rank.followUp ||
-                (p.owner === "Christine" && !p.assignedElsewhere) ||
-                (!p.assignedElsewhere &&
-                  (p.needs || triageProgress(p).includes("Ready for your check")))
+            : needsOwnerDecision(p, p.rank.followUp)
               ? "needs"
               : "agents";
         return {
@@ -3179,27 +3166,24 @@ export function OrlaTriageCard({
     return { chats: open.size, running: [...open.values()].filter(Boolean).length };
   }
 
-  function renderBox(box: RankedBox, lane = "", expanded = true) {
-    const panel = JSON.stringify([lane, box.id]);
+  function panelKey(group: string, box: RankedBox) {
+    return !group || lanes.includes(group)
+      ? JSON.stringify([group, box.id])
+      : JSON.stringify([group, box.id, box.open[0]?.id]);
+  }
+
+  function renderBox(box: RankedBox, lane = "", expanded = true, group = lane) {
+    const panel = panelKey(group, box);
     const show =
       (cards[panel] ?? expanded) ||
       box.open.some((p) => p.id === details || p.id === draft?.key || p.id === replyBox?.id);
     const entire = boxes.find((b) => b.id === box.id) ?? box;
-    const isNeedsLane = live && (lane === "Needs you" || lane === "Do first");
-    const compareUrgencyFirst = (a: RankedPoint, b: RankedPoint) =>
-      Number(b.shaped.urgent) - Number(a.shaped.urgent) ||
-      a.rank.due - b.rank.due ||
-      kindOrder(a.shaped.kind) - kindOrder(b.shaped.kind) ||
-      comparePriority(a.rank, b.rank);
-    const remaining = isNeedsLane ? [...box.open].sort(compareUrgencyFirst) : box.open;
+    const isNeedsLane = live && lane === "Needs you";
+    const remaining = box.open;
     const { settled, waiting: held } = box;
     const all = [...remaining, ...held, ...settled];
-    const keys = [...entire.open, ...entire.waiting]
-      .flatMap((p) => (p.actionKey ? [p.actionKey] : []))
-      .sort();
-    const codes = new Set(
-      [...entire.open, ...entire.waiting].filter((p) => p.actionKey).map((p) => p.clientCode),
-    );
+    const keys = all.flatMap((p) => (p.actionKey ? [p.actionKey] : [])).sort();
+    const codes = new Set(all.filter((p) => p.actionKey).map((p) => p.clientCode));
     const verified = !!box.sectionId && codes.size === 1 && !![...codes][0];
     const allDone = !remaining.length && !held.length;
     const showAll = more.includes(panel) || !live;
@@ -3214,15 +3198,6 @@ export function OrlaTriageCard({
         );
     const clientDisplay = live ? cleanClientName(box.clientLabel ?? box.title) : box.title;
     const clientMinutes = isNeedsLane ? remaining.reduce((sum, p) => sum + p.shaped.minutes, 0) : 0;
-    const visibleKinds = new Set(visible.map((p) => p.shaped.kind));
-    const hasMixedDue =
-      visible.some((p) => Number.isFinite(p.rank.due)) &&
-      visible.some((p) => !Number.isFinite(p.rank.due));
-    const showKindHeaders =
-      isNeedsLane &&
-      visibleKinds.size > 1 &&
-      !hasMixedDue &&
-      visible.every((p) => !p.shaped.urgent);
     const cardHasUrgent = remaining.some((p) => p.shaped.urgent);
     const cardClass = live
       ? cardHasUrgent
@@ -3255,7 +3230,7 @@ export function OrlaTriageCard({
     }
     return (
       <article
-        key={box.id}
+        key={panel}
         aria-label={
           lane === "Agents handling" || lane === "Dragon Review"
             ? box.title + " · " + lane
@@ -3290,7 +3265,7 @@ export function OrlaTriageCard({
                       : mark(all, e.target.checked ? "settled" : "open", Date.now(), box.title)
                   }
                 />
-                {live && <>All lanes · {keys.length}</>}
+                {live && <>This group · {keys.length}</>}
               </label>
             )}
             {live ? (
@@ -3350,10 +3325,9 @@ export function OrlaTriageCard({
             className="flex flex-wrap items-center gap-2 rounded-lg border p-2 text-xs max-sm:hidden"
           >
             Close {bulk.keys.length} Connect {bulk.keys.length === 1 ? "item" : "items"} for{" "}
-            {clientDisplay} across all lanes?{" "}
+            {clientDisplay} in this group?{" "}
             {keys.length - (show ? visible.filter((p) => p.actionKey).length : 0)} outside this
-            visible list · {entire.waiting.filter((p) => p.actionKey).length} waiting. This gives no
-            approval.
+            visible list. This gives no approval.
             {JSON.stringify(keys) === JSON.stringify(bulk.keys) ? (
               <Button
                 size="xs"
@@ -3388,7 +3362,10 @@ export function OrlaTriageCard({
                     out.push(row(box, p, lane));
                     continue;
                   }
-                  if (renderedGroups.has(topic.key)) continue;
+                  if (renderedGroups.has(topic.key)) {
+                    out.push(row(box, p, lane));
+                    continue;
+                  }
                   renderedGroups.add(topic.key);
                   const inList = list.filter(
                     (item) => topicInfo.byItemId.get(item.id)?.key === topic.key,
@@ -3398,7 +3375,7 @@ export function OrlaTriageCard({
                     .filter((id) => !inListIds.has(id))
                     .map((id) => topicInfo.allPointsById.get(id))
                     .filter((item): item is RankedPoint => Boolean(item));
-                  const topicToggleKey = `${lane}:${box.id}:${topic.key}`;
+                  const topicToggleKey = JSON.stringify([panel, topic.key]);
                   const topicOpen = Boolean(expandedTopics[topicToggleKey]);
                   const relatedLabels = [
                     ...new Set(
@@ -3444,55 +3421,15 @@ export function OrlaTriageCard({
                                     : triageProgress(rp)}
                             </div>
                           </div>
-                          {checkControl(rp)}
-                          {rp.actionKey &&
-                            (rp.owner === "Client contact" || rp.waitingReturned) &&
-                            host.changeTriage && (
-                              <Button
-                                size="xs"
-                                variant="outline"
-                                data-triage-nudge=""
-                                disabled={changing}
-                                onClick={() =>
-                                  void changeConnect(
-                                    {
-                                      action: "nudge",
-                                      keys: [rp.actionKey!],
-                                      routeTo: rp.shaped.routeTo,
-                                    },
-                                    rp,
-                                  )
-                                }
-                              >
-                                Nudge {rp.shaped.routeTo}
-                              </Button>
-                            )}
                         </div>
                       ))}
                     </TriageTopicHeader>,
                   );
-                  for (const item of inList) {
-                    out.push(row(box, item, lane));
-                  }
+                  out.push(row(box, p, lane));
                 }
                 return out;
               };
-              return showKindHeaders
-                ? (["approve", "answer", "review"] as const).map((kind) => {
-                    const group = visible.filter((p) => p.shaped.kind === kind);
-                    if (!group.length) return null;
-                    const heading =
-                      kind === "approve" ? "Approve" : kind === "answer" ? "Answer" : "Review";
-                    return (
-                      <div key={kind} className="mt-1">
-                        <div className="py-1 text-2xs font-semibold uppercase tracking-wider text-muted-foreground">
-                          {heading}
-                        </div>
-                        {renderPointList(group)}
-                      </div>
-                    );
-                  })
-                : renderPointList(visible);
+              return renderPointList(visible);
             })()}
             {visible.length < remaining.length && (
               <Button size="xs" variant="ghost" onClick={() => setMore([...more, panel])}>
@@ -3524,12 +3461,7 @@ export function OrlaTriageCard({
     )
       return -1;
     if (p.blockedBy || p.rank.waiting) return 1;
-    if (
-      p.rank.followUp ||
-      (p.owner === "Christine" && !p.assignedElsewhere) ||
-      (!p.assignedElsewhere && (p.needs || triageProgress(p).includes("Ready for your check")))
-    )
-      return 0;
+    if (needsOwnerDecision(p, p.rank.followUp)) return 0;
     return 2;
   }
   const filtered = searching ? (
@@ -3572,46 +3504,22 @@ export function OrlaTriageCard({
       )}
     </>
   ) : null;
-  const compareUrgency = (a: RankedPoint, b: RankedPoint) =>
-    b.rank.bump - a.rank.bump ||
-    Number(b.shaped.urgent) - Number(a.shaped.urgent) ||
-    Number(b.priority === "urgent") - Number(a.priority === "urgent") ||
-    a.rank.due - b.rank.due ||
-    kindOrder(a.shaped.kind) - kindOrder(b.shaped.kind) ||
-    comparePriority(a.rank, b.rank);
   const groups = lanes.map((label, i) => {
-    const clients = boxes
-      .flatMap((box) => {
-        const open = [...box.open, ...box.waiting].filter((p) => laneOf(p) === i);
-        if (!open.length) return [];
-        const sorted = i === 0 ? [...open].sort(compareUrgency) : open;
-        return [{ ...box, open: sorted, waiting: [], settled: [], tone: sorted[0]!.rank.tone }];
-      })
-      .sort((a, b) =>
-        i === 0
-          ? compareUrgency(a.open[0]!, b.open[0]!)
-          : comparePriority(a.open[0]!.rank, b.open[0]!.rank),
-      );
+    const clients = boxes.flatMap((box) => {
+      const open = [...box.open, ...box.waiting].filter((p) => laneOf(p) === i);
+      if (!open.length) return [];
+      return [{ ...box, open, waiting: [], settled: [], tone: open[0]!.rank.tone }];
+    });
+    if (i !== 0) clients.sort((a, b) => comparePriority(a.open[0]!.rank, b.open[0]!.rank));
     return { label, clients, count: clients.reduce((n, b) => n + b.open.length, 0) };
   });
   const needsGroup = groups[0]!;
   const waitingGroup = groups[1]!;
   const agentsGroup = groups[2]!;
-  const bumpedNeedsClients = needsGroup.clients
-    .map((box) => ({ ...box, open: box.open.filter((p) => p.rank.bump > 0) }))
-    .filter((box) => box.open.length > 0);
-  const doFirstBoxes = needsGroup.clients
-    .map((box) => ({ ...box, open: box.open.filter((p) => p.rank.bump === 0 && p.shaped.urgent) }))
-    .filter((box) => box.open.length > 0);
-  const doFirstCount = doFirstBoxes.reduce((sum, box) => sum + box.open.length, 0);
-  const regularNeedsClients = needsGroup.clients
-    .map((box) => ({ ...box, open: box.open.filter((p) => p.rank.bump === 0 && !p.shaped.urgent) }))
-    .filter((box) => box.open.length > 0);
+  const needsPanels = partitionNeeds(needsGroup.clients, limit);
   const snoozedItems = boxes
     .flatMap((box) => box.snoozed.map((point) => ({ box, point })))
-    .sort(
-      (a, b) => Date.parse(a.point.snoozedUntil ?? "") - Date.parse(b.point.snoozedUntil ?? ""),
-    );
+    .sort((a, b) => snoozeAt(a.point.snoozedUntil) - snoozeAt(b.point.snoozedUntil));
   const heldBack = host.heldBack ?? [];
   const sentProgressItems: {
     id: string;
@@ -3678,10 +3586,11 @@ export function OrlaTriageCard({
     if (!show) setDetails(null);
     setOpenLanes(Object.fromEntries([...lanes.slice(1), "Snoozed"].map((label) => [label, show])));
     setCards(
-      Object.fromEntries([
-        ...doFirstBoxes.map((b) => [JSON.stringify(["Do first", b.id]), show]),
-        ...groups.flatMap((g) => g.clients.map((b) => [JSON.stringify([g.label, b.id]), show])),
-      ]),
+      Object.fromEntries(
+        [...needsPanels, ...groups.slice(1)].flatMap((g) =>
+          g.clients.map((b) => [panelKey(g.label, b), show]),
+        ),
+      ),
     );
   }
   const activeGroups = groups.filter((g) => g.clients.length);
@@ -3705,29 +3614,9 @@ export function OrlaTriageCard({
     }, 150);
     return () => window.clearTimeout(timer);
   }, [focusId, focusLane, setFocusId, setOpenLanes, setDetails]);
-  const visibleBumpedNeeds = bumpedNeedsClients.slice(0, limit);
-  const visibleDoFirstBoxes = doFirstBoxes.slice(
-    0,
-    limit ? Math.max(0, limit - visibleBumpedNeeds.length) : undefined,
+  const orderedNeedsEntries = needsPanels.flatMap(({ clients }) =>
+    clients.flatMap((box) => box.open.map((point) => ({ box, point }))),
   );
-  const visibleRegularNeeds = regularNeedsClients.slice(
-    0,
-    limit ? Math.max(0, limit - visibleBumpedNeeds.length - visibleDoFirstBoxes.length) : undefined,
-  );
-
-  // Ordered Needs-you decision queue (Do first / bumped before regular), used by both
-  // keyboard flow (Finding 13) and phone one-at-a-time mode (Finding 14).
-  const orderedNeedsEntries: { box: RankedBox; point: RankedPoint; lane: string }[] = [
-    ...visibleBumpedNeeds.flatMap((box) =>
-      box.open.map((point) => ({ box, point, lane: "Needs you" })),
-    ),
-    ...visibleDoFirstBoxes.flatMap((box) =>
-      box.open.map((point) => ({ box, point, lane: "Do first" })),
-    ),
-    ...visibleRegularNeeds.flatMap((box) =>
-      box.open.map((point) => ({ box, point, lane: "Needs you" })),
-    ),
-  ];
 
   const showPhoneDeck =
     live &&
@@ -3862,7 +3751,7 @@ export function OrlaTriageCard({
       return;
     }
 
-    if (!isNeeds || changing) return;
+    if (!isNeeds || changing || point.readOnly) return;
     const { shaped } = point;
     const { consequences } = shaped;
     const conflict = conflictByItem[point.id];
@@ -4044,7 +3933,7 @@ export function OrlaTriageCard({
     const { box, point } = phoneDeck.current.entry;
     const { shaped } = point;
     const { consequences } = shaped;
-    const conflict = conflictByItem[point.id];
+    const conflict = point.readOnly ? undefined : conflictByItem[point.id];
     const itemSighting = host.triageSightings?.items[point.id];
     const displayTitleText = conflict?.currentQuestion ?? point.text;
     const writeKey = conflict?.freshKey || point.answerKey || point.actionKey;
@@ -4053,10 +3942,12 @@ export function OrlaTriageCard({
     const canDefer = Boolean(deferKey && host.changeTriage && shaped.canSnooze);
     const expanded = details === point.id;
     const fields = expanded ? reviewFields(point) : [];
-    const activeReply = replyBox?.id === point.id ? replyBox : null;
+    const activeReply = !point.readOnly && replyBox?.id === point.id ? replyBox : null;
     const name = [point.label, point.text].filter(Boolean).join(" · ");
     const project = box.project ?? host.project;
-    const canOpenChat = Boolean(point.link || (project && canWrite(host, project.environmentId)));
+    const canOpenChat = Boolean(
+      point.link || (!point.readOnly && project && canWrite(host, project.environmentId)),
+    );
     const showWaitingReturn = Boolean(point.waitingReturned || point.rank.followUp);
     const factParts = [
       { slot: "amount", value: shaped.amount },
@@ -4303,7 +4194,7 @@ export function OrlaTriageCard({
         <Button
           size="xs"
           variant="ghost"
-          disabled={changing || (!canAnswer && !point.link && !box.project)}
+          disabled={point.readOnly || changing || (!canAnswer && !point.link && !box.project)}
           onClick={() => {
             if (writeKey && host.changeTriage) {
               setReplyBox({
@@ -4594,29 +4485,38 @@ export function OrlaTriageCard({
         renderPhoneDeckView()
       ) : (
         <>
-          {visibleBumpedNeeds.length > 0 && (
-            <div className="grid min-w-0 gap-2">
-              {visibleBumpedNeeds.map((box) => renderBox(box, "Needs you", true))}
-            </div>
-          )}
-          {visibleDoFirstBoxes.length > 0 && (
-            <div data-do-first="" className="grid min-w-0 gap-2">
-              <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-xs font-semibold text-destructive">
-                <span>Do first · {doFirstCount}</span>
-                <span className="font-normal text-muted-foreground">
-                  Urgent, security, or due within 2 days
+          {needsPanels.map(({ label, clients, count }) => (
+            <div
+              key={label}
+              data-needs-group={label}
+              data-do-first={label === "Do first" ? "" : undefined}
+              className="grid min-w-0 gap-2"
+            >
+              <div
+                className={cn(
+                  "flex flex-wrap items-center justify-between gap-2 px-1 text-xs font-semibold",
+                  label === "Do first" && "text-destructive",
+                )}
+              >
+                <span>
+                  {label} · {count}
                 </span>
+                {label === "Do first" && (
+                  <span className="font-normal text-muted-foreground">
+                    Urgent, security, access, overdue, or due within 48 hours
+                  </span>
+                )}
               </div>
-              {visibleDoFirstBoxes.map((box) => renderBox(box, "Do first", true))}
-            </div>
-          )}
-          {visibleRegularNeeds.length > 0 && (
-            <div className="grid min-w-0 gap-2">
-              {visibleRegularNeeds.map((box, index) =>
-                renderBox(box, "Needs you", !!limit || !!viewId || index < 3),
+              {clients.map((box, index) =>
+                renderBox(
+                  box,
+                  "Needs you",
+                  label !== "Other decisions" || !!limit || !!viewId || index < 3,
+                  label,
+                ),
               )}
             </div>
-          )}
+          ))}
         </>
       )}
       {!needsGroup.clients.length &&

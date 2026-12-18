@@ -33,6 +33,8 @@ export interface ShapedDecision {
   waitingFor: string;
   routeTo: ActingOwner;
   urgent: boolean;
+  protectedUrgency: boolean;
+  fastAnswer: boolean;
   canSnooze: boolean;
   snoozeUntilDate: string;
   snoozeReturnLabel: string;
@@ -177,15 +179,19 @@ export function nextBusinessDayCentral(nowMs: number): string {
   return `${fallback.year}-${fallback.month}-${fallback.day}`;
 }
 
+const centralDay = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Chicago" });
+
+export function snoozeAt(value?: string) {
+  if (!value) return NaN;
+  if (!/^\d{4}-\d\d-\d\d$/.test(value)) return Date.parse(value);
+  // Midnight is UTC−5 or UTC−6. At 05:00 UTC the Central day tells us which.
+  const early = Date.parse(value + "T05:00:00Z");
+  return Number.isFinite(early) && centralDay.format(early) !== value ? early + 3_600_000 : early;
+}
+
 export function formatSnoozeReturnLabel(isoOrDate?: string): string {
   if (!isoOrDate) return "next morning 8 AM";
-  if (/^\d{4}-\d\d-\d\d$/.test(isoOrDate)) {
-    const noonUtc = Date.parse(isoOrDate + "T18:00:00Z");
-    if (Number.isFinite(noonUtc)) {
-      return shortWeekday.format(noonUtc) + " 8 AM";
-    }
-  }
-  const ms = Date.parse(isoOrDate);
+  const ms = snoozeAt(isoOrDate);
   if (!Number.isFinite(ms)) return "next morning 8 AM";
   const wd = shortWeekday.format(ms);
   const timeText = centralTimeOnly.format(ms).replace(/:00\s*/, " ");
@@ -280,11 +286,14 @@ export function extractChange(point: Point): string | undefined {
   return undefined;
 }
 
-export function isSecurityOrAccessAlert(point: Point): boolean {
+export function isSecurityOrAccessAlert(
+  point: Pick<Point, "workKind" | "question" | "actionTitle" | "text">,
+): boolean {
   if (point.workKind === "access_alert") return true;
-  const text = [point.question, point.actionTitle, point.text].filter(Boolean).join(" ");
-  return /\b(?:sign-in|sign in|login|unauthorized|security\s+alert|suspicious|fraud|compromised|break-in)\b/i.test(
-    text,
+  const alert =
+    /\b(?:unauthorized|fraud(?:ulent)?|phishing|mfa|breach|compromised|break-in|locked out|lock[ -]?out|account[ -](?:is )?locked|(?:security|sign[ -]?in|log[ -]?in|access) (?:alert|warning|incident|issue|blocked|denied|lost|failed)|(?:suspicious|unrecognized|failed|unusual) (?:activity|sign[ -]?in|log[ -]?in|access)|access request|(?:restore|grant|lost|revoke) access)\b/i;
+  return [point.question, point.actionTitle, point.text].some(
+    (value) => value && alert.test(value.replace(/\bsocial[\s-]+security\b/gi, " ")),
   );
 }
 
@@ -294,6 +303,13 @@ export function isUrgentDecision(
   nowMs: number,
   followUp = false,
 ): boolean {
+  if (point.priorityTier)
+    return (
+      point.priorityTier === "protected" ||
+      point.priorityTier === "today" ||
+      point.priority === "today" ||
+      followUp
+    );
   if (followUp) return true;
   if (point.priority === "urgent" || point.priority === "today") return true;
   if (isSecurityOrAccessAlert(point)) return true;
@@ -347,10 +363,6 @@ export function classifyDecisionKind(point: Point): DecisionKind {
   return "answer";
 }
 
-export function kindOrder(kind: DecisionKind): number {
-  return kind === "approve" ? 0 : kind === "answer" ? 1 : 2;
-}
-
 function kindLabel(kind: DecisionKind): "Approve" | "Answer" | "Review" {
   return kind === "approve" ? "Approve" : kind === "answer" ? "Answer" : "Review";
 }
@@ -375,6 +387,13 @@ export function classifyQuestionMode(point: Point): {
   choices: readonly string[];
   choicesExplicit?: boolean | undefined;
 } {
+  if (
+    point.checkRequired ||
+    point.decisionClass === "check_draft" ||
+    (point.decisionClass === "draft_review" && point.mayBeStale)
+  ) {
+    return { mode: "reply", choices: [] };
+  }
   const classifyChoices = (
     rawChoices: readonly string[] | undefined,
     isExplicit: boolean,
@@ -430,6 +449,16 @@ export function classifyQuestionMode(point: Point): {
 
   if (/^what\s+(?:payment\s+)?(?:date|timing)\s+can\s+we\s+give\b/i.test(q)) {
     return { mode: "reply_date", choices: [] };
+  }
+
+  if ((point.priorityKind ?? point.decisionClass) === "fast_answer") {
+    const pair =
+      /^(?:choose |pick |use )?([\w-]+(?: [\w-]+){0,3}) (?:or|vs\.?) ([\w-]+(?: [\w-]+){0,3})[?.]?$/i.exec(
+        q,
+      );
+    if (pair) return { mode: "choice", choices: [pair[1]!, pair[2]!], choicesExplicit: true };
+    if (/^(?:use|keep|allow|enable|disable|would you like)\b.*\?$/i.test(q))
+      return { mode: "yes_no", choices: [] };
   }
 
   // Generated one-tap choices apply to A-or-B and open-ended items after required-detail checks.
@@ -493,6 +522,32 @@ export function estimateMinutes(point: Point, kind: DecisionKind): number {
   return 2;
 }
 
+// Validate the source classification against the actual controls. Enrichment may
+// add suggested replies to virtually any question, including free-text ones.
+function isFastAnswer(point: Point, minutes: number): boolean {
+  if (
+    (point.priorityKind ?? point.decisionClass) !== "fast_answer" ||
+    point.checkRequired ||
+    point.readOnly ||
+    point.eligible === false ||
+    minutes > 2 ||
+    point.mayBeStale ||
+    point.blockedBy ||
+    point.assignedElsewhere ||
+    !(point.answerKey || point.actionKey)
+  )
+    return false;
+  const question = point.question || point.text;
+  if (
+    /\b(?:pay(?:ment|roll|ments)?|wire|transfer|ach|send|draft|reply|sign[- ]?in|log[- ]?in|reconnect|recon\w*|research|investigate|review|verify|check|explain|details?|date|when|why|how|and|then)\b|\?.*\?/i.test(
+      question,
+    )
+  )
+    return false;
+  const { mode, choicesExplicit } = classifyQuestionMode({ ...point, suggestedAnswers: undefined });
+  return mode === "yes_no" || (mode === "choice" && choicesExplicit === true);
+}
+
 export function formatApproxMinutes(totalMinutes: number): string {
   if (totalMinutes <= 0) return "0 min";
   if (totalMinutes < 15) return `about ${totalMinutes} min`;
@@ -511,9 +566,17 @@ export function shapeDecisionPoint(
   const kind = classifyDecisionKind(point);
   const routeTo = resolveActingOwner(point);
   const urgent = isUrgentDecision(point, dueMs, nowMs, followUp);
+  const minutes = estimateMinutes(point, kind);
+  const protectedUrgency = point.priorityTier
+    ? point.priorityTier === "protected"
+    : point.priority === "urgent" ||
+      isSecurityOrAccessAlert(point) ||
+      (!point.reminderOnly && dueMs <= nowMs + TWO_DAYS_MS);
   const canSnooze = !urgent;
   const snoozeUntilDate = nextBusinessDayCentral(nowMs);
-  const snoozeReturnLabel = formatSnoozeReturnLabel(snoozeUntilDate);
+  // New deferrals are explicitly scheduled for 8 AM by TodayTriageWrite.
+  const snoozeReturnLabel =
+    shortWeekday.format(Date.parse(snoozeUntilDate + "T18:00:00Z")) + " 8 AM";
   const dueUrgency: "red" | "amber" | "neutral" =
     Number.isFinite(dueMs) && dueMs <= nowMs + TWO_DAYS_MS
       ? "red"
@@ -536,7 +599,9 @@ export function shapeDecisionPoint(
     snoozeUntilDate,
     snoozeReturnLabel,
     change: extractChange(point),
-    minutes: estimateMinutes(point, kind),
+    minutes,
+    protectedUrgency,
+    fastAnswer: isNeedsYou && isFastAnswer(point, minutes),
     consequences: buildConsequences(point, routeTo, canSnooze, snoozeReturnLabel),
   };
 }

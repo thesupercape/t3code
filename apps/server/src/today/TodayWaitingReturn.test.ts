@@ -1,4 +1,5 @@
 import { expect, it } from "@effect/vitest";
+import { centralDay } from "./TodayT3.ts";
 import {
   evaluateWaitingReturn,
   extractMissedPaymentDate,
@@ -166,4 +167,42 @@ it("decodes promoted and skipped loop IDs from the transactional runner", async 
     promoted: ["ita-imprimus-dec14-installment-check"],
     skipped: [{ id: "long-summary-row", reason: "summary_limit" }],
   });
+});
+
+it("keeps an explicit draft follow-up asleep through the Central DST change", () => {
+  const loop = {
+    id: "draft",
+    owner: "Client contact",
+    status: "watching",
+    title: "Review saved email",
+    summary: "Triage: Waiting on Vendor until 2027-03-15\nPayment due March 10.",
+    dueAt: "2027-03-11",
+  };
+  expect(evaluateWaitingReturn(loop, "2027-03-14").shouldReturn).toBe(false);
+  expect(evaluateWaitingReturn(loop, "2027-03-15").shouldReturn).toBe(true);
+  expect(evaluateWaitingReturn({ ...loop, owner: "Orla" }, "2027-03-15").shouldReturn).toBe(false);
+  expect(
+    evaluateWaitingReturn(
+      { ...loop, snoozeUntil: "2027-03-16T05:00:00Z" },
+      "2027-03-15",
+      Date.parse("2027-03-15T05:00:00Z"),
+    ).shouldReturn,
+  ).toBe(false);
+});
+
+it("keeps date-only snoozes until Central midnight even on overdue items", () => {
+  const loop = {
+    id: "snoozed",
+    owner: "Client contact",
+    status: "watching",
+    title: "Client follow-up",
+    summary: "Triage: Waiting on Client until 2026-12-15",
+    snoozeUntil: "2026-12-18",
+  };
+  const returnsAt = (ms: number) => evaluateWaitingReturn(loop, centralDay(ms), ms).shouldReturn;
+  const midnight = Date.parse("2026-12-18T06:00:00Z");
+  expect(returnsAt(Date.parse("2026-12-17T21:00:00-06:00"))).toBe(false);
+  expect(returnsAt(midnight - 1)).toBe(false);
+  expect(returnsAt(midnight)).toBe(true);
+  expect(evaluateWaitingReturn(loop, "2026-12-17").shouldReturn).toBe(false);
 });

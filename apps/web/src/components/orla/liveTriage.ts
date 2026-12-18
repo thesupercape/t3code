@@ -27,6 +27,23 @@ import {
   type parseOrlaTriageBoard,
 } from "./orlaTriage.logic";
 
+import type { ShapedDecision } from "./triageFormat";
+
+export type RankedPoint = Point & {
+  rank: ReturnType<typeof rankPoint>;
+  shaped: ShapedDecision;
+  worked: number;
+  search: string;
+  snoozed: boolean;
+  bucket: "Done" | "Waiting" | "Open";
+};
+export type RankedBox = TriageBox & {
+  open: RankedPoint[];
+  waiting: RankedPoint[];
+  snoozed: RankedPoint[];
+  settled: RankedPoint[];
+  tone: Tone;
+};
 type Board = NonNullable<ReturnType<typeof parseOrlaTriageBoard>>;
 type Shell = EnvironmentThreadShell;
 type Project = EnvironmentProject;
@@ -225,9 +242,13 @@ export function rankPoint(
   const wake = !!mark && !point.done && (asked || changed || dueSince);
   const settled = point.done || (!wake && mark?.state === "settled");
   const followUp =
-    Boolean(point.waitingReturned) ||
-    (point.owner === "Client contact" &&
-      (point.status === "Client replied" || (!!point.remind && point.remind <= triageDay(now))));
+    point.eligible !== false &&
+    (!point.owner || point.owner === "Christine" || point.owner === "Client contact") &&
+    ((Boolean(point.waitingReturned) &&
+      !point.assignedElsewhere &&
+      !(point.owner === "Client contact" && point.remind && point.remind > triageDay(now))) ||
+      (point.owner === "Client contact" &&
+        (point.status === "Client replied" || (!!point.remind && point.remind <= triageDay(now)))));
   const waiting =
     !settled &&
     !followUp &&
@@ -277,6 +298,101 @@ export function rankPoint(
 export function comparePriority(a: ReturnType<typeof rankPoint>, b: ReturnType<typeof rankPoint>) {
   const tier = { red: 0, amber: 1, blue: 2 };
   return tier[a.tone] - tier[b.tone] || b.bump - a.bump || b.weight - a.weight || a.due - b.due;
+}
+
+export function needsOwnerDecision(point: Point, followUp: boolean) {
+  if (point.eligible === false || point.blockedBy) return false;
+  if (point.owner === "Client contact") return followUp;
+  if (point.assignedElsewhere || (point.owner && point.owner !== "Christine")) return false;
+  return (
+    followUp ||
+    point.owner === "Christine" ||
+    point.needs ||
+    triageProgress(point).includes("Ready for your check")
+  );
+}
+
+const needsLabels = [
+  "Do first",
+  "Bumped",
+  "Draft reviews",
+  "Fast answers",
+  "Today and follow-ups",
+  "Other decisions",
+] as const;
+
+function readyDraft(point: RankedPoint) {
+  return (
+    (point.priorityKind ?? point.decisionClass) === "draft_review" &&
+    !point.mayBeStale &&
+    !point.checkRequired
+  );
+}
+
+function needsLabel(point: RankedPoint) {
+  if (point.shaped.protectedUrgency) return "Do first";
+  if (point.priorityTier === "draft_review" && !point.checkRequired && !point.mayBeStale)
+    return "Draft reviews";
+  if (point.priorityTier === "fast_answer" && !point.checkRequired && !point.mayBeStale)
+    return "Fast answers";
+  if (point.priorityTier === "today") return "Today and follow-ups";
+  if (point.priorityTier) return "Other decisions";
+  if (point.rank.bump) return "Bumped";
+  if (readyDraft(point)) return "Draft reviews";
+  if (point.shaped.fastAnswer) return "Fast answers";
+  if (point.priority === "today" || point.rank.followUp) return "Today and follow-ups";
+  return "Other decisions";
+}
+
+function compareNeeds(a: RankedPoint, b: RankedPoint) {
+  if (a.sortKey && b.sortKey) {
+    for (let i = 0; i < a.sortKey.length; i++) {
+      const left = a.sortKey[i]!;
+      const right = b.sortKey[i]!;
+      if (left !== right) return left < right ? -1 : 1;
+    }
+    return (a.questionOrder ?? 0) - (b.questionOrder ?? 0);
+  }
+  if (a.sortKey || b.sortKey) return a.sortKey ? -1 : 1;
+  const protectedPair = a.shaped.protectedUrgency && b.shaped.protectedUrgency;
+  return (
+    b.rank.bump - a.rank.bump ||
+    Number(b.priority === "urgent") - Number(a.priority === "urgent") ||
+    (!protectedPair &&
+      Number(b.priority === "today" || b.rank.followUp) -
+        Number(a.priority === "today" || a.rank.followUp)) ||
+    (a.reminderOnly ? Infinity : a.rank.due) - (b.reminderOnly ? Infinity : b.rank.due) ||
+    (protectedPair && Number(readyDraft(b)) - Number(readyDraft(a))) ||
+    a.shaped.minutes - b.shaped.minutes ||
+    Number(a.priority === "low") - Number(b.priority === "low") ||
+    Number(b.priority === "today") - Number(a.priority === "today") ||
+    (a.questionOrder ?? 0) - (b.questionOrder ?? 0)
+  );
+}
+
+// Group only consecutive decisions so a later deadline cannot jump ahead of another client.
+export function partitionNeeds(boxes: readonly RankedBox[], limit = Infinity) {
+  let remaining = limit;
+  return needsLabels.flatMap((label) => {
+    if (!remaining) return [];
+    const ranked = boxes
+      .flatMap((box) =>
+        box.open.filter((point) => needsLabel(point) === label).map((point) => ({ box, point })),
+      )
+      .sort((a, b) => compareNeeds(a.point, b.point));
+    const clients: RankedBox[] = [];
+    for (const { box, point } of ranked) {
+      const last = clients.at(-1);
+      if (last?.id === box.id) {
+        last.open.push(point);
+      } else {
+        if (!remaining) break;
+        clients.push({ ...box, open: [point], tone: point.rank.tone });
+        remaining--;
+      }
+    }
+    return clients.length ? [{ label, clients, count: ranked.length }] : [];
+  });
 }
 
 function reference(thread: Shell, localVisits: Readonly<Record<string, string>>) {
@@ -438,7 +554,7 @@ export function liveTriageBoard(input: {
     boxes.set(id, box);
   }
 
-  for (const row of rows) {
+  for (const [questionOrder, row] of rows.entries()) {
     if (!row.triage && !row.review && !row.id.startsWith("remote-waiting:")) continue;
     // oxlint-disable-next-line t3code/no-rpc-permission-bypass -- A Connect client name is business data.
     const { client: rawClient } = row;
@@ -500,11 +616,20 @@ export function liveTriageBoard(input: {
       source: true,
       mayBeStale: row.triage?.mayBeStale,
       checkedAt: row.triage?.checkedAt,
-      actionKey: row.triage?.actionKey,
-      answerKey: row.triage?.answerKey,
+      eligible: row.triage?.eligible,
+      priorityKind: row.triage?.priorityKind,
+      priorityTier: row.triage?.priorityTier,
+      questionOrder,
+      sortKey: row.triage?.sortKey,
+      checkRequired: row.triage?.checkRequired,
+      readOnly: row.triage?.readOnly,
+      actionKey: row.triage?.readOnly ? undefined : row.triage?.actionKey,
+      answerKey: row.triage?.readOnly ? undefined : row.triage?.answerKey,
       actionTitle: row.triage?.actionTitle,
       question: row.triage?.question,
       workKind: row.triage?.workKind,
+      decisionClass: row.triage?.decisionClass,
+      reminderOnly: row.triage?.reminderOnly,
       choices: row.triage?.choices,
       sourceLabel: row.triage?.sourceLabel,
       sourceAt: row.triage?.sourceAt,

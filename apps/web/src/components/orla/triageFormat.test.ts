@@ -86,7 +86,7 @@ describe("triageFormat", () => {
     expect(formatDueDay("2026-12-18")).toBe("Due Fri Dec 18");
     expect(formatDueDay("2026-12-23")).toBe("Due Wed Dec 23");
     expect(formatDueDay("2027-01-08")).toBe("Due Fri Jan 8");
-    expect(formatSnoozeReturnLabel("2026-12-18")).toBe("Fri 8 AM");
+    expect(formatSnoozeReturnLabel("2026-12-18")).toBe("Fri 12 AM");
     expect(nextBusinessDayCentral(Date.parse("2026-12-19T02:00:00Z"))).toBe("2026-12-21");
     expect(nextBusinessDayCentral(Date.parse("2026-12-17T02:00:00Z"))).toBe("2026-12-17");
   });
@@ -296,4 +296,70 @@ describe("triageFormat", () => {
       choices: [],
     });
   });
+});
+
+it("checks real controls, effort and writable scope independently of suggestions", () => {
+  const quick = {
+    id: "q",
+    text: "Should we use blue?",
+    decisionClass: "fast_answer" as const,
+    answerKey: "write",
+  };
+  const shape = (point: Parameters<typeof shapeDecisionPoint>[0]) =>
+    shapeDecisionPoint(point, "Sample", Infinity, true, 0);
+  expect(shape(quick).fastAnswer).toBe(true);
+  expect(
+    shape({ ...quick, text: "Use PDF or CSV?", suggestedAnswers: ["Yes", "Later"] }),
+  ).toMatchObject({
+    fastAnswer: true,
+    consequences: { mode: "choice", choices: ["PDF", "CSV"] },
+  });
+  for (const text of [
+    "Review Social Security tax rates",
+    "Social Security issue with payroll withholding.",
+    "Social-security issue with payroll withholding.",
+  ]) {
+    expect(shape({ ...quick, text })).toMatchObject({ protectedUrgency: false, urgent: false });
+  }
+  for (const text of [
+    "Access issue",
+    "Social Security issue and a security alert",
+    "Fraud",
+    "Breach",
+    "Account lockout",
+    "Phishing",
+    "Unauthorized activity",
+  ]) {
+    expect(shape({ ...quick, text }).protectedUrgency).toBe(true);
+  }
+  expect(shape({ ...quick, text: "Access issue", priorityTier: "ordinary" }).protectedUrgency).toBe(
+    false,
+  );
+  expect(shape({ ...quick, text: "Which color?", choices: ["Red", "Blue"] }).fastAnswer).toBe(true);
+  for (const point of [
+    { ...quick, answerKey: undefined },
+    { ...quick, blockedBy: "Vendor" },
+    { ...quick, mayBeStale: true },
+    { ...quick, decisionClass: undefined, suggestedAnswers: ["Yes", "No"] },
+    { ...quick, text: "Which color?", suggestedAnswers: ["Red", "Blue"] },
+    { ...quick, text: "Is it right?", detail: "Closed period" },
+    ...[
+      "Should we pay and what date?",
+      "Can you sign in?",
+      "Should we reconcile?",
+      "Should we research the variance?",
+      "Is this correct, and how much?",
+      "Should we send a draft?",
+    ].map((text) => ({ ...quick, text, choices: ["Yes, proceed", "Hold"] })),
+  ])
+    expect(shape(point).fastAnswer).toBe(false);
+  const stale = shape({
+    ...quick,
+    decisionClass: "check_draft",
+    text: "May we send the email?",
+    choices: ["Yes, send", "No"],
+    suggestedAnswers: ["Send draft", "Hold"],
+  });
+  expect(stale.consequences.mode).toBe("reply");
+  expect(stale.fastAnswer).toBe(false);
 });

@@ -6,6 +6,9 @@ export interface StaleTriageEntrySnapshot {
   readonly triage?:
     | {
         readonly outcome?: "proved_done" | "not_needed" | "answered" | undefined;
+        readonly eligible?: boolean | undefined;
+        readonly readOnly?: boolean | undefined;
+        readonly snoozedUntil?: string | undefined;
         readonly actionKey?: string | undefined;
         readonly answerKey?: string | undefined;
         readonly question?: string | undefined;
@@ -50,6 +53,20 @@ export function normalizeQuestionForConflict(raw: string): string {
     .toLowerCase();
 }
 
+// Re-check the same authority on a stale retry. A key for returning a held
+// item to the queue must never substitute for an answer key.
+export function triageChangeKey(action: string, entry: StaleTriageEntrySnapshot) {
+  const triage = entry.triage;
+  if (!triage || triage.readOnly || triage.outcome || entry.area === "done") return undefined;
+  if (action === "unsnooze") {
+    return triage.snoozedUntil && triage.owner === "Christine" ? triage.actionKey : undefined;
+  }
+  if (action === "answer" || action === "ask" || action === "defer") {
+    return triage.eligible === false || triage.snoozedUntil ? undefined : triage.answerKey;
+  }
+  return triage.actionKey;
+}
+
 export function resolveStaleTriageConflict(input: {
   readonly action: string;
   readonly expectedQuestion?: string | undefined;
@@ -76,11 +93,7 @@ export function resolveStaleTriageConflict(input: {
       message: `Already nudged ${freshEntry.triage.nudgedOwner} to draft the follow-up. Your list has been refreshed.`,
     };
   }
-  const prefersAnswerKey = action === "answer" || action === "ask";
-  const freshKey = prefersAnswerKey
-    ? freshEntry.triage?.answerKey || freshEntry.triage?.actionKey || ""
-    : freshEntry.triage?.actionKey || "";
-
+  const freshKey = triageChangeKey(action, freshEntry);
   if (!freshKey) {
     return {
       resolution: "unavailable",

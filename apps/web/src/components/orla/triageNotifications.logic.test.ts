@@ -2,6 +2,7 @@ import { expect, it } from "vite-plus/test";
 import {
   classifyTriageAlert,
   evaluateTriageNotifications,
+  countActiveTriageNeeds,
   type TriageNotifiableEntry,
 } from "./triageNotifications.logic";
 
@@ -146,4 +147,24 @@ it("excludes SYS / internal items and completed items from badge count and notif
   const plan = evaluateTriageNotifications([sysItem, doneItem], NOW);
   expect(plan.needsYouCount).toBe(0);
   expect(plan.alerts).toEqual([]);
+});
+
+it("shares Today’s Needs-you filter and expires date-only snoozes at Central midnight", () => {
+  const triage = makeEntry().triage!;
+  for (const [day, midnight] of [
+    ["2026-12-17", "2026-12-17T06:00:00Z"],
+    ["2026-07-17", "2026-07-17T05:00:00Z"],
+  ] as const) {
+    const at = Date.parse(midnight);
+    const rows = [
+      makeEntry({ triage: { ...triage, snoozedUntil: day } }),
+      makeEntry({ triage: { ...triage, snoozedUntil: new Date(at + 1).toISOString() } }),
+      makeEntry({ triage: { ...triage, eligible: false } }),
+      makeEntry({ triage: { ...triage, owner: "Millie" } }),
+      makeEntry({ triage: { ...triage, blockedBy: "Vendor" } }),
+    ];
+    expect(countActiveTriageNeeds(rows, at - 1)).toBe(0);
+    expect(countActiveTriageNeeds(rows, at)).toBe(1);
+    expect(evaluateTriageNotifications(rows, at).needsYouCount).toBe(1);
+  }
 });

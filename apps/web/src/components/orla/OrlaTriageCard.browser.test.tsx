@@ -1506,6 +1506,7 @@ it("shows urgent Do first, question-matched buttons, live agent wake-up with Und
 
 it("shows morning summary, New/Changed tags, caught-up summary, Nudge, More menu, inline conflict retry, keyboard flow, and topic grouping", async () => {
   await page.viewport(1000, 900);
+  using _minute = vi.spyOn(minuteTick, "getSnapshot").mockReturnValue("2026-12-16T18:00");
   using stack = new DisposableStack();
   using toast = vi.spyOn(toastManager, "add").mockReturnValue("test");
   const { send, project, row, changeTriage, markTriageSeen } = liveFixture(stack);
@@ -2073,4 +2074,150 @@ it("gives instant save feedback, one-tap suggested choices, one chat per card, W
   expect(changeTriage.mock.calls).toHaveLength(before);
   expect(send.mock.calls).toHaveLength(sent);
   await expect.element(ally.getByRole("combobox")).not.toBeInTheDocument();
+});
+
+it("keeps the same ranked panels across preview, client rail, full list, keyboard and phone", async () => {
+  await page.viewport(1000, 900);
+  using _minute = vi.spyOn(minuteTick, "getSnapshot").mockReturnValue("2026-12-17T03:00");
+  using stack = new DisposableStack();
+  const { send, project, row, changeTriage } = liveFixture(stack);
+  const item = (
+    id: string,
+    question: string,
+    changes: Partial<NonNullable<TodayEntry["triage"]>> = {},
+  ): TodayEntry => ({
+    ...row,
+    id,
+    title: question,
+    area: "needs",
+    client: changes.clientCode === "DRL" ? "DeepRed" : "IT Ally",
+    triage: { ...row.triage!, threadId: "", actionKey: id, question, ...changes },
+  });
+  const rows = [
+    ...Array.from({ length: 10 }, (_, i) =>
+      item("today-" + i, "Review batch " + i, { priority: "today" }),
+    ),
+    item("ordinary", "Review options"),
+    item("fast", "Use PDF or CSV?", { priorityKind: "fast_answer", priorityTier: "fast_answer" }),
+    item("draft", "May we send the saved email?", {
+      clientCode: "DRL",
+      readOnly: true,
+      priorityKind: "draft_review",
+      priorityTier: "draft_review",
+    }),
+    item("urgent", "Review the alert", { priorityTier: "protected" }),
+    item("held", "Review held batch", { eligible: false, owner: "Christine", priority: "urgent" }),
+    item("agent", "Review draft", {
+      owner: "Orla",
+      waitingReturned: true,
+      decisionClass: "draft_review",
+    }),
+    item("wait", "Review statement", {
+      owner: "Client contact",
+      remind: "2027-01-02",
+      waitingReturned: true,
+      decisionClass: "draft_review",
+    }),
+    item("snooze", "Review letter", {
+      snoozedUntil: "2026-12-17",
+      decisionClass: "draft_review",
+    }),
+  ];
+  const view = (mode: "preview" | "full" | "rail", entries = rows) => (
+    <OrlaTriageCard
+      live
+      {...(mode === "preview" ? { compact: true, limit: 3 } : {})}
+      viewId={mode === "rail" ? "ally" : undefined}
+      board={liveTriageBoard({
+        primary: environmentId,
+        projects: [project],
+        threads: [],
+        rows: entries,
+        visits: {},
+        now: Date.parse("2026-12-17T03:00:00Z"),
+        section:
+          mode === "rail" ? { environmentId, projectId: project.id, sectionId: "ally" } : undefined,
+      })}
+      host={{
+        environmentId,
+        project,
+        threads: [],
+        changeTriage,
+        activeModel: shell.modelSelection,
+        settings: DEFAULT_SERVER_SETTINGS,
+        available: true,
+        startTurn: send,
+      }}
+    />
+  );
+  await using screen = await render(view("full"));
+  const ids = () =>
+    [
+      ...screen.container.querySelectorAll(
+        "[data-needs-group] [data-triage-item], [data-triage-phone-deck] [data-triage-item]",
+      ),
+    ].map((el) => el.getAttribute("data-triage-item"));
+  const first = ["urgent", "draft", "fast"];
+  await screen.getByRole("button", { name: "Show 5 more" }).click();
+  const expected = [...first, ...rows.slice(0, 10).map((r) => r.id), "ordinary"];
+  expect(ids()).toEqual(expected);
+  await expect.element(screen.getByText("Draft reviews · 1")).toBeVisible();
+  await expect.element(screen.getByText("Fast answers · 1")).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "PDF", exact: true })).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "CSV", exact: true })).toBeVisible();
+  const readOnly = screen.container.querySelector('[data-triage-item="draft"]')!;
+  const enabled = [...readOnly.querySelectorAll("button:not(:disabled)")].map((b) => b.textContent);
+  for (const label of ["Yes", "No", "Answer", "Not now", "Ask a question", "Check this"])
+    expect(enabled).not.toContain(label);
+  expect(readOnly.textContent).toContain("Check this item before deciding");
+  (document.activeElement as HTMLElement | null)?.blur();
+  for (const id of first) {
+    await userEvent.keyboard("{ArrowDown}");
+    expect(
+      screen.container
+        .querySelector("[data-keyboard-selected=true]")
+        ?.getAttribute("data-triage-item"),
+    ).toBe(id);
+    if (id === "draft") await userEvent.keyboard("y");
+  }
+  await screen.getByRole("button", { name: "Collapse all" }).click();
+  expect(ids()).toEqual([]);
+  await screen.getByRole("button", { name: /DeepRed · 1/ }).click();
+  expect(ids()).toEqual(["draft"]);
+  await screen.getByRole("button", { name: "Expand all" }).click();
+  expect(ids()).toEqual(expected);
+  await screen.rerender(view("preview"));
+  expect(ids()).toEqual(first);
+  await screen.rerender(view("rail"));
+  expect(ids().slice(0, 3)).toEqual(["urgent", "fast", "today-0"]);
+  expect(ids()).not.toContain("draft");
+  await screen.rerender(view("full"));
+  try {
+    await page.viewport(390, 844);
+    await expect.element(screen.getByText("Decision 1 of 14")).toBeVisible();
+    for (const [index, id] of expected.entries()) {
+      if (index) await screen.getByRole("button", { name: "Next", exact: true }).click();
+      expect(ids()).toEqual([id]);
+    }
+  } finally {
+    await page.viewport(1000, 900);
+  }
+  const deadline = (id: string, day: number) =>
+    item(id, "Review deadline " + id, {
+      clientCode: day === 13 ? "DRL" : "ITA",
+      priorityTier: "protected",
+      sortKey: [0, 1, "2026-12-" + day, 1, 5, 2, "loop"],
+    });
+  await screen.rerender(
+    view("full", [
+      deadline("z-first", 14),
+      deadline("a-second", 14),
+      deadline("12", 12),
+      deadline("13", 13),
+    ]),
+  );
+  await vi.waitFor(() => expect(ids()).toEqual(["12", "13", "z-first", "a-second"]));
+  await screen.getByRole("button", { name: /IT Ally · 1/ }).click();
+  expect(ids()).toEqual(["13", "z-first", "a-second"]);
+  expect(changeTriage).not.toHaveBeenCalled();
 });

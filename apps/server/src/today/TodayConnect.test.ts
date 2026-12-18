@@ -6,7 +6,7 @@ import * as NodeSqlite from "node:sqlite";
 import { expect, it } from "@effect/vitest";
 import { TodaySnapshot, type TriageChange } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
-import { checkOneItem } from "./Today.ts";
+import { checkConnectItem, checkOneItem } from "./Today.ts";
 import { readConnectTriage } from "./TodayConnect.ts";
 import { execute } from "./TodayT3.ts";
 import {
@@ -198,6 +198,68 @@ it("keeps dismissed and answered work distinct from live proof", async () => {
   ]);
 });
 
+it("keeps per-question rank separate from masking, revision, ownership and write authority", async () => {
+  const draft = {
+    ...base,
+    title: "Review request",
+    loopId: base.id,
+    owner: "Christine",
+    needs: true,
+    rawQuestion: "May we send to masked@example.org?",
+    question: "May we send the request?",
+    rawSummary: "Saved unsent email to masked@example.org",
+    decisionClass: "draft_review",
+  };
+  const sibling = {
+    ...draft,
+    id: "decision:two",
+    question: "Should we use blue?",
+    rawQuestion: "Should we use blue?",
+    decisionClass: "fast_answer",
+  };
+  const read = async (decisions: readonly unknown[], loops: readonly unknown[] = []) =>
+    decodeSnapshot(
+      await readConnectTriage(async () => JSON.stringify({ loops, decisions, resolved: [] })),
+    );
+  const split = await read([draft, sibling]);
+  expect(split.entries).toHaveLength(2);
+  expect(split.entries[0]?.triage?.decisionClass).toBe("draft_review");
+  expect(split.entries[1]?.triage?.decisionClass).toBeUndefined();
+  expect(split.entries.every((item) => !item.triage?.answerKey && !item.triage?.actionKey)).toBe(
+    true,
+  );
+  expect(JSON.stringify(split)).not.toContain("masked@example.org");
+  expect((await read([sibling])).entries[0]?.triage?.decisionClass).toBe("fast_answer");
+  const current = (await read([draft])).entries[0]!;
+  const old = (await read([{ ...draft, decisionClass: undefined }])).entries[0]!;
+  expect(old.triage?.decisionClass).toBeUndefined();
+  expect(current.triage?.revision).toBe(old.triage?.revision);
+  expect(current.triage?.answerKey).toBe(old.triage?.answerKey);
+  for (const change of [
+    { mayBeStale: true },
+    { replyAt: base.at },
+    { decisionClass: "check_draft" },
+  ]) {
+    expect((await read([{ ...draft, ...change }])).entries[0]?.triage).toMatchObject({
+      decisionClass: "check_draft",
+      mayBeStale: true,
+    });
+  }
+  const reminder = (await read([{ ...draft, workKind: "access_alert", reminderOnly: true }]))
+    .entries[0]!;
+  expect(reminder.nextAt).toBe(base.due);
+  expect(reminder.triage).toMatchObject({ workKind: "access_alert", reminderOnly: true });
+  const agent = await read([
+    { ...draft, owner: "Orla", assignedElsewhere: true, followUpDueLabel: "yesterday" },
+  ]);
+  expect(agent.entries[0]?.triage?.answerKey).toBeUndefined();
+  expect(agent.entries[0]?.area).toBe("working");
+  expect(agent.entries[0]?.triage?.decisionClass).toBeUndefined();
+  const held = await read([{ ...draft, question: "masked@example.org" }]);
+  expect(held.entries).toHaveLength(0);
+  expect(held.heldBack).toHaveLength(1);
+});
+
 it("retains parked dismissed loops as not_needed in the Connect projection script", async () => {
   let script = "";
   await readConnectTriage(async (_command, args) => {
@@ -320,7 +382,258 @@ it("limits handoffs to plain answers on matching Connect items, allows partial a
 });
 
 const frontDesk = "Codex_Workroom/Projects/FrontDesk";
-const source = NodePath.join(NodeOS.homedir(), frontDesk);
+const source = process.env.T3_TEST_FRONTDESK ?? NodePath.join(NodeOS.homedir(), frontDesk);
+
+// Exercise Python's actual import path with disposable review modules and no stores.
+async function projectFixture(mode: "direct" | "transitive" | "split" | "installed") {
+  return decodeSnapshot(
+    await readConnectTriage(async (_, args) => {
+      const script = args[3]!;
+      const imports = script.slice(
+        script.indexOf("try:\n    import live_review"),
+        script.indexOf("now = datetime.now"),
+      );
+      const projection = script.slice(
+        script.indexOf("def still_snoozed("),
+        script.indexOf("def handoffs():"),
+      );
+      return execute("/usr/bin/python3", [
+        "-I",
+        "-B",
+        "-c",
+        `
+import json,sys,re,tempfile
+from pathlib import Path
+from datetime import datetime,timezone
+from types import SimpleNamespace
+now = datetime(2026,12,17,3,tzinfo=timezone.utc)
+today = "2026-12-16"
+mode = ${JSON.stringify(mode)}
+fixture = tempfile.TemporaryDirectory()
+root = Path(fixture.name)
+if mode == 'installed':
+    sys.path[:0] = [${JSON.stringify(NodePath.join(source, "ui"))},${JSON.stringify(source)}]
+    import orla_records
+if mode == 'transitive':
+    (root/'orla_records.py').write_text('from triage_priority import decision_priority')
+    (root/'live_review.py').write_text('import orla_records')
+else:
+    (root/'live_review.py').write_text('')
+if mode == 'split':
+    (root/'triage_priority.py').write_text('def decision_priority(row, now, question=None): return dict(eligible=True, priority_kind=None, priority_tier="ordinary")')
+sys.path.insert(0, fixture.name)
+${imports}
+if mode == 'transitive':
+    assert review.orla_records.decision_priority({}, now) == {}
+if mode in ('direct', 'transitive'):
+    assert decision_priority is None
+review.masked = lambda value:value
+review.present = lambda *args:None
+review.loops = SimpleNamespace(instant=lambda value:datetime.fromisoformat(value).replace(tzinfo=timezone.utc))
+cadences, mail_subjects, revisions, wording = {}, {}, {}, {}
+stale, saved_ids = set(), set()
+resolved, answered_history, rows, cards = [], [], [], []
+def is_private(_): return False
+def _latest_matching_reply(*args): return ''
+def add(key,prompt,*,left=None,**updates):
+    row = dict(id=key, title='Client correspondence',summary='',owner='Christine',status='ready_for_signoff',
+        work_kind='chat_work', evidence=[], priority='normal',decision='',snooze_until='',due_at='',due_source='',
+        decision_prompt=prompt,done_looks_like='Review the saved unsent email',needs_clarification=0,
+        client_name='Sample',client_code='TEST',client_id=1,owner_thread_id='',updated_at=now.isoformat())
+    row.update(updates)
+    if mode == 'installed':
+        binding = dict(mail=True,title='Verified message',updated_at=row['updated_at'],
+            states=dict(draft=dict(left=left,changed='Prepared reply',checked='Current revision',label='Draft'))) if left else {}
+        orla_records.present(row, [], binding, dict(state='draft'),now=now)
+    else:
+        row['record'] = dict(needs_me=True,answered=False,read_only=False,verified=False,
+            sources=[],label='',changed='',left=prompt)
+    rows.append(row)
+    return row
+def split(row,*questions):
+    if not questions:
+        questions = re.split(r'(?<=[.]) ', row['record']['left'])
+    for i,q in enumerate(questions):
+        cards.append(dict(id=row['id']+str(i),key=row['id'],index=i,kind='loop',version='rev',
+            client=row['client_name'],action=q,question=q if q.endswith('?') else 'How should we handle this? '+q,
+            facts=[],suggestion='',reason=''))
+add('agent','Review agent work?',owner='Millie',needs_clarification=1)
+add('held','Review held work?',summary='Triage: On hold (Not now) until 2099-01-01')
+add('wait','Follow up?',owner='Client contact',summary='Triage: Waiting on Client until 2099-01-01')
+add('snooze','Review snooze?',snooze_until='2099-01-01')
+add('evening','Review in the morning?',snooze_until='2026-12-17')
+add('ordinary','Review the ledger?')
+wordings = dict(draft='Open in Outlook. Confirm the recipient.',
+                outlook='Check the allocation. Open in Outlook.',
+                allocation='Check the allocation. Approve the saved reply?',
+                unrelated='Check the allocation?',
+                edited='Open in Outlook.', sent='Open in Outlook.')
+rewrites = dict(edited='Check the allocation?', sent='Was this already sent?')
+if mode == 'split':
+    for key in (*wordings, 'already sent', 'incomplete', 'stale'):
+        veto = key in ('already sent', 'incomplete')
+        row = add(key, 'Review correspondence?', client_name=key)
+        row['record'].update(verified_draft=True, read_only=True, eligible=True,
+            left=wordings.get(key, wordings['draft']), check_required=veto,
+            priority_kind=None if veto else 'draft_review', priority_tier='ordinary' if veto else 'draft_review',
+            sort_key=[1,1,'9999',1,2,3,key])
+        if key == 'stale':
+            stale.add(key)
+        split(row)
+elif mode == 'installed':
+    verified=add('verified','May we send the saved reply?',left='Review')
+    split(verified,verified['record']['left'])
+    for key,left in wordings.items():
+        split(add(key,'May we send the saved reply?',left=left,client_name=key))
+    split(add('split','Review the saved reply. It was already sent.'),'Review the saved reply.', 'It was already sent.')
+    split(add('choice','Use PDF or CSV?'),'Use PDF or CSV?')
+    add('alert','Access issue',summary='Access issue')
+    veto = add('excluded','Review excluded item?')
+    veto['record']['eligible'] = False
+    split(veto,'Review excluded item?')
+for card in cards:
+    if card['key'] in rewrites:
+        card['question'] = rewrites[card['key']]
+${projection}
+if mode == 'installed':
+    row = next(r for r in rows if r['id']=='ordinary')
+    assert priority_fields(row,row['done_looks_like']+' Does that cover it?')['priorityKind'] is None
+    for summary in ('Draft to be written','Template saved email','Cleanup saved draft','Saved invoice draft','> Saved unsent email'):
+        assert priority_fields(dict(row,summary=summary),'May we send the email?')['priorityKind'] != 'draft_review'
+print(json.dumps(dict(loops=list(loops.values()),decisions=decisions,resolved=[])))
+`,
+      ]);
+    }),
+  );
+}
+
+it.each(["direct", "transitive"] as const)(
+  "keeps legacy eligibility when the %s helper import is missing",
+  async (mode) => {
+    const { entries } = await projectFixture(mode);
+    expect(entries.filter((e) => e.area === "needs").map((e) => e.triage?.question)).toEqual([
+      "Review the ledger?",
+    ]);
+    expect(entries.find((e) => e.triage?.owner === "Millie")?.triage).toMatchObject({
+      eligible: false,
+      assignedElsewhere: true,
+    });
+  },
+);
+
+it("keeps verified draft priority on only the Outlook handoff and honors full-record vetoes", async () => {
+  const { entries } = await projectFixture("split");
+  const draft = entries.filter((entry) => entry.client === "draft");
+  expect(draft.map((entry) => entry.triage?.question)).toEqual([
+    "How should we handle this? Open in Outlook.",
+    "How should we handle this? Confirm the recipient.",
+  ]);
+  expect(draft[0]?.triage).toMatchObject({
+    readOnly: true,
+    priorityKind: "draft_review",
+    priorityTier: "draft_review",
+    decisionClass: "draft_review",
+  });
+  expect(draft[1]?.triage?.priorityTier).toBe("ordinary");
+  for (const client of ["allocation", "outlook"]) {
+    expect(entries.find((entry) => entry.client === client)?.triage).toMatchObject({
+      question: "How should we handle this? Check the allocation.",
+      priorityKind: null,
+      priorityTier: "ordinary",
+    });
+  }
+  expect(entries.filter((entry) => entry.client === "outlook")[1]?.triage).toMatchObject({
+    question: "How should we handle this? Open in Outlook.",
+    priorityKind: "draft_review",
+    priorityTier: "draft_review",
+  });
+  for (const client of ["edited", "unrelated", "sent"]) {
+    expect(entries.find((entry) => entry.client === client)?.triage).toMatchObject({
+      question: client === "sent" ? "Was this already sent?" : "Check the allocation?",
+      priorityKind: null,
+      priorityTier: "ordinary",
+    });
+  }
+  for (const client of ["stale", "already sent", "incomplete"]) {
+    expect(entries.find((entry) => entry.client === client)?.triage).toMatchObject({
+      checkRequired: true,
+      priorityKind: null,
+      decisionClass: "check_draft",
+    });
+  }
+});
+
+it.runIf(NodeFS.existsSync(NodePath.join(source, "ui/triage_priority.py")))(
+  "preserves Connect eligibility, verified read-only drafts, sibling vetoes and canonical priority",
+  async () => {
+    const { entries } = await projectFixture("installed");
+    const byQuestion = (question: string) => entries.find((e) => e.triage?.question === question);
+    const verified = byQuestion("How should we handle this? Review");
+    expect(verified).toMatchObject({
+      area: "needs",
+      triage: {
+        eligible: true,
+        readOnly: true,
+        priorityKind: "draft_review",
+        priorityTier: "draft_review",
+        decisionClass: "draft_review",
+        checkRequired: false,
+      },
+    });
+    expect(verified?.triage?.answerKey).toBeUndefined();
+    expect(verified?.triage?.actionKey).toBeUndefined();
+    const forClient = (client: string) =>
+      entries.filter((entry) => entry.client === client).map((entry) => entry.triage);
+    const ordinary = { readOnly: true, priorityKind: null, priorityTier: "ordinary" };
+    const draft = { readOnly: true, priorityKind: "draft_review", priorityTier: "draft_review" };
+    const allocation = {
+      ...ordinary,
+      question: "How should we handle this? Check the allocation.",
+    };
+    const outlook = { ...draft, question: "How should we handle this? Open in Outlook." };
+    expect(forClient("draft")).toMatchObject([
+      outlook,
+      { ...ordinary, question: "How should we handle this? Confirm the recipient." },
+    ]);
+    expect(forClient("outlook")).toMatchObject([allocation, outlook]);
+    expect(forClient("allocation")).toMatchObject([
+      allocation,
+      { ...draft, question: "Approve the saved reply?" },
+    ]);
+    for (const client of ["edited", "unrelated"]) {
+      expect(forClient(client)).toMatchObject([{ ...ordinary, question: "Check the allocation?" }]);
+    }
+    expect(forClient("sent")).toMatchObject([
+      {
+        ...ordinary,
+        question: "Was this already sent?",
+        checkRequired: true,
+        decisionClass: "check_draft",
+      },
+    ]);
+    expect(byQuestion("How should we handle this? Review the saved reply.")?.triage).toMatchObject({
+      checkRequired: true,
+      priorityKind: null,
+      priorityTier: "ordinary",
+      decisionClass: "check_draft",
+    });
+    expect(byQuestion("Use PDF or CSV?")?.triage).toMatchObject({
+      priorityKind: "fast_answer",
+      priorityTier: "fast_answer",
+      sortKey: [2, 1, "9999", 1, 2, expect.any(Number), expect.any(String)],
+    });
+    expect(byQuestion("Access issue")?.triage?.priorityTier).toBe("protected");
+    for (const q of [
+      "Review agent work?",
+      "Review excluded item?",
+      "Review held work?",
+      "Review snooze?",
+      "Follow up?",
+    ]) {
+      expect(byQuestion(q)).toMatchObject({ area: "working", triage: { eligible: false } });
+    }
+  },
+);
 
 it.runIf(NodeFS.existsSync(NodePath.join(source, "orla_loops.py")))(
   "saves waiting and dismissal in Connect and refuses stale bulk changes and undo atomically",
@@ -934,6 +1247,27 @@ it("holds back damaged amounts, conflicting invoice numbers, repeated answered q
     ["Client B, Inc.", "Already answered"],
     ["Client C, LLC", "Needs plain wording"],
   ]);
+});
+
+it("rechecks Connect before running the refresh writer, even with an old key or linked thread", async () => {
+  const read = (readOnly: boolean) =>
+    readConnectTriage(async () =>
+      JSON.stringify({ loops: [{ ...base, readOnly }], decisions: [], resolved: [] }),
+    );
+  const id = (await read(false)).entries[0]!.triage!.refreshKey!;
+  const fresh = await read(true);
+  expect(fresh.entries[0]?.triage?.refreshKey).toBeUndefined();
+  let calls = 0;
+  const run = async () => {
+    calls++;
+    return JSON.stringify({ status: "checked", message: "Checked." });
+  };
+  expect(await checkConnectItem(id, async () => fresh, run)).toMatchObject({
+    status: "unavailable",
+  });
+  expect(calls).toBe(0);
+  expect(await checkConnectItem(id, () => read(false), run)).toMatchObject({ status: "checked" });
+  expect(calls).toBe(1);
 });
 
 it("shares an in-flight check and allows checking again after completion", async () => {

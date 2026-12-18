@@ -1,5 +1,7 @@
 /* oxlint-disable t3code/no-untranslated-copy -- Christine's private triage badge and alert filter */
 
+import { isSecurityOrAccessAlert, snoozeAt } from "./triageFormat";
+
 export interface TriageNotifiableEntry {
   readonly id: string;
   readonly area: "needs" | "working" | "done";
@@ -9,6 +11,8 @@ export interface TriageNotifiableEntry {
   readonly nextAt: string | null;
   readonly triage?:
     | {
+        readonly eligible?: boolean | undefined;
+        readonly blockedBy?: string | undefined;
         readonly outcome?: "proved_done" | "not_needed" | "answered" | undefined;
         readonly owner?: string | undefined;
         readonly actingOwner?: string | undefined;
@@ -43,9 +47,6 @@ export interface TriageNotificationPlan {
 const centralDayFmt = new Intl.DateTimeFormat("en-CA", {
   timeZone: "America/Chicago",
 });
-
-const SECURITY_PATTERN =
-  /\b(?:sign-in|sign in|login|unauthorized|security\s+alert|suspicious|fraud|compromised|break-in)\b/i;
 
 const SYSTEM_NOISE_PATTERN =
   /(?:^\s*(?:system(?: message| status)?[:\]]|\[system\]|(?:Mavis|Millie)\s*·\s*Check\s+T3|Mavis\s*·\s*Check\s+com\.|Build\s*&\s*review\s+T3\s+Code|Hand\s+off\s+combined\s+T3\s+UI|Check\s+the\s+December\s+\d+\s+T3\s+restart|T3\s+held\s+this\s+work|Fix\s+or\s+escalate\.|Two\s+consecutive\s+successes|Verified\s+staff\s+installation|\/(?:root|agent)\b)|\b(?:tool_call|turn_aborted|heartbeat\s+ok|runtime\s+request\s+id|auto[- ]resume|exit\s+code\s+\d+|subagent\s+notification)\b)/i;
@@ -93,8 +94,9 @@ function isActiveNeedsYouEntry(entry: TriageNotifiableEntry, nowMs: number): boo
   if (!entry.id.startsWith("connect:") || !entry.triage) return false;
   if (isSystemNoise(entry)) return false;
   if (entry.area === "done" || entry.triage.outcome) return false;
+  if (entry.triage.eligible === false || entry.triage.blockedBy) return false;
   if (entry.triage.snoozedUntil) {
-    const snoozeMs = Date.parse(entry.triage.snoozedUntil);
+    const snoozeMs = snoozeAt(entry.triage.snoozedUntil);
     if (Number.isFinite(snoozeMs) && snoozeMs > nowMs) return false;
   }
 
@@ -108,7 +110,8 @@ function isActiveNeedsYouEntry(entry: TriageNotifiableEntry, nowMs: number): boo
     return replied || remindPassed;
   }
 
-  if (entry.triage.assignedElsewhere) return false;
+  if (entry.triage.assignedElsewhere || (entry.triage.owner && entry.triage.owner !== "Christine"))
+    return false;
 
   return entry.area === "needs" || entry.triage.owner === "Christine";
 }
@@ -125,8 +128,11 @@ export function classifyTriageAlert(
   if (!isActiveNeedsYouEntry(entry, nowMs)) return null;
   const triage = entry.triage!;
   const questionText = (triage.question || entry.title || "").trim();
-  const isSecurity =
-    triage.workKind === "access_alert" || SECURITY_PATTERN.test(`${questionText} ${entry.title}`);
+  const isSecurity = isSecurityOrAccessAlert({
+    workKind: triage.workKind,
+    question: questionText,
+    text: entry.title,
+  });
   const isUrgent = triage.priority === "urgent" || triage.priority === "today";
 
   const todayStr = centralDay(nowMs);
@@ -167,6 +173,10 @@ export function classifyTriageAlert(
     body: questionText,
     dueDate,
   };
+}
+
+export function countActiveTriageNeeds(entries: readonly TriageNotifiableEntry[], nowMs: number) {
+  return entries.filter((entry) => isActiveNeedsYouEntry(entry, nowMs)).length;
 }
 
 export function evaluateTriageNotifications(

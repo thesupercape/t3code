@@ -199,3 +199,15 @@ it("manages one-at-a-time phone deck navigation cleanly", () => {
     total: 2,
   });
 });
+
+it("keeps the phone selection by decision ID across a split panel, removal and Undo", () => {
+  const queue = ["urgent", "draft", "fast", "returned", "ordinary"].map((id) => ({ id }));
+  const removed = queue.filter((p) => p.id !== "draft");
+  expect(resolvePhoneDeckState(removed, "draft").current?.id).toBe("urgent");
+  expect(resolvePhoneDeckState(removed, "fast").prevId).toBe("urgent");
+  expect(resolvePhoneDeckState(queue, "fast")).toMatchObject({
+    index: 2,
+    prevId: "draft",
+    nextId: "returned",
+  });
+});

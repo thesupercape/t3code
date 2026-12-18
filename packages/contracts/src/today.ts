@@ -3,6 +3,27 @@ import * as Schema from "effect/Schema";
 const Text = Schema.String;
 const MaybeText = Schema.NullOr(Text);
 
+export const TriagePriorityFields = {
+  eligible: Schema.optionalKey(Schema.Boolean),
+  priorityKind: Schema.optionalKey(Schema.NullOr(Schema.Literals(["draft_review", "fast_answer"]))),
+  priorityTier: Schema.optionalKey(
+    Schema.Literals(["protected", "draft_review", "fast_answer", "today", "ordinary"]),
+  ),
+  sortKey: Schema.optionalKey(
+    Schema.Tuple([
+      Schema.Number,
+      Schema.Number,
+      Text,
+      Schema.Number,
+      Schema.Number,
+      Schema.Number,
+      Text,
+    ]),
+  ),
+  checkRequired: Schema.optionalKey(Schema.Boolean),
+  readOnly: Schema.optionalKey(Schema.Boolean),
+};
+
 export const ConnectClientDirectory = Schema.Array(
   Schema.Struct({ code: Text, name: Text, aliases: Schema.optionalKey(Schema.Array(Text)) }),
 );
@@ -173,6 +194,11 @@ export const TodayEntry = Schema.Struct({
       actionTitle: Schema.optionalKey(Text),
       question: Schema.optionalKey(Text),
       workKind: Schema.optionalKey(Text),
+      ...TriagePriorityFields,
+      reminderOnly: Schema.optionalKey(Schema.Boolean),
+      decisionClass: Schema.optionalKey(
+        Schema.Literals(["draft_review", "fast_answer", "check_draft"]),
+      ),
       choices: Schema.optionalKey(Schema.Array(Text)),
       sourceLabel: Schema.optionalKey(Text),
       sourceAt: Schema.optionalKey(Text),
