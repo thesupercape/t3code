@@ -1704,11 +1704,11 @@ it("keeps live Triage beside a resizable Orla, snaps the same composer, and swit
   const rail = app.getByRole("region", { name: "Section triage · HT ITA IT Ally" });
   await expect.element(rail).toBeVisible();
   await expect.element(rail.getByText("Receivables")).not.toBeInTheDocument();
-  // A chat-only item has no Connect action to settle, so the rail shows it as a decision card.
+  // Only the composer should offer replies for the selected card.
   await expect
     .element(rail.getByRole("button", { name: "More actions for Payroll cutoff?" }))
-    .toBeVisible();
-  await rail.getByRole("button", { name: "← Back to Triage" }).click();
+    .not.toBeInTheDocument();
+  await app.getByRole("button", { name: "Back to triage", exact: true }).click();
   await expect.element(pay).toBeVisible();
   await expect
     .element(pay.getByRole("button", { name: "More actions for Payroll cutoff?" }))
@@ -1830,19 +1830,36 @@ it("detaches Orla into a live T3 window and docks back from either window withou
   }
 });
 
-it("dispatches a triage reply to the selected chat and launches a fresh request in its section", async () => {
+it("opens a triage chat without sending, keeps edits on return and dispatches only an explicit reply", async () => {
   using stack = new DisposableStack();
   const { router } = triageWorkspace(stack);
-  using launch = holdRpc<OrchestrationV2ThreadLaunchInput>(
-    ORCHESTRATION_V2_WS_METHODS.launchThread,
-    Effect.fail(new LaunchRefused()),
-  );
   await page.viewport(1280, 860);
   await router.load();
   await using app = await render(<AppRoot router={router} />, {
     // AppRoot brings its own router.
     router: false,
   });
+  const pay = app.getByRole("article", { name: "HT ITA IT Ally" });
+  await pay.getByRole("button", { name: "Background" }).click();
+  const editor = app.getByTestId("composer-editor");
+  await expect.element(editor).toHaveFocus();
+  expect(router.state.location.pathname).toBe("/" + ENVIRONMENT_ID + "/triage-pay");
+  await expect.element(app.getByText("What happened", { exact: true })).toBeVisible();
+  await app.getByRole("button", { name: "What do you recommend and why?" }).click();
+  await expect.element(editor).toHaveFocus();
+  await expect.element(editor).toHaveTextContent("What do you recommend and why?");
+  await insertText(" Please check Friday.");
+  await vi.waitFor(() =>
+    expect(editor.element().textContent?.replace(/\s+/g, " ")).toContain(
+      "What do you recommend and why? Please check Friday.",
+    ),
+  );
+  expect(
+    dispatchedCommands().filter((c) => c.type === "message.dispatch" || c.type === "thread.create"),
+  ).toHaveLength(0);
+  await app.getByRole("button", { name: "Back to triage", exact: true }).click();
+  await expect.element(app.getByRole("heading", { name: "Triage" })).toBeVisible();
+  expect(router.state.location.pathname).toBe("/");
   // A working chat sits under Agents handling, which starts collapsed.
   await app.getByRole("button", { name: "Expand all" }).click();
   const box = app.getByRole("article", { name: "BE NH New Hope · Agents handling" });
@@ -1858,26 +1875,12 @@ it("dispatches a triage reply to the selected chat and launches a fresh request 
       }),
     ),
   );
-  // Triage keeps Needs you first; the replied chat stays in its own lane.
-  await expect.element(app.getByRole("article").first()).toHaveAccessibleName("HT ITA IT Ally");
+  // Visiting a finished chat can clear its unread marker. The running chat stays available.
   await expect.element(box).toBeVisible();
-  await box.getByRole("button", { name: "Start chat for Receivables" }).click();
-  await expect.element(box.getByRole("combobox")).toHaveValue("nh");
-  const note = box.getByRole("textbox", { name: "Optional note" });
-  await note.fill("Review a separate month");
-  await box.getByRole("button", { name: "Start a new chat" }).click();
-  await vi.waitFor(() => expect(launch.calls).toHaveLength(1));
-  expect(launch.calls[0]).toMatchObject({
-    projectId: PROJECT_ID,
-    sectionId: "nh",
-    initialMessage: {
-      text: expect.stringContaining("Review a separate month"),
-    },
-  });
-  launch.release();
-  await expect.element(note).toBeEnabled();
-  await expect.element(note).toHaveValue("Review a separate month");
-  expect(router.state.location.pathname).toBe("/");
+  await box.getByRole("button", { name: /Open in chat/ }).click();
+  await expect.element(editor).toHaveFocus();
+  expect(router.state.location.pathname).toBe("/" + ENVIRONMENT_ID + "/triage-ar");
+  expect(editor.element().textContent).not.toContain("Friday");
 });
 
 it("a sent message keeps its prompt in the saved draft until its file finishes uploading", async () => {

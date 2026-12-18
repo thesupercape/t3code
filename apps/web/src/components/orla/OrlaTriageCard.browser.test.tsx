@@ -1,6 +1,6 @@
 import { minuteTick } from "@t3tools/client-runtime/clock";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import type { StartThreadTurnInput } from "@t3tools/client-runtime/operations";
+import type { CreateThreadInput, StartThreadTurnInput } from "@t3tools/client-runtime/operations";
 import {
   DEFAULT_SERVER_SETTINGS,
   MessageId,
@@ -151,7 +151,7 @@ it("launches a single step in its own section with Enter, stays put and saves th
   await using screen = await render(view);
   using navigate = vi.spyOn(screen.router!, "navigate").mockResolvedValue(undefined);
   await screen.getByRole("button", { name: /Start chat for Steve/ }).click();
-  await expect.element(screen.getByRole("combobox")).toHaveValue("deep");
+  await expect.element(screen.getByRole("combobox")).not.toBeInTheDocument();
   const note = screen.getByRole("textbox", { name: "Optional note" });
   await expect.element(note).toHaveFocus();
   await note.fill("Check December");
@@ -192,7 +192,7 @@ it("remembers jump across remounts, supports Escape and jumps only after success
   await using screen = await render(view);
   using navigate = vi.spyOn(screen.router!, "navigate").mockResolvedValue(undefined);
   await screen.getByRole("button", { name: /Start chat for Abraham/ }).click();
-  await expect.element(screen.getByRole("combobox")).toHaveValue("abraham");
+  await expect.element(screen.getByRole("combobox")).not.toBeInTheDocument();
   const jump = screen.getByRole("checkbox", { name: "Jump to chat when started" });
   await jump.click();
   expect(window.localStorage.getItem("t3code:orla-triage:jump-to-chat:v1")).toBe("true");
@@ -213,15 +213,14 @@ it("remembers jump across remounts, supports Escape and jumps only after success
   );
 });
 
-it("sends only remaining steps, allows section changes and retains the note on failure", async () => {
+it("sends only remaining steps, infers the remaining section and retains the note on failure", async () => {
   using toast = vi.spyOn(toastManager, "add").mockReturnValue("test");
   using stack = new DisposableStack();
   const { view, send: failed } = fixture(stack, true);
   await using screen = await render(view);
   await screen.getByRole("checkbox", { name: /Steve/ }).click();
   await screen.getByRole("button", { name: "Start chat for " + group }).click();
-  await expect.element(screen.getByRole("combobox")).toHaveValue("");
-  await screen.getByRole("combobox").selectOptions("HT AIL Abraham Insurance");
+  await expect.element(screen.getByRole("combobox")).not.toBeInTheDocument();
   const note = screen.getByRole("textbox");
   await note.fill("Please verify");
   await screen.getByRole("button", { name: "Launch chat" }).click();
@@ -432,9 +431,7 @@ it("keeps the exact live chat, queues the reply and promotes it above urgent ite
   await expect
     .element(ally.getByRole("button", { name: /Working now · Open in chat/ }))
     .toBeVisible();
-  await ally.getByRole("button", { name: "Start chat for Check missing pay" }).click();
-  await expect.element(ally.getByRole("button", { name: "Start a new chat" })).toBeVisible();
-  await ally.getByRole("button", { name: "Message existing chat" }).click();
+  await ally.getByRole("button", { name: "Message agent about Check missing pay" }).click();
   await ally.getByRole("textbox", { name: "Message agent" }).fill("Have you confirmed the hours?");
   await userEvent.keyboard("{Enter}");
   expect(send).toHaveBeenCalledTimes(1);
@@ -576,7 +573,8 @@ it("links a unique same-day title in the right section before starting a chat", 
     expect.objectContaining({ params: { environmentId, threadId: "pay" } }),
   );
   await buttons.first().click();
-  await ally.getByRole("button", { name: "Message existing chat" }).click();
+  expect(navigate).toHaveBeenCalledTimes(2);
+  await ally.getByRole("button", { name: "Message agent about Missing payroll" }).click();
   expect(send).not.toHaveBeenCalled();
   await ally.getByRole("textbox").fill("Check this one");
   await userEvent.keyboard("{Enter}");
@@ -587,7 +585,7 @@ it("links a unique same-day title in the right section before starting a chat", 
   expect(buttons.all()).toHaveLength(1);
 });
 
-it("keeps Message agent on the original thread after launching a chat in another section", async () => {
+it("keeps Message agent on the original thread despite an old link in another section", async () => {
   await page.viewport(1000, 900);
   using _toast = vi.spyOn(toastManager, "add").mockReturnValue("test");
   using stack = new DisposableStack();
@@ -598,20 +596,19 @@ it("keeps Message agent on the original thread after launching a chat in another
   await screen.getByRole("button", { name: "Expand all" }).click();
   const ally = screen.getByRole("article", { name: "HT ITA IT Ally · Agents handling" });
   await ally.getByRole("button", { name: "Check missing pay" }).click();
-  await ally.getByRole("button", { name: "Start chat for Check missing pay" }).click();
-  await ally.getByRole("combobox").selectOptions("HT DRL DeepRed");
-  await ally.getByRole("button", { name: "Start a new chat" }).click();
-  const launch = send.mock.calls[0]![0].input;
-  expect(launch.bootstrap?.createThread?.sectionId).toBe("deep");
-  expect(launch.threadId).not.toBe("pay");
-  threads.push(makeThreadFixture({ id: launch.threadId, sectionId: "deep", title: "Other chat" }));
-  const stored = JSON.parse(localStorage.getItem(key)!);
-  expect(stored.chats[row.id]).toBeUndefined();
-  // A link persisted by an older version must also lose to the live binding.
+  const other = makeThreadFixture({
+    id: ThreadId.make("other"),
+    sectionId: "deep",
+    title: "Other chat",
+  });
+  threads.push(other);
   await screen.rerender(<div />);
+  const stored = JSON.parse(
+    localStorage.getItem(key) ?? '{"marks":{},"bumps":{},"expanded":[],"chats":{}}',
+  );
   stored.chats[row.id] = {
     environmentId,
-    threadId: launch.threadId,
+    threadId: other.id,
     sectionName: "HT DRL DeepRed",
   };
   localStorage.setItem(key, JSON.stringify(stored));
@@ -620,7 +617,7 @@ it("keeps Message agent on the original thread after launching a chat in another
   await message.click();
   await ally.getByRole("textbox").fill("Please check payroll");
   await ally.getByRole("button", { name: "Send message" }).click();
-  expect(send.mock.calls[1]![0].input).toMatchObject({ threadId: "pay", dispatchMode: "queue" });
+  expect(send.mock.calls[0]![0].input).toMatchObject({ threadId: "pay", dispatchMode: "queue" });
   await screen.rerender(agents({ threadId: "missing-owner" }));
   await expect.element(message).not.toBeInTheDocument();
   await screen.rerender(agents({ threadId: "" }));
@@ -1635,6 +1632,7 @@ it("shows morning summary, New/Changed tags, caught-up summary, Nudge, More menu
           project,
           threads: [orlaThread],
           triageSightings: sightings,
+          createThread: async () => AsyncResult.success(undefined),
           changeTriage,
           markTriageSeen,
           activeModel: shell.modelSelection,
@@ -1773,22 +1771,11 @@ it("shows morning summary, New/Changed tags, caught-up summary, Nudge, More menu
       .querySelector("[data-keyboard-selected='true']")
       ?.getAttribute("data-triage-item"),
   ).toBe("connect:returned-wait");
+  using navigate = vi.spyOn(screen.router!, "navigate").mockResolvedValue(undefined);
+  const sentBeforeOpening = send.mock.calls.length;
   await userEvent.keyboard("{Enter}");
-  await expect
-    .element(
-      screen
-        .getByRole("article", { name: "HT DRL DeepRed" })
-        .getByRole("button", { name: "Background" }),
-    )
-    .toHaveAttribute("aria-expanded", "true");
-  await userEvent.keyboard("{Enter}");
-  await expect
-    .element(
-      screen
-        .getByRole("article", { name: "HT DRL DeepRed" })
-        .getByRole("button", { name: "Background" }),
-    )
-    .toHaveAttribute("aria-expanded", "false");
+  await vi.waitFor(() => expect(navigate).toHaveBeenCalledOnce());
+  expect(send.mock.calls).toHaveLength(sentBeforeOpening);
   await userEvent.keyboard("a");
   await expect.element(screen.getByRole("button", { name: "Send question" })).toBeVisible();
   await userEvent.keyboard("{Escape}");
@@ -1870,13 +1857,15 @@ it("shows morning summary, New/Changed tags, caught-up summary, Nudge, More menu
   await expect.element(screen.getByText(/2 snoozed items come back Fri 8 AM/)).toBeVisible();
 });
 
-it("gives instant save feedback, one-tap suggested choices, prefilled Start chat prompts that stay in triage, Waiting-on-person routing, inline Today format on Waiting/Done, plain non-link status text, and steady Connect link without Dragon Review", async () => {
+it("gives instant save feedback, one-tap suggested choices, one chat per card, Waiting-on-person routing, inline Today format on Waiting/Done, plain non-link status text, and steady Connect link without Dragon Review", async () => {
   await page.viewport(1000, 900);
   using _minute = vi.spyOn(minuteTick, "getSnapshot").mockReturnValue("2026-12-16T18:00");
   using stack = new DisposableStack();
   const { send, project, row } = liveFixture(stack);
-  // Even if jump-to-chat was previously saved as true, live triage stays in the new view.
-  window.localStorage.setItem("t3code:orla-triage:jump-to-chat:v1", "true");
+  const createThread = vi.fn(
+    async (_: { environmentId: typeof environmentId; input: CreateThreadInput }) =>
+      AsyncResult.success(undefined),
+  );
   let resolveSlowSave: ((value: { status: "ok"; token: string }) => void) | undefined;
   const changeTriage = vi.fn(
     () =>
@@ -1999,6 +1988,7 @@ it("gives instant save feedback, one-tap suggested choices, prefilled Start chat
           activeModel: shell.modelSelection,
           settings: DEFAULT_SERVER_SETTINGS,
           available: true,
+          createThread,
           startTurn: send,
         }}
       />
@@ -2016,8 +2006,8 @@ it("gives instant save feedback, one-tap suggested choices, prefilled Start chat
   await expect.element(ally.getByRole("button", { name: "Canopy" })).toBeVisible();
   await expect.element(ally.getByRole("button", { name: "Other…" })).toBeVisible();
 
-  // Expanding Background shows full Today 4-part format + steady Open in Connect + NO Dragon Review
-  await ally.getByRole("button", { name: "Background" }).click();
+  // Clicking the title still expands the complete card.
+  await ally.getByRole("button", { name: rows[0]!.title, exact: true }).click();
   await expect.element(ally.getByText("Expected next steps")).toBeVisible();
   await expect.element(ally.getByRole("button", { name: /Open in Connect/ })).toBeVisible();
   await expect
@@ -2057,43 +2047,30 @@ it("gives instant save feedback, one-tap suggested choices, prefilled Start chat
   await expect.element(screen.getByText(/Sent to Millie/)).toBeVisible();
   expect(navigate).not.toHaveBeenCalled();
 
-  // Undo restores the item, then Start chat shows 3 prefilled prompt chips, prefilled client section, and stays in triage on launch
+  // Undo restores the item. Opening it twice before the first shell update reuses the same chat.
   changeTriage.mockResolvedValueOnce({ status: "ok", token: "tok-undo" });
   await page.getByRole("button", { name: "Undo" }).click();
-  await expect.element(screen.getByRole("article", { name: "HT ITA IT Ally" })).toBeVisible();
-
+  const before = changeTriage.mock.calls.length;
+  const sent = send.mock.calls.length;
+  await ally.getByRole("button", { name: "Background" }).click();
+  await vi.waitFor(() => expect(navigate).toHaveBeenCalledOnce());
+  const input = createThread.mock.calls[0]![0].input;
+  expect(input).toMatchObject({
+    sectionId: "ally",
+    projectId,
+    title: rows[0]!.title,
+    modelSelection: { instanceId: "antigravity", model: "gemini-4-neon" },
+  });
   await ally.getByRole("button", { name: /More actions for/ }).click();
   await screen.getByRole("menuitem", { name: "Open chat" }).click();
-  await expect
-    .element(ally.getByText("Suggested prompts (click one or type your own)"))
-    .toBeVisible();
-  await expect.element(ally.getByRole("combobox")).toHaveValue("ally");
-  await expect
-    .element(ally.getByRole("checkbox", { name: "Jump to chat when started" }))
-    .not.toBeInTheDocument();
-  await ally
-    .getByRole("button", { name: "Use Connect alone and update the setup checklist." })
-    .click();
-  await expect
-    .element(ally.getByRole("textbox"))
-    .toHaveValue("Use Connect alone and update the setup checklist.");
-
-  const triageCallsBeforeLaunch = changeTriage.mock.calls.length;
-  await ally.getByRole("button", { name: "Launch chat" }).click();
-  expect(navigate).not.toHaveBeenCalled();
-  // Starting a chat stays in triage and never falsely records a Connect answer or hides an unresolved item
-  expect(changeTriage.mock.calls.length).toBe(triageCallsBeforeLaunch);
-  expect(send).toHaveBeenLastCalledWith(
-    expect.objectContaining({
-      input: expect.objectContaining({
-        bootstrap: expect.objectContaining({
-          createThread: expect.objectContaining({ sectionId: "ally" }),
-        }),
-        message: expect.objectContaining({
-          text: expect.stringContaining("Use Connect alone and update the setup checklist."),
-        }),
-      }),
-    }),
-  );
-  await expect.element(screen.getByRole("article", { name: "HT ITA IT Ally" })).toBeVisible();
+  expect(createThread).toHaveBeenCalledOnce();
+  expect(navigate).toHaveBeenCalledTimes(2);
+  for (const [options] of navigate.mock.calls)
+    expect(options).toMatchObject({
+      params: { environmentId, threadId: input.threadId },
+      state: { triageVisit: expect.any(String) },
+    });
+  expect(changeTriage.mock.calls).toHaveLength(before);
+  expect(send.mock.calls).toHaveLength(sent);
+  await expect.element(ally.getByRole("combobox")).not.toBeInTheDocument();
 });

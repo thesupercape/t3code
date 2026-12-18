@@ -20,6 +20,7 @@ import { todayClientKey } from "../today/todayLogic";
 import { classifyOrlaRailThread } from "./orlaClientRail.logic";
 import {
   matchTriageSection,
+  triageThreadId,
   type Point,
   type Tone,
   type TriageBox,
@@ -397,6 +398,7 @@ export function liveTriageBoard(input: {
   const localShells = new Map(
     visible.filter((t) => t.environmentId === primary).map((t) => [String(t.id), t]),
   );
+  const hasTriageThreads = visible.some((thread) => thread.id.startsWith("triage-"));
   const bySection = new Map<string, Shell[]>();
   for (const t of visible) {
     const key = keyOf(t);
@@ -478,6 +480,15 @@ export function liveTriageBoard(input: {
       owner && ((sameScope && target?.key === keyOf(owner)) || (!chat && rawThread === owner.id))
         ? owner
         : undefined;
+    const created =
+      !linked && hasTriageThreads ? localShells.get(triageThreadId(row.id)) : undefined;
+    const chatForItem =
+      linked ??
+      (created &&
+      created.projectId === (target?.project ?? home)?.id &&
+      created.environmentId === (target?.project ?? home)?.environmentId
+        ? created
+        : undefined);
     const facts = row.triage?.facts ?? row.review?.facts;
     const fact = (prefix: RegExp) =>
       facts
@@ -552,7 +563,7 @@ export function liveTriageBoard(input: {
       revision:
         row.triage?.revision ?? row.review?.version ?? row.requestId ?? row.nextAt ?? undefined,
       review: Boolean(row.review),
-      ...(linked ? reference(linked, visits) : {}),
+      ...(chatForItem ? reference(chatForItem, visits) : {}),
     });
   }
   for (const box of boxes.values()) {

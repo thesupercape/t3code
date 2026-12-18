@@ -2,8 +2,21 @@ import type {
   EnvironmentProject,
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/models";
-import type { ScopedThreadRef, TodayEntry, TriageAnswer } from "@t3tools/contracts";
+import { sha256 } from "@noble/hashes/sha2";
+import * as Hex from "effect/encoding/Hex";
+import {
+  ThreadId,
+  type ScopedThreadRef,
+  type TodayEntry,
+  type TriageAnswer,
+} from "@t3tools/contracts";
 import * as Hash from "effect/Hash";
+
+// One identity across windows, retries, section moves and revisions of the same card.
+export function triageThreadId(itemId: string) {
+  if (/^connect:[0-9a-f]{64}$/.test(itemId)) return ThreadId.make("triage-" + itemId.slice(8));
+  return ThreadId.make("triage-" + Hex.encode(sha256(new TextEncoder().encode(itemId))));
+}
 
 export type Tone = "red" | "amber" | "blue";
 type Fields = Record<string, unknown>;
