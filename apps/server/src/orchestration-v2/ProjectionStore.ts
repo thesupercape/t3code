@@ -4264,6 +4264,30 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       },
     );
 
+    // Large databases defer migration 145 until offline compaction. Until then, use
+    // the original ordinal indexes and look up nodes by their primary key.
+    const foldIndexHints = sql`
+      SELECT name FROM sqlite_schema WHERE type = 'index' AND name IN (
+        'orchestration_v2_projection_turn_items_window_ordinal_idx',
+        'orchestration_v2_projection_turn_items_fold_run_idx',
+        'orchestration_v2_projection_nodes_root_idx'
+      )
+    `.pipe(
+      Effect.map((rows) =>
+        rows.length === 3
+          ? {
+              windowIndex: sql`INDEXED BY orchestration_v2_projection_turn_items_window_ordinal_idx`,
+              runIndex: sql`INDEXED BY orchestration_v2_projection_turn_items_fold_run_idx`,
+              nodeIndex: sql`INDEXED BY orchestration_v2_projection_nodes_root_idx`,
+            }
+          : {
+              windowIndex: sql`INDEXED BY orchestration_v2_projection_turn_items_thread_ordinal_idx`,
+              runIndex: sql`INDEXED BY orchestration_v2_projection_turn_items_run_ordinal_idx`,
+              nodeIndex: sql``,
+            },
+      ),
+    );
+
     // Share selection so counting discarded ancestry preserves payload-read positions.
     const retainedWindowRows = Effect.fn("ProjectionStore.retainedWindowRows")(function* (
       threadId: ThreadId,
@@ -4335,7 +4359,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                         )
                       )
                       -- Read the intent through a second cursor. Naming item.payload_json in this
-                      -- filter stops the window index of migration 139 from covering a scan.
+                      -- filter stops the window index of migration 145 from covering a scan.
                       AND (
                         SELECT json_extract(input.payload_json, '$.inputIntent')
                         FROM orchestration_v2_projection_turn_items AS input
@@ -4382,21 +4406,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                           AND request.type = 'run_interrupt_request' AND request.status <> 'cancelled'
                       )
                     )`;
-      // Older, large databases use the ordinal indexes from 055 until offline
-      // compaction finishes the covering indexes from migration 145.
-      const covering =
-        (yield* sql`
-        SELECT name FROM sqlite_schema WHERE type = 'index' AND name IN (
-          'orchestration_v2_projection_turn_items_window_ordinal_idx',
-          'orchestration_v2_projection_turn_items_fold_run_idx',
-          'orchestration_v2_projection_nodes_root_idx'
-        )
-      `).length === 3;
+      const { windowIndex, runIndex, nodeIndex } = yield* foldIndexHints;
       const eligible = sql`WITH eligible AS NOT MATERIALIZED (${eligibleItems()}),
         eligible_scan AS NOT MATERIALIZED (${eligibleItems(
-          covering
-            ? sql`INDEXED BY orchestration_v2_projection_turn_items_window_ordinal_idx`
-            : sql`INDEXED BY orchestration_v2_projection_turn_items_thread_ordinal_idx`,
+          windowIndex,
           sql`item.inline_work_output >= 0`,
         )})`;
       // Resolve anchors separately: repeated CTE expansion exceeds SQLite's subquery limit.
@@ -4751,12 +4764,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   CASE WHEN item.type = 'user_input_request' AND json_type(item.payload_json, '$.questionAnswer') IS NOT NULL THEN 1 ELSE 0 END AS has_question_answer
                 FROM json_each(${encodeIdList(completedRunIds)}) AS wanted
                 CROSS JOIN orchestration_v2_projection_turn_items AS item
-                  ${covering ? sql`INDEXED BY orchestration_v2_projection_turn_items_fold_run_idx` : sql`INDEXED BY orchestration_v2_projection_turn_items_run_ordinal_idx`}
+                  ${runIndex}
                   ON item.run_id = wanted.value AND +item.thread_id = ${threadId}
                     AND item.inline_work_output >= 0
                 LEFT JOIN orchestration_v2_projection_nodes AS node
                   -- Through the primary key, each item would read its node's row for one column.
-                  ${covering ? sql`INDEXED BY orchestration_v2_projection_nodes_root_idx` : sql``}
+                  ${nodeIndex}
                   ON node.node_id = item.node_id AND node.root_node_id IS NOT NULL
                 LEFT JOIN orchestration_v2_projection_run_attempts AS attempt ON attempt.attempt_id = (
                   SELECT attempt_id FROM orchestration_v2_projection_run_attempts
@@ -5188,15 +5201,20 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     });
 
     // The fold index holds each row's type. Reject tool output before fetching its payload page.
-    // The inline flag is always nonnegative; its predicate makes migration 139's index eligible.
-    const readCommandPrompts = (threadId: ThreadId, runIds: ReadonlyArray<string>) =>
-      sql<PayloadRow>`
+    // The inline flag is always nonnegative; its predicate makes migration 145's index eligible.
+    const readCommandPrompts = Effect.fnUntraced(function* (
+      threadId: ThreadId,
+      runIds: ReadonlyArray<string>,
+    ) {
+      const { runIndex } = yield* foldIndexHints;
+      return yield* sql<PayloadRow>`
         SELECT payload_json
         FROM orchestration_v2_projection_turn_items
-          INDEXED BY orchestration_v2_projection_turn_items_fold_run_idx
+          ${runIndex}
         WHERE thread_id = ${threadId} AND type = 'user_message' AND inline_work_output >= 0
           AND run_id IN (SELECT value FROM json_each(${encodeIdList(runIds)}))
       `.pipe(Effect.flatMap(decodeRows(decodeTurnItemPayload, threadId)));
+    });
 
     const completedCommandRunFloor = Effect.fn("ProjectionStore.completedCommandRunFloor")(
       function* (threadId: ThreadId) {
@@ -7733,13 +7751,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         const runIds = input.runIds.filter((id) => id !== null);
         if (input.runIds.length === 0 || input.types.length === 0) return [];
         const inRuns = sql`run_id IN (SELECT value FROM json_each(${encodeIdList(runIds)}))`;
-        // Migration 139's window index is walked backwards by ordinal and stops at the limit, so a
+        const { windowIndex } = yield* foldIndexHints;
+        // Migration 145's window index is walked backwards by ordinal and stops at the limit, so a
         // page costs its own rows however long the thread is. It holds run_id and type, so skipped
         // rows are rejected without a table read. A list of matching rowids (the run index, or a
         // UNION for imported rows) would be built in full before the limit applies.
         const rows = yield* sql<PayloadRow>`
           SELECT payload_json FROM orchestration_v2_projection_turn_items
-            INDEXED BY orchestration_v2_projection_turn_items_window_ordinal_idx
+            ${windowIndex}
           WHERE thread_id = ${threadId}
             AND inline_work_output >= 0
             AND type IN (SELECT value FROM json_each(${encodeIdList(input.types)}))
@@ -9764,6 +9783,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           }
         }
         if (neededNodeIds.size > 0) {
+          const { nodeIndex } = yield* foldIndexHints;
           // A LEFT JOIN keeps json_each outermost: a WHERE on node, or a CROSS JOIN with this
           // partial index hint, lets SQLite scan the node index instead of probing each id.
           const nodes = yield* sql<{
@@ -9773,7 +9793,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             SELECT node.node_id, node.root_node_id
             FROM json_each(${encodeIdList([...neededNodeIds])}) AS wanted
             LEFT JOIN orchestration_v2_projection_nodes AS node
-              INDEXED BY orchestration_v2_projection_nodes_root_idx
+              ${nodeIndex}
               ON node.node_id = wanted.value AND node.root_node_id IS NOT NULL`;
           for (const node of nodes) {
             if (node.node_id !== null && node.root_node_id !== null) {

@@ -95,6 +95,16 @@ const driver = ProviderDriverKind.make("codex");
 const providerInstanceId = modelSelection.instanceId;
 const encodeUnknownJsonString = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
+// Large databases defer migration 145's covering indexes until offline compaction.
+const withoutFoldIndexes = <A, E, R>(read: Effect.Effect<A, E, R>) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`DROP INDEX orchestration_v2_projection_turn_items_window_ordinal_idx`;
+    yield* sql`DROP INDEX orchestration_v2_projection_turn_items_fold_run_idx`;
+    yield* sql`DROP INDEX orchestration_v2_projection_nodes_root_idx`;
+    return yield* read;
+  }).pipe(Effect.ensuring(Effect.orDie(buildFoldIndexes)));
+
 const traceSqlStatements = () => {
   const statements: Array<string> = [];
   const queryTransactions: Array<string | null> = [];
@@ -351,6 +361,19 @@ it.effect("reads the side chat digest without loading parent history past the ca
       ContextHandoffService.makeSideChatContext({ parentThreadId: threadId, digest });
     assert.isBelow(digest.length, turnItems.length);
     assert.equal(render(digest.map(({ line }) => line)), render(turnItems));
+
+    const page = yield* store
+      .getTurnItemTail(threadId, {
+        runIds: [null],
+        types: ["command_execution"],
+        before: { ordinal: 41, id: TurnItemId.make("item:side-tail:79") },
+        limit: 3,
+      })
+      .pipe(withoutFoldIndexes);
+    assert.deepEqual(
+      page.map((item) => item.id),
+      ["item:side-tail:78", "item:side-tail:77", "item:side-tail:76"],
+    );
   }).pipe(Effect.provide(layerTest)),
 );
 
@@ -464,7 +487,11 @@ it.effect("rejects side chat digest rows of excluded runs without reading the ta
       SELECT rootpage FROM sqlite_schema WHERE name = 'orchestration_v2_projection_turn_items'`;
     const columns = yield* sql<{ readonly cid: number; readonly name: string }>`
       SELECT cid, name FROM pragma_table_info('orchestration_v2_projection_turn_items')`;
-    for (const [query, params] of statements) {
+    const itemQueries = statements.filter(([query]) =>
+      query.includes("FROM orchestration_v2_projection_turn_items"),
+    );
+    assert.isNotEmpty(itemQueries);
+    for (const [query, params] of itemQueries) {
       const program = yield* sql.unsafe<{
         readonly opcode: string;
         readonly p1: number;
@@ -1496,6 +1523,7 @@ it.effect("command reads narrow records and prompts without compaction", () =>
       promptPlan.join("\n"),
       "USING INDEX orchestration_v2_projection_turn_items_fold_run_idx (run_id=?)",
     );
+    assert.deepEqual(yield* read().pipe(withoutFoldIndexes), expected([2, 15]));
 
     // Compaction items do not widen the working set back to every run since compaction.
     yield* compaction(7, "completed");
@@ -7450,18 +7478,14 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           ],
         );
         if (userTurnLimit === 1) {
-          yield* sql`DROP INDEX orchestration_v2_projection_turn_items_window_ordinal_idx`;
-          yield* sql`DROP INDEX orchestration_v2_projection_turn_items_fold_run_idx`;
-          yield* sql`DROP INDEX orchestration_v2_projection_nodes_root_idx`;
           const legacy = yield* committed(
             projectionStore.getThreadSnapshotWindow(threadId, {
               rowLimit: sqlPageLimit,
               userTurnLimit,
               deferWork: "turn",
             }),
-          );
+          ).pipe(withoutFoldIndexes);
           assert.deepEqual(legacy.projection.turnItems, foldedWindow.projection.turnItems);
-          yield* buildFoldIndexes;
         }
         const retainedQuery = turnFoldStatements.find(([text]) =>
           text.includes("retained AS MATERIALIZED"),
@@ -8000,6 +8024,22 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       assert.isTrue(
         agentWindow.projection.visibleTurnItems.some((row) => row.sourceItemId === agentPromptId),
       );
+
+      // A nearby bookmark uses the full timeline even when the client allows detached pages.
+      const bookmark = yield* historyPage(
+        threadId,
+        encodeThreadHistoryCursor({
+          snapshotSequence: 0,
+          sourceThreadId: threadId,
+          sourceItemId: interruptResultId,
+          position: 1281,
+          ordinal: 1282,
+        }),
+        "message:bounded-sql-history:agent-prompt",
+        false,
+        "detached-turns",
+      ).pipe(withoutFoldIndexes);
+      assert.isTrue(bookmark.items.some((row) => row.sourceItemId === agentPromptId));
     }),
   );
 
