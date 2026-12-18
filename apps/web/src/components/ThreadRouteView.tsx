@@ -85,9 +85,13 @@ export function useThreadLoadFailure(
 export function ThreadRouteView({
   target,
   background = false,
+  inactive = false,
+  split = false,
 }: {
   target: ThreadRouteTarget;
   background?: boolean;
+  inactive?: boolean;
+  split?: boolean;
 }) {
   const gt = useGT();
   const navigate = useNavigate();
@@ -189,11 +193,11 @@ export function ThreadRouteView({
       const { clearPendingFileDropsForThread } = useSidebarPendingFileDropStore.getState();
       clearPendingFileDropsForThread(target.threadRef);
       // A navigation under way, such as archive opening the project's draft, is not replaced.
-      if (!background && !navigating) {
+      if (!background && !inactive && !split && !navigating) {
         void navigate({ to: "/", replace: true });
       }
     }
-  }, [background, bootstrapComplete, navigate, navigating, renderState, target]);
+  }, [background, bootstrapComplete, inactive, navigate, navigating, renderState, split, target]);
 
   let view: React.ReactNode = null;
   let redirect: React.ReactNode = null;
@@ -282,15 +286,26 @@ export function ThreadRouteView({
     );
   }
 
+  // A missing or hidden chat should never take the other panes back to Today.
+  if (split && !view && (renderState === "missing" || (redirect && !draftRedirect))) {
+    redirect = null;
+    view = (
+      <Empty className="flex-1">
+        <EmptyHeader>
+          <EmptyTitle>
+            <T>Thread unavailable</T>
+          </EmptyTitle>
+        </EmptyHeader>
+      </Empty>
+    );
+  }
+
   return (
-    <SidebarInset
-      className="h-svh min-h-0 overflow-hidden overscroll-y-none md:h-dvh"
-      inert={background}
-    >
-      <BackgroundThreadContext value={background}>
+    <SidebarInset className="h-full min-h-0 overflow-hidden overscroll-y-none" inert={background}>
+      <BackgroundThreadContext value={background || inactive}>
         <HiddenThreadContext value={background}>{view}</HiddenThreadContext>
       </BackgroundThreadContext>
-      {background ? null : redirect}
+      {background || inactive ? null : redirect}
     </SidebarInset>
   );
 }

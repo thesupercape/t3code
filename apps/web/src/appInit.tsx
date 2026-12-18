@@ -9,6 +9,7 @@ import { createBrowserHistory, createHashHistory } from "@tanstack/react-router"
 import * as Schema from "effect/Schema";
 import { getMessages, msg, onLocaleChange } from "gt-react";
 
+import { activeTarget, readPaneLayout } from "./chatPaneLayout";
 import { applyAppearanceContrast } from "./appearanceContrast";
 import { applyAppearanceFontVariables, TYPOGRAPHY_ADVANCED_STORAGE_KEY } from "./appearanceFonts";
 import { startElectronBrowserHost } from "./browser/ElectronBrowserHost";
@@ -268,7 +269,23 @@ export function startAppServices(): AppRouter {
   startProviderAuthDelivery();
 
   // Electron loads the app from a file-backed shell, so hash history avoids path resolution issues.
-  const router = getRouter(isElectron ? createHashHistory() : createBrowserHistory());
+  const history = isElectron ? createHashHistory() : createBrowserHistory();
+  // Only restore on a fresh desktop launch. Explicit links and later trips to Today win.
+  if (isElectron && history.location.href === "/") {
+    const saved = readPaneLayout();
+    if (saved) {
+      const target = activeTarget(saved);
+      history.replace(
+        target.kind === "server"
+          ? "/" +
+              encodeURIComponent(target.threadRef.environmentId) +
+              "/" +
+              encodeURIComponent(target.threadRef.threadId)
+          : "/draft/" + encodeURIComponent(target.draftId),
+      );
+    }
+  }
+  const router = getRouter(history);
 
   if (isElectron) {
     syncDocumentElectronPlatformClasses(navigator.platform);

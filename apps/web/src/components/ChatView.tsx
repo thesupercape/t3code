@@ -180,7 +180,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { BackgroundThreadContext } from "./chat/backgroundThread";
+import { BackgroundThreadContext, InactiveChatPaneContext } from "./chat/backgroundThread";
 import { WorkspaceMutationIdContext } from "./chat/ChatMarkdownMedia";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import {
@@ -224,6 +224,7 @@ import { subscribeSnapShotComposerFocus } from "../lib/desktopSnapShot";
 import { useMediaQuery } from "../hooks/useMediaQuery";
 import { FileMetadataThreadProvider } from "../hooks/FileMetadataThreadProvider";
 import { useRightPanelSheetLayout } from "../hooks/useRightPanelSheetLayout";
+import { usePanelFillsPane } from "../hooks/usePreviewPanelInlineSize";
 import { PopoverCreateHandle } from "./ui/popover";
 import {
   selectThreadPanelOpen,
@@ -381,6 +382,7 @@ import { ProviderSubagentBar } from "./chat/ProviderSubagentBar";
 import { getTriggerDisplayModelName } from "./chat/providerIconUtils";
 import { resolveScrollToEndClearance } from "./composerFooterLayout";
 import { ChatHeader } from "./chat/ChatHeader";
+import { ChatPaneGrip, ClosePane } from "./ChatPaneGrip";
 import { useSideChat } from "./chat/useSideChat";
 import { sideThreadComposer, sideThreadKindOf } from "@t3tools/client-runtime/side-thread";
 import { useOpenSurfaceInMainView } from "../hooks/useOpenSurfaceInMainView";
@@ -623,9 +625,13 @@ export default function ChatView(props: ChatViewProps) {
   const companion = routeKind === "server" && props.companion === true;
   const embedded = parentPanel !== undefined || companion;
   const view = useOwnerWindow();
-  // A thread pop-out draws the whole workspace in its own window. It is pinned to its thread:
-  // only the main window's chat follows the app's route and takes app-wide actions.
+  // Pop-outs have their own window shortcuts. Only the selected main-window pane owns the URL.
   const poppedOut = !embedded && view !== window;
+  const backgroundThread = use(BackgroundThreadContext);
+  const splitPane = use(ClosePane) !== null && !embedded;
+  const inactivePane = use(InactiveChatPaneContext) || (!embedded && backgroundThread);
+  const foregroundChat = !embedded && !backgroundThread;
+  const ownsRoute = foregroundChat && !poppedOut;
   const panelHostWorktreePath = useQuietThreadShellSelector(
     parentPanel?.hostRef ?? null,
     selectShellWorktreePath,
@@ -818,7 +824,11 @@ export default function ChatView(props: ChatViewProps) {
   );
   const routeCitation =
     routeCitationHref === null ? null : assistantCitationFromLocation(routeCitationHref);
-  const locationCitation = poppedOut ? (popoutCitation?.citation ?? null) : routeCitation;
+  const locationCitation = poppedOut
+    ? (popoutCitation?.citation ?? null)
+    : inactivePane
+      ? null
+      : routeCitation;
   const citationActivation = poppedOut
     ? (popoutCitation?.activation ?? "")
     : (routeCitationKey ?? routeCitationHref ?? "");
@@ -830,11 +840,11 @@ export default function ChatView(props: ChatViewProps) {
       : null
   ) as AssistantCitationRequest | null;
   useSideChatCitationReveal(
-    embedded || poppedOut ? null : routeThreadRef,
+    ownsRoute ? routeThreadRef : null,
     locationCitation,
     citationActivation,
   );
-  const messageLink = useThreadMessageLink(embedded || poppedOut ? null : routeThreadDetailRef);
+  const messageLink = useThreadMessageLink(ownsRoute ? routeThreadDetailRef : null);
   const citationHistory = useCitedHistory(citationRequest);
   const { resolvedTheme } = useTheme();
   const composerRuntimeMode = useComposerDraftStore(
@@ -1375,7 +1385,9 @@ export default function ChatView(props: ChatViewProps) {
   const rightPanelState = poppedOut
     ? withoutConversationSurfaces(storedRightPanelState)
     : storedRightPanelState;
-  const shouldUsePlanSidebarSheet = prefersPlanSidebarSheet && rightPanelState.maximized !== true;
+  const panelFillsPane = usePanelFillsPane(splitPane ? workspaceLayoutElement : null);
+  const shouldUsePlanSidebarSheet =
+    !splitPane && prefersPlanSidebarSheet && rightPanelState.maximized !== true;
   const activeRightPanelSurface = rightPanelState.isOpen
     ? (rightPanelState.surfaces.find((surface) => surface.id === rightPanelState.activeSurfaceId) ??
       null)
@@ -1421,10 +1433,10 @@ export default function ChatView(props: ChatViewProps) {
     activePreviewMiniPlayer?.source ?? null,
     renderedRightPanelSurface,
   );
-  const canMaximizeRightPanel = rightPanelOpen;
+  const canMaximizeRightPanel = rightPanelOpen && !panelFillsPane;
   // An embedded side chat has no panel; a stale maximized flag would hide its own column.
   const rightPanelMaximized =
-    !embedded && canMaximizeRightPanel && rightPanelState.maximized === true;
+    !embedded && rightPanelOpen && (panelFillsPane || rightPanelState.maximized === true);
   const inlineRightPanelOwnsTitleBar = rightPanelOpen && !shouldUsePlanSidebarSheet;
   const [threadPanelPopoverHandle] = useState(PopoverCreateHandle);
   const [chatCanvasStore] = useState(createChatCanvasStore);
@@ -2107,7 +2119,6 @@ export default function ChatView(props: ChatViewProps) {
   const filesMutationId =
     filesHead === null ? workspaceMutationId : `${workspaceMutationId ?? ""}:${filesHead}`;
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
-  const backgroundThread = use(BackgroundThreadContext);
   const ownerDocument = view.document;
   const scriptKeybindings =
     environmentById.get(environmentId)?.serverConfig?.keybindings ?? DEFAULT_RESOLVED_KEYBINDINGS;
@@ -2319,8 +2330,8 @@ export default function ChatView(props: ChatViewProps) {
   const onInterruptStable = useStableCallback(onInterrupt);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- window listener for the desktop snapshot event that focuses the composer
   useEffect(
-    () => (embedded || poppedOut ? undefined : subscribeSnapShotComposerFocus(focusComposerStable)),
-    [embedded, poppedOut, focusComposerStable],
+    () => (ownsRoute ? subscribeSnapShotComposerFocus(focusComposerStable) : undefined),
+    [ownsRoute, focusComposerStable],
   );
   const insertArtifactTemplate = (template: CodexArtifactTemplate) => {
     const composer = composerRef.current;
@@ -2556,8 +2567,12 @@ export default function ChatView(props: ChatViewProps) {
     : linkedThreadPullRequestKey;
   const activeRunningTurnId = activeRuntime?.activeRunId ?? null;
   useProactivePanels({
-    threadRef: isServerThread && !embedded ? activeThreadRef : null,
-    enabled: settings.proactivePanelsEnabled && !shouldUsePlanSidebarSheet && !embedded,
+    threadRef: isServerThread && foregroundChat ? activeThreadRef : null,
+    enabled:
+      settings.proactivePanelsEnabled &&
+      !shouldUsePlanSidebarSheet &&
+      !panelFillsPane &&
+      foregroundChat,
     poppedOut,
     settingsHydrated: clientSettingsHydrated,
     threadDetailLoading,
@@ -2580,11 +2595,11 @@ export default function ChatView(props: ChatViewProps) {
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- consumes a pending maximize request from the right panel store once the panel can maximize
   useEffect(() => {
-    if (!canMaximizeRightPanel) return;
+    if (!rightPanelOpen || !foregroundChat) return;
     if (useRightPanelStore.getState().consumeMaximizeRequest(routeThreadRef)) {
       useRightPanelStore.getState().setMaximized(routeThreadRef, true);
     }
-  }, [canMaximizeRightPanel, routeThreadRef]);
+  }, [rightPanelOpen, foregroundChat, routeThreadRef]);
   const {
     closeSurface: closeRightPanelSurface,
     closeSelectedSurfaces: closeSelectedRightPanelSurfaces,
@@ -2695,15 +2710,16 @@ export default function ChatView(props: ChatViewProps) {
   useFocusComposerOnThreadOpen(
     activeThreadRef,
     workspaceLayoutElement,
-    !embedded,
+    foregroundChat,
     terminalUiState.terminalOpen,
     isCoarsePointer ? ignoreComposerFocus : focusComposerStable,
+    splitPane,
   );
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- window focus listener that refocuses the composer after the window regains focus on a fine pointer
   useEffect(() => {
     if (
-      embedded ||
+      !foregroundChat ||
       !activeThread?.id ||
       terminalUiState.terminalOpen ||
       isMobileViewport ||
@@ -2746,7 +2762,7 @@ export default function ChatView(props: ChatViewProps) {
     };
   }, [
     activeThread?.id,
-    embedded,
+    foregroundChat,
     focusComposerStable,
     isCoarsePointer,
     isMobileViewport,
@@ -2977,7 +2993,7 @@ export default function ChatView(props: ChatViewProps) {
     pullRequestPanelTarget,
     threadPanelPresentation,
     isServerThread,
-    embedded,
+    foregroundChat,
     diffAvailable,
     browserAvailable,
     canOperatePreview,
@@ -3401,7 +3417,7 @@ export default function ChatView(props: ChatViewProps) {
   const findStepRef = useChatShortcuts({
     enabled: activeThreadId !== null && !backgroundThread,
     embedded,
-    composerElement: composerOverlayElement,
+    composerElement: inactivePane ? null : composerOverlayElement,
     keybindings,
     scriptKeybindings,
     getShortcutContext,
@@ -3493,7 +3509,7 @@ export default function ChatView(props: ChatViewProps) {
   // main window, so they are the main chat's.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to desktop bridge menu actions that toggle or close the right panel
   useEffect(() => {
-    if (embedded || backgroundThread || poppedOut) return;
+    if (!ownsRoute) return;
     return window.desktopBridge?.onMenuAction((action) => {
       if (action === "rightPanel.toggle") toggleRightPanelStable();
       else if (action === "rightPanel.toggleMaximized") toggleRightPanelMaximizedStable();
@@ -3503,16 +3519,14 @@ export default function ChatView(props: ChatViewProps) {
       }
     });
   }, [
-    embedded,
-    backgroundThread,
-    poppedOut,
+    ownsRoute,
     toggleRightPanelStable,
     toggleRightPanelMaximizedStable,
     closeActiveRightPanelSurfaceStable,
     copyActiveThreadReferenceStable,
   ]);
 
-  usePasteToFocusComposer(embedded ? null : activeThreadId, composerRef);
+  usePasteToFocusComposer(foregroundChat ? activeThreadId : null, composerRef);
   // A delegated task is a remote thread's subagent.
   const isSubagentThread =
     activeThread?.lineage.relationshipToParent === "subagent" || delegatedFrom !== null;
@@ -3662,6 +3676,7 @@ export default function ChatView(props: ChatViewProps) {
   });
   const { onSend, captureDetachedSend } = useComposerSend({
     environmentId,
+    inactivePane,
     workspaceMissing: missingWorkspace !== null,
     routeThreadKey,
     currentRouteThreadKeyRef,
@@ -4053,6 +4068,10 @@ export default function ChatView(props: ChatViewProps) {
     return embedded ? null : <NoActiveThreadState />;
   }
 
+  const paneGrip =
+    isServerThread && !embedded && activeThreadRef ? (
+      <ChatPaneGrip threadRef={activeThreadRef} />
+    ) : null;
   const rightPanelContent = activeThreadRef ? (
     <RightPanelSurfaceContent
       surface={renderedRightPanelSurface}
@@ -4119,7 +4138,7 @@ export default function ChatView(props: ChatViewProps) {
     threadPanelPresentation,
     threadPanelPopoverHandle,
     threadPanelShortcutLabel: shortcutLabelForCommand(keybindings, "threadPanel.toggle"),
-    rightPanelAvailable: activeProject !== null,
+    rightPanelAvailable: activeProject !== null || rightPanelOpen,
     rightPanelOpen,
     rightPanelShortcutLabel: shortcutLabelForCommand(keybindings, "rightPanel.toggle"),
     onToggleTerminal: toggleTerminalVisibilityStable,
@@ -4139,7 +4158,7 @@ export default function ChatView(props: ChatViewProps) {
   const threadPanelHeaderControl = <ThreadPanelHeaderControl {...panelToggleControlProps} />;
   const panelLayoutControls = (
     <WorkspaceTitlebarControls
-      showMaximizeControl={!shouldUsePlanSidebarSheet}
+      showMaximizeControl={!shouldUsePlanSidebarSheet && !panelFillsPane}
       rightPanelOpen={rightPanelOpen}
       animationsActive={panelAnimationsActive}
       maximized={rightPanelMaximized}
@@ -4217,6 +4236,7 @@ export default function ChatView(props: ChatViewProps) {
             ) : null}
             {!rightPanelControlsAtRoot && !rightPanelControlsInPanel ? panelLayoutControls : null}
             {inlineRightPanelOwnsTitleBar ? threadPanelHeaderControl : null}
+            {!rightPanelMaximized ? paneGrip : null}
             <ChatHeader
               activeThreadEnvironmentId={activeThread.environmentId}
               activeThreadId={activeThread.id}
@@ -4261,7 +4281,7 @@ export default function ChatView(props: ChatViewProps) {
               serverSkills: serverConfig?.threadFindServerSkills === true,
               providerInstanceId: activeProviderInstanceId,
               thread: activeThreadRef,
-              enabled: threadFindEnabled,
+              enabled: threadFindEnabled && !inactivePane,
             }}
             store={chatCanvasStore}
             rightPanelOpen={rightPanelOpen}
@@ -4396,7 +4416,7 @@ export default function ChatView(props: ChatViewProps) {
                   }
                   routeThreadKey={displayedTimelineKey}
                   displayThreadKey={displayedTimelineKey}
-                  announceTurnStatus={!isProviderSubagent}
+                  announceTurnStatus={!isProviderSubagent && !inactivePane}
                   onOpenToolDiff={parentPanel?.openToolDiff ?? onOpenToolDiffStable}
                   // A fork would promote the side chat.
                   {...(embedded ? {} : { onForkFromRun: onForkFromRunStable })}
@@ -4918,6 +4938,7 @@ export default function ChatView(props: ChatViewProps) {
         {embedded ? null : (
           <ChatTerminalDrawers
             activeThreadKey={activeThreadKey}
+            splitPane={splitPane}
             activeTerminalOpen={Boolean(terminalUiState.terminalOpen)}
             composerHeight={composerReservedHeight}
             launchContext={activeTerminalLaunchContext ?? null}
@@ -4949,6 +4970,7 @@ export default function ChatView(props: ChatViewProps) {
           keybindings={keybindings}
           getShortcutContext={getShortcutContextStable}
           maximized={rightPanelMaximized}
+          headerStart={rightPanelMaximized ? paneGrip : null}
           layoutControls={
             rightPanelOpen ? (
               <div className="mr-px flex items-center gap-1">
@@ -5024,9 +5046,7 @@ export default function ChatView(props: ChatViewProps) {
         onConfirm={onConfirmRevertStable}
       />
       {embedded ? null : <LinkPullRequestDialogHost />}
-      {embedded || backgroundThread || poppedOut ? null : (
-        <ThreadHandoffFollower shell={activeThreadShell} />
-      )}
+      {ownsRoute ? <ThreadHandoffFollower shell={activeThreadShell} /> : null}
       <ThreadVisitWatermark threadRef={routeThreadRef} />
       <ExpandedImageDialogHost
         threadKey={routeThreadKey}
@@ -5062,7 +5082,7 @@ export default function ChatView(props: ChatViewProps) {
               : undefined
           }
         >
-          {content}
+          <InactiveChatPaneContext value={inactivePane}>{content}</InactiveChatPaneContext>
         </ReadingBookmarkProvider>
       </OtisChromeHost>
     </FileMetadataThreadProvider>

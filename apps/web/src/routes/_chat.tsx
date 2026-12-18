@@ -7,8 +7,7 @@ import {
 } from "@tanstack/react-router";
 import { useEffect, useRef } from "react";
 
-import { OrlaDockHost } from "../components/orla/OrlaDockHost";
-import { ThreadRouteView } from "../components/ThreadRouteView";
+import { ChatPanes } from "../components/ChatPanes";
 import { GlobalVoiceInputIndicator } from "../components/chat/GlobalVoiceInputIndicator";
 import { isAppModalPage } from "../components/sidebar/mainAppLocation";
 import { SidebarInset } from "../components/ui/sidebar";
@@ -148,18 +147,9 @@ function ChatRouteLayout() {
       {shownTarget?.kind === "server" && !modalOpen ? (
         <ThreadLinkPrompt threadRef={shownTarget.threadRef} />
       ) : null}
-      <OrlaDockHost
-        active={shownTarget?.kind === "server" ? shownTarget.threadRef : null}
-        background={modalOpen}
-      >
-        {shownTarget ? (
-          <ThreadRouteView target={shownTarget} background={modalOpen} />
-        ) : modalOpen ? (
-          <SidebarInset className="h-dvh" />
-        ) : (
-          <Outlet />
-        )}
-      </OrlaDockHost>
+      <ChatPanes target={shownTarget} background={modalOpen}>
+        {modalOpen ? <SidebarInset className="h-dvh" /> : <Outlet />}
+      </ChatPanes>
       {modalOpen ? <Outlet /> : null}
       <GlobalVoiceInputIndicator hidden={modalOpen} />
     </>

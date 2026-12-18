@@ -6600,6 +6600,9 @@
   "075797c48575b7e8": "Afficher la source Markdown",
   "20df453ecfaeffbd": "Afficher le Markdown rendu",
   "6175dd43131634a3": "Utiliser le modèle",
+  "c662b3cfe97094fa": "Fermer le volet",
+  "79772d37042b251f": "Faire glisser pour déplacer la discussion",
+  "c1beada36b47ca65": "Redimensionner les volets de discussion",
   "9e144716c09c86f4": "Fermer le navigateur pendant que l’agent l’utilise ?",
   "fe287dad64a03677": "L’agent contrôle activement ce navigateur. Le fermer peut interrompre l’action en cours.",
   "e6a04e5b5ea8e710": [

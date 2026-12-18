@@ -288,3 +288,21 @@ orla_loops.initialize(sqlite3.connect(root / "var/frontdesk.db"))`,
     expect(row()).toMatchObject({ status: "parked", updated_at: at });
   },
 );
+
+it("does not recreate a merged review for an open chat until the next request", () => {
+  const folded = {
+    id: "chat-1",
+    status: "parked",
+    workKind: "review",
+    clientCode: "ITA",
+    clientName: "IT Ally",
+    ownerThreadId: "t-1",
+    title: "Invoice",
+    updatedAt: at,
+    foldedReview: true,
+  };
+  expect(planChatTriageLinks(input([chat()], [folded]))).toEqual([]);
+  expect(
+    planChatTriageLinks(input([chat({ latestUserAt: "2026-12-17T19:00:00Z" })], [folded]))[0]?.op,
+  ).toBe("create");
+});

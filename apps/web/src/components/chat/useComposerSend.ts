@@ -244,6 +244,7 @@ type UsageLimitsPanel = ReturnType<typeof useUsageLimitsPanel>;
 type TimelineFollow = ReturnType<typeof useTimelineFollow>;
 
 interface ComposerSendInput {
+  readonly inactivePane?: boolean;
   readonly workspaceMissing?: boolean;
   readonly environmentId: EnvironmentId;
   readonly routeThreadKey: string;
@@ -350,6 +351,9 @@ interface ComposerSendInput {
  */
 export function useComposerSend(input: ComposerSendInput) {
   const m = useStableCallback(useMessages());
+  // A send can finish after a pane switch. Its draft cleanup still belongs here.
+  const inactivePane = input.inactivePane;
+  const isActivePane = useStableCallback(() => !inactivePane);
   const {
     environmentId,
     routeThreadKey,
@@ -1812,7 +1816,7 @@ export function useComposerSend(input: ComposerSendInput) {
               },
             });
           }
-        } else if (currentRouteThreadKeyRef.current === routeThreadKey) {
+        } else if (currentRouteThreadKeyRef.current === routeThreadKey && isActivePane()) {
           if (submissionIntent === "background") handleNewThreadInActiveProject();
           else advanceToNextThread?.();
         }

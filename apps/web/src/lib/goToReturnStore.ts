@@ -128,7 +128,9 @@ function nearestScrollableAncestor(
 
 /** Finds the active main content scroll viewport without ever touching the left sidebar. */
 function findMainScrollContainer(doc: Document = document): HTMLElement | null {
-  const inset = doc.querySelector<HTMLElement>('[data-slot="sidebar-inset"]');
+  const inset = doc.querySelector<HTMLElement>(
+    '[data-chat-pane]:not([data-pane-active="false"]) [data-slot="sidebar-inset"], [data-slot="sidebar-inset"]:not([data-chat-pane] *)',
+  );
   if (!inset) return null;
 
   const timelineRoot = inset.querySelector<HTMLElement>("[data-timeline-root]");

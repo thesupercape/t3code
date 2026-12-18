@@ -5,6 +5,7 @@ import {
   DatabaseMigrationProgress,
   DesktopEnvironmentBootstrapSchema,
   DesktopMediaReadSchema,
+  DesktopThreadPopoutPlacement,
   DesktopThemeSchema,
   EDITORS,
   EditorId,
@@ -633,10 +634,13 @@ export const revealWindow = DesktopIpc.makeIpcMethod({
 
 export const allowThreadPopout = DesktopIpc.makeIpcMethod({
   channel: IpcChannels.ALLOW_THREAD_POPOUT_CHANNEL,
-  payload: Schema.String,
+  payload: Schema.Struct({
+    name: Schema.String,
+    placement: Schema.optionalKey(DesktopThreadPopoutPlacement),
+  }),
   result: Schema.Void,
-  handler: Effect.fn("desktop.ipc.window.allowThreadPopout")(function* (name) {
-    yield* (yield* DesktopWindow.DesktopWindow).allowThreadPopout(name);
+  handler: Effect.fn("desktop.ipc.window.allowThreadPopout")(function* ({ name, placement }) {
+    yield* (yield* DesktopWindow.DesktopWindow).allowThreadPopout(name, placement);
   }),
 });
 

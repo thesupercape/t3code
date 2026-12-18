@@ -115,7 +115,8 @@ export function shouldRedirectInputToComposer(event: Event): boolean {
   if (eventPathContainsSelector(event, TYPE_TO_FOCUS_INTERACTIVE_SELECTOR)) return false;
   const doc = eventDocument(event);
   if (doc.querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR)) return false;
-  if (doc.querySelector('[data-chat-column-maximized-away="true"]')) return false;
+  const pane = doc.querySelector('[data-chat-pane][data-pane-active="true"]') ?? doc;
+  if (pane.querySelector('[data-chat-column-maximized-away="true"]')) return false;
   return true;
 }
 

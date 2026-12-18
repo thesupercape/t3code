@@ -15,6 +15,7 @@ import { msg } from "gt-i18n";
 import {
   type DatabaseMigrationProgress,
   type DesktopSnapShotEvent,
+  type DesktopThreadPopoutPlacement,
   DEFAULT_CLIENT_SETTINGS,
 } from "@t3tools/contracts";
 
@@ -35,6 +36,7 @@ import {
   QUIT_SHORTCUT_CHANNEL,
   SNAP_SHOT_EVENT_CHANNEL,
   SYSTEM_RESUME_CHANNEL,
+  THREAD_POPOUT_BOUNDS_CHANNEL,
   TRACKPAD_SCROLL_BEGIN_CHANNEL,
   TRACKPAD_SCROLL_END_CHANNEL,
   WINDOW_FULLSCREEN_STATE_CHANNEL,
@@ -159,7 +161,10 @@ export class DesktopWindow extends Context.Service<
     // Electron zoom roles target focused guests; zoomMain must always target the app.
     readonly zoomMain: (direction: MainWindowZoomDirection) => Effect.Effect<void>;
     /** Lets the app's next `window.open("about:blank", name)` become a thread pop-out window. */
-    readonly allowThreadPopout: (name: string) => Effect.Effect<void>;
+    readonly allowThreadPopout: (
+      name: string,
+      placement?: DesktopThreadPopoutPlacement,
+    ) => Effect.Effect<void>;
     readonly revealThreadPopout: (name: string) => Effect.Effect<void>;
     /** The open thread pop-out window that was admitted under `name`. */
     readonly threadPopout: (name: string) => Effect.Effect<Option.Option<Electron.BrowserWindow>>;
@@ -280,6 +285,31 @@ export function resolveInitialMainWindowBounds(
     return persistedBounds;
   }
   return DesktopAppSettings.DEFAULT_MAIN_WINDOW_SIZE;
+}
+
+function threadPopoutBounds(parent: DisplayBounds, placement?: DesktopThreadPopoutPlacement) {
+  const point = placement && "point" in placement ? placement.point : undefined;
+  const saved = placement && "restore" in placement ? placement.restore : undefined;
+  const { workArea } = point
+    ? Electron.screen.getDisplayNearestPoint(point)
+    : Electron.screen.getDisplayMatching(saved ?? parent);
+  const size = saved ?? THREAD_POPOUT_SIZE;
+  const min = DesktopAppSettings.MIN_MAIN_WINDOW_SIZE;
+  const width = Math.min(workArea.width, Math.max(min.width, size.width));
+  const height = Math.min(workArea.height, Math.max(min.height, size.height));
+  // Put the title bar under the drop. A disconnected display or a changed scale must still
+  // leave the whole window reachable on a connected screen.
+  const origin = point
+    ? { x: point.x - Math.round(width / 2), y: point.y - WORKSPACE_TOPBAR_HEIGHT / 2 }
+    : saved;
+  if (!origin) return { width, height };
+  return {
+    width,
+    height,
+    x: Math.max(workArea.x, Math.min(origin.x, workArea.x + workArea.width - width)),
+    y: Math.max(workArea.y, Math.min(origin.y, workArea.y + workArea.height - height)),
+    ...(saved ? { show: false } : {}),
+  };
 }
 
 function buildConnectingSplashDataUrl(
@@ -437,7 +467,7 @@ export const make = Effect.gen(function* () {
   let remoteRequestHeaderOwner: Electron.BrowserWindow | null = null;
   // A thread pop-out is an empty window the main renderer draws into, so it shares that page's
   // process and state. One IPC call from the app's top frame buys one window with that name.
-  const allowedThreadPopoutNames = new Set<string>();
+  const allowedThreadPopouts = new Map<string, DesktopThreadPopoutPlacement | undefined>();
   const threadPopouts = new Map<string, Electron.BrowserWindow>();
   // The theme as of the last sync, for the title bar of a pop-out opened after it.
   let shouldUseDarkColors = false;
@@ -825,15 +855,14 @@ export const make = Effect.gen(function* () {
       return { action: "deny" } as const;
     };
     window.webContents.setWindowOpenHandler((details) => {
-      if (details.url !== "about:blank" || !allowedThreadPopoutNames.delete(details.frameName)) {
+      const placement = allowedThreadPopouts.get(details.frameName);
+      if (details.url !== "about:blank" || !allowedThreadPopouts.delete(details.frameName)) {
         return openWebLink(details);
       }
-      const { workAreaSize } = Electron.screen.getDisplayMatching(window.getBounds());
       return {
         action: "allow",
         overrideBrowserWindowOptions: {
-          width: Math.min(THREAD_POPOUT_SIZE.width, workAreaSize.width),
-          height: Math.min(THREAD_POPOUT_SIZE.height, workAreaSize.height),
+          ...threadPopoutBounds(window.getBounds(), placement),
           minWidth: DesktopAppSettings.MIN_MAIN_WINDOW_SIZE.width,
           minHeight: DesktopAppSettings.MIN_MAIN_WINDOW_SIZE.height,
           autoHideMenuBar: true,
@@ -898,7 +927,7 @@ export const make = Effect.gen(function* () {
         void runPromise(electronApp.quit);
       },
     });
-    window.webContents.on("did-create-window", (popout, { frameName }) => {
+    window.webContents.on("did-create-window", (popout, { frameName, options }) => {
       threadPopouts.set(frameName, popout);
       // The app runs in this window's page. A covered or minimized page stops its frames,
       // timers and resize observers, which would freeze every pop-out it draws.
@@ -934,8 +963,35 @@ export const make = Effect.gen(function* () {
           void runPromise(electronShell.openExternal(url));
         }
       });
+      if (options.show === false) popout.showInactive();
+      let pending: Fiber.Fiber<void, never> | undefined;
+      const sendBounds = () => {
+        if (window.isDestroyed() || popout.isDestroyed() || popout.isMinimized()) return;
+        const bounds = popout.isFullScreen() ? popout.getNormalBounds() : popout.getBounds();
+        window.webContents.send(THREAD_POPOUT_BOUNDS_CHANNEL, frameName, bounds);
+      };
+      const scheduleBounds = () => {
+        if (pending) runFork(Fiber.interrupt(pending));
+        pending = runFork(
+          Effect.sleep(MAIN_WINDOW_BOUNDS_PERSIST_DEBOUNCE_MS).pipe(
+            Effect.andThen(Effect.sync(sendBounds)),
+          ),
+        );
+      };
+      sendBounds();
+      popout.on("move", scheduleBounds);
+      popout.on("resize", scheduleBounds);
       popout.once("closed", () => {
-        threadPopouts.delete(frameName);
+        if (pending) runFork(Fiber.interrupt(pending));
+        // Destroying the owner, reloading the renderer and installing updates all close children.
+        // Only a window closed individually should disappear from the next session.
+        if (
+          threadPopouts.delete(frameName) &&
+          !window.isDestroyed() &&
+          !Ref.getUnsafe(desktopState.quitting)
+        ) {
+          window.webContents.send(THREAD_POPOUT_BOUNDS_CHANNEL, frameName, null);
+        }
         if (threadPopouts.size === 0 && !window.isDestroyed()) {
           holdBackgroundThrottlingOff(window.webContents, "thread-popouts", false);
         }
@@ -943,7 +999,11 @@ export const make = Effect.gen(function* () {
     });
     // A pop-out is empty once the page that draws it reloads, crashes or closes.
     const closeThreadPopouts = () => {
-      for (const popout of threadPopouts.values()) popout.destroy();
+      allowedThreadPopouts.clear();
+      for (const [name, popout] of threadPopouts) {
+        threadPopouts.delete(name);
+        popout.destroy();
+      }
     };
     // A committed load replaces the page. A link that `will-navigate` cancels does not.
     window.webContents.on("did-navigate", closeThreadPopouts);
@@ -1451,9 +1511,9 @@ export const make = Effect.gen(function* () {
       }
       yield* zoomWindow(window.value, direction);
     }),
-    allowThreadPopout: Effect.fn("desktop.window.allowThreadPopout")(function* (name) {
+    allowThreadPopout: Effect.fn("desktop.window.allowThreadPopout")(function* (name, placement) {
       yield* Effect.sync(() => {
-        allowedThreadPopoutNames.add(name);
+        allowedThreadPopouts.set(name, placement);
       });
     }),
     revealThreadPopout: Effect.fn("desktop.window.revealThreadPopout")(function* (name) {

@@ -113,7 +113,8 @@ export function useTodayFeed(): TodayPageProps {
 
   const snapshot: TodaySnapshot | undefined = query.data ?? cached?.snapshot;
   const hasSnapshot = snapshot !== undefined;
-  const hasLiveSnapshot = query.data !== undefined && !query.isPending;
+  // Stream atoms stay pending between emissions, including after a successful snapshot.
+  const hasLiveSnapshot = query.isSuccess && query.data != null;
   const rows = [
     ...resolveWaitingOnYou(projects, threads).map(waitingRow),
     ...(snapshot?.entries ?? []).filter(
@@ -124,10 +125,7 @@ export function useTodayFeed(): TodayPageProps {
     ),
   ];
   const unavailable = new Set(snapshot?.unavailable ?? []);
-  if (
-    query.error ||
-    (environment && !connected.has(environment.environmentId) && !query.isPending)
-  ) {
+  if (query.error || (environment && !connected.has(environment.environmentId) && hasSnapshot)) {
     unavailable.add(environment?.label.includes("Millie") ? "Millie" : "Mavis");
   }
   const local = primary ? saved.get(primary) : undefined;
@@ -145,9 +143,18 @@ export function useTodayFeed(): TodayPageProps {
     : undefined;
   const updatedAt = query.data?.updatedAt ?? cached?.updatedAt ?? null;
   const refreshing =
-    hasSnapshot &&
-    (!isReady || query.isPending || query.data?.refreshing === true || !hasLiveSnapshot);
+    hasSnapshot && (!isReady || query.data?.refreshing === true || !hasLiveSnapshot);
   const loading = !hasSnapshot && (!isReady || query.isPending || (!!primary && !query.error));
+
+  const reloadTriage = async () => {
+    if (!primary || !canChange || !connected.has(primary)) {
+      query.refresh();
+      return false;
+    }
+    const result = await change({ environmentId: primary, input: { action: "reload" } });
+    if (!hasLiveSnapshot) query.refresh();
+    return result._tag === "Success" && result.value?.status === "checked";
+  };
 
   const changePreferences = async (change: TodayPreferencesChange) => {
     if (!primary || !canSetPreferences || !connected.has(primary)) return;
@@ -192,6 +199,7 @@ export function useTodayFeed(): TodayPageProps {
     refreshing,
     updatedAt,
     liveReady: hasLiveSnapshot,
+    reloadTriage,
     ...(primary &&
     hasLiveSnapshot &&
     !query.error &&

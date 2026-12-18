@@ -6423,6 +6423,9 @@
   "075797c48575b7e8": "Show markdown source",
   "20df453ecfaeffbd": "Show rendered markdown",
   "6175dd43131634a3": "Use template",
+  "c662b3cfe97094fa": "Close pane",
+  "79772d37042b251f": "Drag to move chat",
+  "c1beada36b47ca65": "Resize chat panes",
   "9e144716c09c86f4": "Close browser while the agent is using it?",
   "fe287dad64a03677": "The agent is actively controlling this browser. Closing it may interrupt the current browser action.",
   "e6a04e5b5ea8e710": [

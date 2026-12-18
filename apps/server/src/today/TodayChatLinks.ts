@@ -68,6 +68,7 @@ export interface ChatLinkLoop {
   readonly title: string;
   readonly updatedAt: string;
   /** Closed by this linker, not by Christine or an agent. Only these may reopen. */
+  readonly foldedReview?: boolean | undefined;
   readonly autoParked?: boolean | undefined;
 }
 
@@ -477,6 +478,14 @@ export function planChatTriageLinks(input: ChatLinkInput): ChatLinkOp[] {
     !openThreads.has(loop.ownerThreadId);
 
   const linked = new Set(items.map((loop) => loop.ownerThreadId).filter((id) => chatIds.has(id)));
+  // An open chat can outlive its completed request. Don't create another card for
+  // the same work on the next tick. A new user request makes the chat eligible again.
+  for (const loop of input.loops) {
+    const chat = openThreads.get(loop.ownerThreadId);
+    if (loop.foldedReview && chat && ms(chat.latestUserAt) <= ms(loop.updatedAt)) {
+      linked.add(chat.id);
+    }
+  }
   const taken = new Set<string>();
 
   // A chat started from a triage item names that item in its first message.
@@ -687,9 +696,12 @@ SELECT coalesce(json_group_array(json_object('id', id, 'status', status,
   'clientCode', coalesce(client_code, ''), 'clientName', coalesce(client_name, ''),
   'ownerThreadId', coalesce(owner_thread_id, ''), 'workKind', coalesce(work_kind, ''),
   'title', coalesce(title, ''), 'updatedAt', coalesce(updated_at, ''),
+  'foldedReview', json(CASE WHEN decision = 'not_needed' AND instr(summary, char(10) || 'Covered by: ') > 0
+    THEN 'true' ELSE 'false' END),
   'autoParked', json(CASE WHEN status = 'parked' AND coalesce(decision, '') = ''
     AND instr(coalesce(summary, ''), char(10) || 'Closed: ') > 0 THEN 'true' ELSE 'false' END))), '[]')
-FROM orla_loops WHERE status IN ('watching', 'ready_for_signoff') OR work_kind = 'chat_work';`;
+FROM orla_loops WHERE status IN ('watching', 'ready_for_signoff') OR work_kind = 'chat_work'
+  OR (decision='not_needed' AND owner_thread_id<>'' AND instr(summary, char(10) || 'Covered by: ')>0);`;
 
 // Mirrors the triage writer: one transaction, compare before write, orla_loops validation.
 const writer = String.raw`

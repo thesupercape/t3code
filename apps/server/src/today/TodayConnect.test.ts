@@ -6,6 +6,7 @@ import * as NodeSqlite from "node:sqlite";
 import { expect, it } from "@effect/vitest";
 import { TodaySnapshot, type TriageChange } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
+import { checkOneItem } from "./Today.ts";
 import { readConnectTriage } from "./TodayConnect.ts";
 import { execute } from "./TodayT3.ts";
 import {
@@ -40,6 +41,10 @@ it("projects live replies, review evidence and proof on the same stable Connect 
     return decodeSnapshot(snapshot).entries[0]!;
   };
   const prior = await read({});
+  const warning = await read({ mayBeStale: true });
+  expect(warning.triage?.mayBeStale).toBe(true);
+  expect(warning.triage?.revision).toBe(prior.triage?.revision);
+  expect(warning.triage?.refreshKey).toBe(prior.id);
   const reply = await read({
     replyAt: "2026-12-16T19:02:00Z",
     fix: "Correct hours",
@@ -929,4 +934,17 @@ it("holds back damaged amounts, conflicting invoice numbers, repeated answered q
     ["Client B, Inc.", "Already answered"],
     ["Client C, LLC", "Needs plain wording"],
   ]);
+});
+
+it("shares an in-flight check and allows checking again after completion", async () => {
+  let calls = 0;
+  const run = async () => {
+    calls++;
+    return JSON.stringify({ status: "checked", message: "Reply found." });
+  };
+  const first = checkOneItem("connect:test", run);
+  expect(checkOneItem("connect:test", run)).toBe(first);
+  expect(await first).toEqual({ status: "checked", message: "Reply found." });
+  await checkOneItem("connect:test", run);
+  expect(calls).toBe(2);
 });
